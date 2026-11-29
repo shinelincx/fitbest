@@ -4,6 +4,12 @@ import com.ifitbest.server.common.auth.Authed;
 import com.ifitbest.server.common.auth.CurrentUser;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletRequestWrapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/auth/device-login")
+@Tag(name = "设备扫码登录", description = "设备出码，已登录的 Fitbest 手机端扫码确认，设备轮询领取独立会话。")
 public class DeviceLoginController {
     private static final DefaultRedisScript<Long> RATE_LIMIT = new DefaultRedisScript<>("""
         local count = redis.call('INCR', KEYS[1])
@@ -38,9 +45,35 @@ public class DeviceLoginController {
     private static final int STARTS_PER_MINUTE = 120;
     private static final int POLLS_PER_SOURCE = 120;
 
-    public record StartBody(@Size(max = 120) @Pattern(regexp = "[^\\p{Cc}]*") String deviceName) {}
-    public record MobileBody(String scanId) {}
-    public record DeviceBody(String scanId, String deviceSecret) {}
+    @Schema(name = "DeviceLoginStartRequest")
+    public record StartBody(
+        @Schema(description = "在手机确认页显示的设备名称", example = "划船机 R-01")
+        @Size(max = 120) @Pattern(regexp = "[^\\p{Cc}]*") String deviceName) {}
+    @Schema(name = "DeviceLoginMobileRequest")
+    public record MobileBody(
+        @Schema(description = "二维码中的申请编号", pattern = SCAN_ID_PATTERN,
+            requiredMode = Schema.RequiredMode.REQUIRED) String scanId) {}
+    @Schema(name = "DeviceLoginDeviceRequest")
+    public record DeviceBody(
+        @Schema(description = "出码接口返回的申请编号", pattern = SCAN_ID_PATTERN,
+            requiredMode = Schema.RequiredMode.REQUIRED) String scanId,
+        @Schema(description = "出码接口返回的设备凭证，仅保存在发起扫码的设备端", pattern = "[a-f0-9]{64}",
+            requiredMode = Schema.RequiredMode.REQUIRED) String deviceSecret) {}
+
+    @Schema(name = "DeviceLoginConfirmation")
+    record DeviceLoginConfirmation(boolean ok) {}
+    @Schema(name = "DeviceLoginPoll")
+    record DeviceLoginPoll(
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED,
+            allowableValues = {"pending", "signed_in", "redeemed", "cancelled", "expired"}) String status,
+        @Schema(description = "仅 signed_in 返回的设备端访问令牌") String accessToken,
+        @Schema(description = "仅 signed_in 返回的设备端刷新令牌") String refreshToken,
+        @Schema(description = "仅 signed_in 返回，与普通登录一致的用户资料") Map<String, Object> user) {}
+    @Schema(name = "DeviceLoginCancellation")
+    record DeviceLoginCancellation(
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED, allowableValues = {"cancelled", "expired"}) String status) {}
+    @Schema(name = "DeviceLoginError")
+    record DeviceLoginError(int code, String message) {}
 
     private final DeviceLoginService login;
     private final StringRedisTemplate redis;
@@ -53,6 +86,15 @@ public class DeviceLoginController {
         this.trustedProxies = Set.copyOf(List.of(trustedProxies.trim().split("\\s*,\\s*")));
     }
 
+    @Operation(summary = "申请设备登录二维码",
+        description = "设备端将 qrPayload 原样绘制成二维码，并在同屏显示 verificationCode。二维码有效期为 90 秒，只能领取一次。")
+    @ApiResponse(responseCode = "200", description = "二维码及设备凭证",
+        content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginService.Start.class)))
+    @ApiResponse(responseCode = "400", description = "请求体或设备名称格式不正确",
+        content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "429", description = "申请过于频繁",
+        headers = @Header(name = "Retry-After", description = "可重试前需等待的秒数", schema = @Schema(type = "integer")),
+        content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @PostMapping("/start")
     public ResponseEntity<?> start(@Valid @RequestBody(required = false) StartBody body, HttpServletRequest request) {
         long retry = limit("start:" + clientIp(request), 60, STARTS_PER_MINUTE);
@@ -61,6 +103,13 @@ public class DeviceLoginController {
     }
 
     @Authed
+    @Operation(summary = "手机扫码后预览", description = "手机端使用用户 accessToken 查询设备名称、核验码及截止时间。")
+    @ApiResponse(responseCode = "200", description = "设备名称、核验码和截止时间",
+        content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginService.Preview.class)))
+    @ApiResponse(responseCode = "401", description = "手机端会话无效", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "404", description = "扫码请求不存在", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "409", description = "已由其他账号确认或已领取", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "410", description = "二维码已过期或取消", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @PostMapping("/inspect")
     public ResponseEntity<DeviceLoginService.Preview> inspect(@CurrentUser UUID user, @RequestBody MobileBody body) {
         validateId(body.scanId());
@@ -68,12 +117,27 @@ public class DeviceLoginController {
     }
 
     @Authed
+    @Operation(summary = "手机确认设备登录", description = "训练者核对两端的六位核验码后授权。待领取时同一账号可重试确认。")
+    @ApiResponse(responseCode = "200", description = "确认成功",
+        content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginConfirmation.class)))
+    @ApiResponse(responseCode = "401", description = "手机端会话无效", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "404", description = "扫码请求不存在", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "409", description = "已由其他账号确认或已领取", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "410", description = "二维码已过期或取消", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @PostMapping("/confirm")
     public ResponseEntity<Map<String, Boolean>> confirm(@CurrentUser UUID user, @RequestBody MobileBody body) {
         validateId(body.scanId());
         return privateResponse(login.confirm(body.scanId(), user));
     }
 
+    @Operation(summary = "设备轮询并领取会话",
+        description = "按出码接口返回的间隔轮询。pending 表示继续等待。signed_in 携带一次性的领取结果。redeemed、cancelled、expired 均应停止轮询。")
+    @ApiResponse(responseCode = "200", description = "扫码状态或首次领取的设备会话",
+        content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginPoll.class)))
+    @ApiResponse(responseCode = "404", description = "扫码请求或设备凭证无效", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "429", description = "轮询过于频繁",
+        headers = @Header(name = "Retry-After", description = "可重试前需等待的秒数", schema = @Schema(type = "integer")),
+        content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @PostMapping("/poll")
     public ResponseEntity<?> poll(@RequestBody DeviceBody body, HttpServletRequest request) {
         validateDevice(body);
@@ -87,6 +151,11 @@ public class DeviceLoginController {
         return privateResponse(login.poll(body.scanId(), secretHash, ip));
     }
 
+    @Operation(summary = "设备取消扫码请求", description = "离开设备端扫码页面时，可取消未领取的请求。已领取的会话通过常规退出接口结束。")
+    @ApiResponse(responseCode = "200", description = "当前请求已取消或到期",
+        content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginCancellation.class)))
+    @ApiResponse(responseCode = "404", description = "扫码请求或设备凭证无效", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "409", description = "会话已领取", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @PostMapping("/cancel")
     public ResponseEntity<Map<String, Object>> cancel(@RequestBody DeviceBody body) {
         validateDevice(body);

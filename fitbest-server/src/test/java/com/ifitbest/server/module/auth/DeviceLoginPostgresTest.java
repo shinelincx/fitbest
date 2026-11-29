@@ -67,6 +67,30 @@ class DeviceLoginPostgresTest {
     }
 
     @Test
+    void swaggerDocumentsTheDeviceFlowWithoutLeakingServerInjectedParameters() {
+        JsonNode spec = ok(http.getForEntity("/v3/api-docs", JsonNode.class));
+        JsonNode paths = spec.path("paths");
+        for (String step : new String[]{"start", "inspect", "confirm", "poll", "cancel"}) {
+            var operation = paths.path(DEVICE + "/" + step).path("post");
+            assertThat(operation.path("tags").get(0).asText()).isEqualTo("设备扫码登录");
+            assertThat(operation.path("responses").path("200").has("content")).isTrue();
+            assertThat(operation.path("parameters").isEmpty()).isTrue();
+            if (step.equals("inspect") || step.equals("confirm")) {
+                assertThat(operation.path("security").get(0).has("userBearer")).isTrue();
+            } else {
+                assertThat(operation.path("security").isEmpty()).isTrue();
+            }
+        }
+        assertThat(paths.path("/api/v1/admin/me").path("get").path("security").get(0).has("adminBearer")).isTrue();
+        assertThat(paths.path("/api/v1/admin/me").path("get").path("parameters").isEmpty()).isTrue();
+        assertThat(spec.path("components").path("schemas").path("DeviceLoginChallenge")
+            .path("properties").has("qrPayload")).isTrue();
+        var ui = http.getForEntity("/swagger-ui/index.html", String.class);
+        assertThat(ui.getStatusCode().value()).isEqualTo(200);
+        assertThat(ui.getBody()).contains("Swagger UI");
+    }
+
+    @Test
     void deviceSignsInWithIndependentSessionAfterMobileConfirms() throws Exception {
         JsonNode mobile = signIn(user);
         String bearer = mobile.path("accessToken").asText();

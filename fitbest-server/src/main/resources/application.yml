@@ -44,6 +44,13 @@ spring:
     redis:
       url: ${REDIS_URL:redis://localhost:6379}
 
+springdoc:
+  paths-to-match: /api/v1/**
+  use-fqn: true
+  override-with-generic-response: false
+  swagger-ui:
+    disable-swagger-default-url: true
+
 management:
   endpoints:
     web:

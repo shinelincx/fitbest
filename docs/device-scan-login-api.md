@@ -1,5 +1,7 @@
 # 设备端扫码登录联调
 
+接口契约可在 [Swagger UI 的「设备扫码登录」分组](https://cloud.thinkfiter.com/swagger-ui/index.html#/设备扫码登录)查看，也可直接导入 [OpenAPI JSON](https://cloud.thinkfiter.com/v3/api-docs)。
+
 设备端应用显示动态二维码。训练者用已登录的 Fitbest 手机端从首页「扫码」进入，核对手机和设备屏幕上的六位核验码，再选择「确认登录设备」。设备端领取会话后即可访问现有用户 API。
 
 云账号扫码授权从 Fitbest 手机 Web/PWA 发起。原生访客包识别到登录码时会提供打开手机网页版的入口，训练者可在网页版登录后重新扫码。

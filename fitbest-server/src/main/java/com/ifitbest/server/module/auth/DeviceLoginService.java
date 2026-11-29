@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.infra.persistence.UserRepo;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -45,9 +46,19 @@ public class DeviceLoginService {
         }
     }
 
-    public record Start(String scanId, String qrPayload, String deviceSecret, String verificationCode,
-                        String expiresAt, int pollIntervalSeconds) {}
-    public record Preview(String deviceName, String verificationCode, String expiresAt) {}
+    @Schema(name = "DeviceLoginChallenge")
+    public record Start(
+        @Schema(description = "扫码申请编号", pattern = "[a-f0-9]{32}") String scanId,
+        @Schema(description = "用于绘制二维码的完整字符串") String qrPayload,
+        @Schema(description = "设备端轮询与取消使用的凭证", pattern = "[a-f0-9]{64}") String deviceSecret,
+        @Schema(description = "设备屏幕和手机端显示的六位核验码", example = "082314") String verificationCode,
+        @Schema(description = "服务端到期时间", format = "date-time") String expiresAt,
+        @Schema(description = "轮询间隔秒数", example = "3") int pollIntervalSeconds) {}
+    @Schema(name = "DeviceLoginPreview")
+    public record Preview(
+        @Schema(description = "设备名称，未填写时为 null", nullable = true) String deviceName,
+        @Schema(description = "手机端需核对的六位核验码", example = "082314") String verificationCode,
+        @Schema(description = "服务端到期时间", format = "date-time") String expiresAt) {}
 
     private final JdbcTemplate db;
     private final UserRepo users;
