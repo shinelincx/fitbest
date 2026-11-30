@@ -1,4 +1,9 @@
 {
+  "提醒设置仅保存在当前设备，切换账号后仍然有效。": "Les réglages des rappels sont enregistrés uniquement sur cet appareil et restent actifs si vous changez de compte.",
+  "登录已过期": "Session expirée",
+  "去登录": "Se connecter",
+  "已登录": "Connecté",
+  "未登录": "Non connecté",
   "请先登录 FitBest，再确认设备登录。": "Connectez-vous à FitBest avant de confirmer la connexion de l’appareil.",
   "打开网页版": "Ouvrir le site mobile",
   "重试": "Réessayer",

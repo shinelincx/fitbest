@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { scanNearbyDevices } from '../platform/ble/native'
 import type { BleDeviceRef } from '../platform/ble'
 
+const LIST_REFRESH_MS = 3000
 const SEARCH_HINT_DELAY_MS = 30_000
 
 export interface BluetoothSearchRequest {
@@ -21,6 +22,8 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
   const [showRetry, setShowRetry] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const showAllRef = useRef(false)
+  const touching = useRef(false)
+  const settleUntil = useRef(0)
   const finish = useRef<(device: BleDeviceRef | null) => void>(() => undefined)
   const retry = useRef<() => void>(() => undefined)
 
@@ -37,6 +40,22 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
     let scan: ReturnType<typeof scanNearbyDevices> | undefined
     let stopping: Promise<void> | undefined
     let hintTimer: number | undefined
+    const latest = new Map<string, BleDeviceRef>()
+    let dirty = false
+    function publish() {
+      if (!dirty || touching.current || performance.now() < settleUntil.current) return
+      dirty = false
+      setDevices([...latest.values()].sort((a, b) => (b.rssi ?? -Infinity) - (a.rssi ?? -Infinity)))
+    }
+    function release() {
+      if (!touching.current) return
+      touching.current = false
+      settleUntil.current = performance.now() + 750
+    }
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', release, true)
+    window.addEventListener('blur', release)
+    const refresh = request.autoSelect ? undefined : window.setInterval(publish, LIST_REFRESH_MS)
     const start = window.setTimeout(beginScan, 0)
 
     function beginScan() {
@@ -47,17 +66,13 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
           void complete(device)
           return
         }
-        setDevices((previous) => {
-          const index = previous.findIndex((item) => item.id === device.id)
-          if (index < 0) return [...previous, device]
-          const current = previous[index]
-          const rssi = device.rssi ?? current.rssi
-          const name = device.name || current.name
-          if (rssi === current.rssi && name === current.name) return previous
-          const updated = previous.slice()
-          updated[index] = { ...current, ...device, name, rssi }
-          return updated
-        })
+        const current = latest.get(device.id)
+        const name = device.name || current?.name
+        const rssi = device.rssi ?? current?.rssi
+        if (current && current.name === name && current.rssi === rssi) return
+        latest.set(device.id, { ...current, ...device, name, rssi })
+        dirty = true
+        if (!current && latest.size === 1) publish()
       }, !request.autoSelect)
       void scan.then(() => {
         if (!finished && currentRound === round) hintTimer = window.setTimeout(() => {
@@ -82,6 +97,7 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
       if (finished) return
       finished = true
       window.clearTimeout(start)
+      window.clearInterval(refresh)
       window.clearTimeout(hintTimer)
       try {
         await stopScan()
@@ -97,6 +113,8 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
       round += 1
       window.clearTimeout(hintTimer)
       setShowRetry(false)
+      latest.clear()
+      dirty = false
       setDevices([])
       void stopScan().then(() => {
         restarting = false
@@ -110,7 +128,12 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
     finish.current = (device) => { if (!device || !restarting) void complete(device) }
     return () => {
       window.clearTimeout(start)
+      window.clearInterval(refresh)
       window.clearTimeout(hintTimer)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', release, true)
+      window.removeEventListener('blur', release)
+      touching.current = false
       if (scan || stopping) void complete(null)
     }
   }, [request])
@@ -142,8 +165,10 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
           {t(showAll ? '仅显示器械' : '显示全部设备')}
         </button>
       )}
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain">
-        {devices.slice().sort((a, b) => (b.rssi ?? -Infinity) - (a.rssi ?? -Infinity)).map((device) => (
+      <div onPointerDownCapture={() => { touching.current = true }}
+        onScroll={() => { settleUntil.current = performance.now() + 750 }}
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain">
+        {devices.map((device) => (
           <button key={device.id} type="button" className="flex w-full items-center gap-3 rounded-md border border-border bg-surface px-3 py-3 text-start text-sm shadow-card active:bg-surface-2" onClick={() => finish.current(device)}>
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-text-sub"><Bluetooth size={17} /></span>
             <span className="min-w-0 flex-1">

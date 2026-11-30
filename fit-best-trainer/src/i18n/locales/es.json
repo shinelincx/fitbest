@@ -1,4 +1,9 @@
 {
+  "提醒设置仅保存在当前设备，切换账号后仍然有效。": "Los ajustes de los recordatorios solo se guardan en este dispositivo y siguen vigentes al cambiar de cuenta.",
+  "登录已过期": "La sesión ha caducado",
+  "去登录": "Iniciar sesión",
+  "已登录": "Sesión iniciada",
+  "未登录": "Sin sesión iniciada",
   "请先登录 FitBest，再确认设备登录。": "Inicia sesión en FitBest antes de confirmar el acceso del dispositivo.",
   "打开网页版": "Abrir sitio móvil",
   "重试": "Reintentar",

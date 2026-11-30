@@ -16,7 +16,7 @@ import Avatar from '../components/Avatar'
 import WeeklyShareSheet from '../components/WeeklyShareSheet'
 import { useAuth } from '../context/AuthContext'
 import { useTrainingOverview } from '../hooks/useTrainingOverview'
-import { maskContact } from '../utils/auth'
+import { isCloudAccount, maskContact } from '../utils/auth'
 import { supportsDoorAccess } from '../platform/runtime'
 import {
   formatDistance,
@@ -88,7 +88,10 @@ export default function Profile() {
               <Avatar user={user} size={64} />
               <div className="min-w-0 flex-1">
                 <h2 className="truncate font-display text-[20px] font-bold hd:lg:text-[24px]">{user.nickname}</h2>
-                <p className="mt-0.5 text-xs text-text-sub hd:lg:mt-1 hd:lg:text-[13px]">{maskContact(user)}</p>
+                <p className="mt-0.5 text-xs text-text-sub hd:lg:mt-1 hd:lg:text-[13px]">{sessionExpired || (user.id === 'guest' && !isCloudAccount()) ? (
+                    <>{sessionExpired ? t('登录已过期') : t('未登录')} · <Link className="font-medium text-primary underline" to="/login">{t('去登录')}</Link></>
+                  ) : user.phone || user.email ? maskContact(user) : t('已登录')}
+                </p>
               </div>
               <Link
                 to="/profile/edit"

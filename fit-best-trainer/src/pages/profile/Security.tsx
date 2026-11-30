@@ -1,7 +1,8 @@
+import LogoutSection from '../../components/LogoutSection'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { LogOut, Shield, Trash2 } from 'lucide-react'
+import { Shield, Trash2 } from 'lucide-react'
 import ContactVerification from '../../components/ContactVerification'
 import PageHeader from '../../components/PageHeader'
 import { useToast } from '../../components/Toast'
@@ -13,7 +14,7 @@ const inputCls =
 
 export default function Security() {
   const { t } = useTranslation()
-  const { user, changePassword, setPassword, recoverPassword, logout, deleteAccount } = useAuth()
+  const { user, changePassword, setPassword, recoverPassword, deleteAccount } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const toast = useToast()
@@ -26,7 +27,7 @@ export default function Security() {
   const [passwordVerification, setPasswordVerification] = useState<Verification>()
   const [recovering, setRecovering] = useState(location.state?.recovery === true)
 
-  const [confirmLogout, setConfirmLogout] = useState(false)
+
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deletePw, setDeletePw] = useState('')
   const [deleteError, setDeleteError] = useState('')
@@ -153,39 +154,7 @@ export default function Security() {
         <Link to="/profile/identities" className="underline">{t('查看登录方式')}</Link>
       </p>}
 
-      <section className="mb-5 overflow-hidden rounded-md border border-border bg-surface">
-        {!confirmLogout ? (
-          <button
-            onClick={() => setConfirmLogout(true)}
-            className="flex w-full items-center gap-2 px-4 py-3.5 text-left text-sm"
-          >
-            <LogOut size={15} className="text-text-sub" /> {t('退出登录')}
-          </button>
-        ) : (
-          <div className="px-4 py-3.5">
-            <p className="text-sm">{t('退出后将回到游客记录，确定退出？')}</p>
-            <div className="mt-3 flex gap-2">
-              <button onClick={() => setConfirmLogout(false)} className="flex-1 rounded-md border border-border py-2.5 text-sm">
-                {t('取消')}
-              </button>
-              <button
-                onClick={async () => {
-                  try {
-                    await logout()
-                  } catch {
-                    // 忽略登出异常，本地清理已在内部完成
-                  }
-                  toast(t('已退出登录'))
-                  navigate('/profile')
-                }}
-                className="flex-1 rounded-md bg-text py-2.5 text-sm font-semibold text-bg"
-              >
-                {t('确认退出')}
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+      <LogoutSection />
 
       <section className="overflow-hidden rounded-md border border-danger/30 bg-surface">
         {!deleteOpen ? (

@@ -18,7 +18,7 @@ export default function Notifications() {
 
   return (
     <div className="px-5 pt-5">
-      <PageHeader title={t('首页训练提醒')} desc={t('设置仅保存在此设备的浏览器，切换账号后仍适用。')} />
+      <PageHeader title={t('首页训练提醒')} desc={t('提醒设置仅保存在当前设备，切换账号后仍然有效。')} />
 
       <Toggle
         on={prefs.reminderEnabled}

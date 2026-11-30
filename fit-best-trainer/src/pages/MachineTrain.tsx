@@ -1,3 +1,4 @@
+import { TrainingStepButton } from '../components/TrainingStepButton'
 import { cadenceDisplay } from '../utils/cadence'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -141,6 +142,8 @@ export default function MachineTrain() {
   const controlPending = useRef(false)
   const [adjustingTreadmill, setAdjustingTreadmill] = useState(false)
   const [pendingTarget, setPendingTarget] = useState<{ field: 'speed' | 'incline' | 'resistance'; value: number } | null>(null)
+  const [previewTarget, setPreviewTarget] = useState<typeof pendingTarget>(null)
+  const displayedTarget = pendingTarget ?? previewTarget
   const treadmillLimits = device?.treadmillLimits
 
   const Icon = MACHINE_ICON[machineType] ?? Gauge
@@ -898,18 +901,15 @@ export default function MachineTrain() {
                             {[-1, 0, 1].map((direction) => {
                               if (direction === 0) return <div key={direction} className="min-w-0 text-center">
                                 <p className="font-mono text-lg font-bold tabular-nums">{metrics[field] ?? '—'} <span className="text-xs font-normal text-text-sub">{isSpeed ? 'km/h' : '%'}</span></p>
-                                {pendingTarget?.field === field && <p role="status" className="text-xs text-text-sub">{t('调节中')} · {pendingTarget.value}</p>}
+                                {displayedTarget?.field === field && <p role="status" className="text-xs text-text-sub">{t('调节中')} · {displayedTarget.value}</p>}
                               </div>
                               const min = range?.min ?? 0
                               const index = Math.round(((current ?? min) - min) / step) + direction
                               const target = Math.round((min + index * step) * 100) / 100
-                              return <button key={direction} type="button"
-                                aria-label={`${direction < 0 ? t('降低') : t('提高')}${label}`}
+                              return <TrainingStepButton key={direction} direction={direction} step={step} target={target} min={range?.min ?? 0} max={range?.max ?? 0} label={`${direction < 0 ? t('降低') : t('提高')}${label}`}
                                 disabled={disabled || !range || target < range.min || target > range.max}
-                                onClick={() => void adjustTreadmill(field, target)}
-                                className="grid size-11 place-items-center rounded-md bg-text text-xl font-bold text-bg disabled:opacity-30">
-                                {direction < 0 ? '−' : '+'}
-                              </button>
+                                onPreview={value => setPreviewTarget(value === null ? null : { field, value })}
+                                onCommit={value => void adjustTreadmill(field, value)} />
                             })}
                           </div>
                         </div>
@@ -931,17 +931,15 @@ export default function MachineTrain() {
                         {[-1, 0, 1].map((direction) => {
                           if (direction === 0) return <div key={direction} className="text-center">
                             <p className="font-mono text-lg font-bold tabular-nums">{current ?? '—'}</p>
-                            {pendingTarget?.field === 'resistance' && <p role="status" className="text-xs text-text-sub">{t('调节中')} · {pendingTarget.value}</p>}
+                            {displayedTarget?.field === 'resistance' && <p role="status" className="text-xs text-text-sub">{t('调节中')} · {displayedTarget.value}</p>}
                           </div>
                           const step = range.step ?? 1
                           const index = Math.round(((current ?? range.min) - range.min) / step) + direction
                           const target = Math.round((range.min + index * step) * 10) / 10
-                          return <button key={direction} type="button" aria-label={t(direction < 0 ? '降低阻力' : '提高阻力')}
+                          return <TrainingStepButton key={direction} direction={direction} step={step} target={target} min={range?.min ?? 0} max={range?.max ?? 0} label={t(direction < 0 ? '降低阻力' : '提高阻力')}
                             disabled={paused || Boolean(pausedTreadmill) || Boolean(pendingTarget) || current === undefined || target < range.min || target > range.max}
-                            onClick={() => void adjustTreadmill('resistance', target)}
-                            className="grid size-11 place-items-center rounded-md bg-text text-xl font-bold text-bg disabled:opacity-30">
-                            {direction < 0 ? '−' : '+'}
-                          </button>
+                            onPreview={value => setPreviewTarget(value === null ? null : { field: 'resistance', value })}
+                            onCommit={value => void adjustTreadmill('resistance', value)} />
                         })}
                       </div>}
                     </section>

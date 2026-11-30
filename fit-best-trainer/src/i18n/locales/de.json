@@ -1,4 +1,9 @@
 {
+  "提醒设置仅保存在当前设备，切换账号后仍然有效。": "Die Erinnerungseinstellungen werden nur auf diesem Gerät gespeichert und gelten auch nach einem Kontowechsel.",
+  "登录已过期": "Anmeldung abgelaufen",
+  "去登录": "Anmelden",
+  "已登录": "Angemeldet",
+  "未登录": "Nicht angemeldet",
   "请先登录 FitBest，再确认设备登录。": "Melde dich bei FitBest an, bevor du die Geräteanmeldung bestätigst.",
   "打开网页版": "Mobile Website öffnen",
   "重试": "Erneut versuchen",

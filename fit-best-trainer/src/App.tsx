@@ -1,3 +1,4 @@
+import { isCloudAccount } from './utils/auth'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,12 +28,12 @@ import Pins from './pages/Pins'
 import Discover from './pages/Discover'
 import { isNative, supportsDoorAccess } from './platform/runtime'
 
-function AccountPage({ children }: { children: ReactNode }) {
+function AccountPage({ children, requireLogin = false }: { children: ReactNode; requireLogin?: boolean }) {
   const { user, authPending } = useAuth()
   const { t } = useTranslation()
   const { pathname } = useLocation()
   if (authPending) return <p role="status" className="px-5 py-6 text-sm text-text-sub">{t('正在恢复登录…')}</p>
-  if (!user) return <Navigate to="/login" replace state={{ returnTo: loginReturn(pathname) }} />
+  if (!user || (requireLogin && user.id === 'guest' && !isCloudAccount())) return <Navigate to="/login" replace state={{ returnTo: loginReturn(pathname) }} />
   return children
 }
 
@@ -57,7 +58,7 @@ export default function App() {
             <Route path="/profile/goals" element={<AccountPage><EditProfile goals /></AccountPage>} />
             <Route
               path="/profile/security"
-              element={isNative ? <Navigate to="/profile/settings" replace /> : <AccountPage><Security /></AccountPage>}
+              element={<AccountPage requireLogin><Security /></AccountPage>}
             />
             <Route path="/profile/settings" element={<Settings />} />
             <Route path="/profile/settings/feedback" element={<FeedbackSettings />} />

@@ -1,4 +1,9 @@
 {
+  "提醒设置仅保存在当前设备，切换账号后仍然有效。": "Reminder settings are saved only on this device and still apply when you switch accounts.",
+  "登录已过期": "Sign-in expired",
+  "去登录": "Sign in",
+  "已登录": "Signed in",
+  "未登录": "Not signed in",
   "请先登录 FitBest，再确认设备登录。": "Sign in to FitBest before confirming device sign-in.",
   "打开网页版": "Open mobile website",
   "重试": "Retry",

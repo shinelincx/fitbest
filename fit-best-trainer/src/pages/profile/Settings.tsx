@@ -1,3 +1,6 @@
+import LogoutSection from '../../components/LogoutSection'
+import { useAuth } from '../../context/AuthContext'
+import { isCloudAccount } from '../../utils/auth'
 import FeedbackForm, { type FeedbackReceipt } from '../../../../race-trainer-shared/FeedbackForm'
 import { getAccessUserId, request } from '../../api/client'
 import { useState, type ReactNode } from 'react'
@@ -30,6 +33,8 @@ function Row(props: { to: string; icon: ReactNode; label: string; desc: string }
 export default function Settings() {
   const { t } = useTranslation()
   const prefs = getPrefs()
+  const { user } = useAuth()
+  const hasLogin = user && (isCloudAccount() || user.id !== 'guest')
   const { installed } = usePwa()
 
   return (
@@ -51,7 +56,7 @@ export default function Settings() {
           label={t('首页训练提醒')}
           desc={prefs.reminderEnabled ? t('本设备 · 每天 {{time}}', { time: prefs.reminderTime }) : t('本设备 · 已关闭')}
         />
-        {!isNative && (
+        {(!isNative || hasLogin) && (
           <Row to="/profile/security" icon={<Shield size={16} />} label={t('账号与安全')} desc={t('修改密码 · 退出登录 · 注销账号')} />
         )}
         <Row to="/profile/settings/training" icon={<Volume2 size={16} />} label={t('训练偏好')} desc={`${t('提示音')} · ${t('震动反馈')}`} />
@@ -61,6 +66,7 @@ export default function Settings() {
         <Row to="/profile/settings/feedback" icon={<MessageSquare size={16} />} label={t('意见反馈')} desc={t('报告问题或提出建议')} />
         <Row to="/profile/about" icon={<Info size={16} />} label={t('关于 FITBEST')} desc={t('版本 1.0.0 · 隐私与协议')} />
       </section>
+      {isNative && hasLogin && <LogoutSection />}
     </div>
   )
 }
