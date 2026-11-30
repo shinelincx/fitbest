@@ -83,8 +83,12 @@ class DeviceLoginPostgresTest {
         }
         assertThat(paths.path("/api/v1/admin/me").path("get").path("security").get(0).has("adminBearer")).isTrue();
         assertThat(paths.path("/api/v1/admin/me").path("get").path("parameters").isEmpty()).isTrue();
-        assertThat(spec.path("components").path("schemas").path("DeviceLoginChallenge")
-            .path("properties").has("qrPayload")).isTrue();
+        var schemas = spec.path("components").path("schemas");
+        var challenge = schemas.path("DeviceLoginChallenge").path("properties");
+        assertThat(challenge.has("qrPayload")).isTrue();
+        assertThat(challenge.path("verificationCode").path("deprecated").asBoolean()).isTrue();
+        assertThat(schemas.path("DeviceLoginPreview").path("properties")
+            .path("verificationCode").path("deprecated").asBoolean()).isTrue();
         var ui = http.getForEntity("/swagger-ui/index.html", String.class);
         assertThat(ui.getStatusCode().value()).isEqualTo(200);
         assertThat(ui.getBody()).contains("Swagger UI");
@@ -100,7 +104,7 @@ class DeviceLoginPostgresTest {
         JsonNode challenge = ok(start);
         assertThat(start.getHeaders().getCacheControl()).contains("no-store");
         assertThat(Instant.parse(challenge.path("expiresAt").asText())).isBetween(beforeStart.plusSeconds(89), Instant.now().plusSeconds(91));
-        assertThat(challenge.path("pollIntervalSeconds").asInt()).isEqualTo(3);
+        assertThat(challenge.path("pollIntervalSeconds").asInt()).isEqualTo(1);
         String scanId = challenge.path("scanId").asText();
         String secret = challenge.path("deviceSecret").asText();
         assertThat(secret).isNotBlank().isNotEqualTo(scanId);

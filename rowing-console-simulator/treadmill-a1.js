@@ -71,7 +71,6 @@ export function mountTreadmillA1(screen, online) {
       <p data-instructions>使用 Fitbest 手机端首页的「扫码」。</p>
       <div class="treadmill-qr" data-challenge hidden>
         <canvas role="img" aria-label="FITBEST Treadmill A1 设备登录二维码"></canvas>
-        <p>核验码</p><strong class="treadmill-code" data-code></strong>
         <p data-expiry></p>
       </div>
       <strong class="treadmill-user" data-user hidden></strong>
@@ -87,7 +86,6 @@ export function mountTreadmillA1(screen, online) {
   const accountView = screen.querySelector('[data-user]');
   const status = screen.querySelector('[role=status]');
   const expiry = screen.querySelector('[data-expiry]');
-  const code = screen.querySelector('[data-code]');
   const canvas = screen.querySelector('canvas');
   const instructions = screen.querySelector('[data-instructions]');
 
@@ -202,7 +200,6 @@ export function mountTreadmillA1(screen, online) {
       current.challenge = challenge;
       current.expiresAt = Date.parse(challenge.expiresAt);
       drawQr(canvas, challenge.qrPayload);
-      code.textContent = challenge.verificationCode;
       message = '等待手机扫码确认';
       tick();
       schedule(current);

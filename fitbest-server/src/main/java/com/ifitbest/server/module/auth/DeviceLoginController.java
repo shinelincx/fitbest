@@ -44,6 +44,7 @@ public class DeviceLoginController {
     private static final String SCAN_ID_PATTERN = "[a-f0-9]{32}";
     private static final int STARTS_PER_MINUTE = 120;
     private static final int POLLS_PER_SOURCE = 120;
+    private static final int POLL_RATE_LIMIT_WINDOW_SECONDS = 3;
 
     @Schema(name = "DeviceLoginStartRequest")
     public record StartBody(
@@ -87,7 +88,7 @@ public class DeviceLoginController {
     }
 
     @Operation(summary = "申请设备登录二维码",
-        description = "设备端将 qrPayload 原样绘制成二维码，并在同屏显示 verificationCode。二维码有效期为 90 秒，只能领取一次。")
+        description = "设备端将 qrPayload 原样绘制成二维码。二维码有效期为 90 秒，只能领取一次。")
     @ApiResponse(responseCode = "200", description = "二维码及设备凭证",
         content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginService.Start.class)))
     @ApiResponse(responseCode = "400", description = "请求体或设备名称格式不正确",
@@ -103,8 +104,8 @@ public class DeviceLoginController {
     }
 
     @Authed
-    @Operation(summary = "手机扫码后预览", description = "手机端使用用户 accessToken 查询设备名称、核验码及截止时间。")
-    @ApiResponse(responseCode = "200", description = "设备名称、核验码和截止时间",
+    @Operation(summary = "手机扫码后预览", description = "手机端使用用户 accessToken 查询设备名称及截止时间。")
+    @ApiResponse(responseCode = "200", description = "设备名称和截止时间",
         content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginService.Preview.class)))
     @ApiResponse(responseCode = "401", description = "手机端会话无效", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @ApiResponse(responseCode = "404", description = "扫码请求不存在", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
@@ -117,7 +118,7 @@ public class DeviceLoginController {
     }
 
     @Authed
-    @Operation(summary = "手机确认设备登录", description = "训练者核对两端的六位核验码后授权。待领取时同一账号可重试确认。")
+    @Operation(summary = "手机确认设备登录", description = "训练者扫码后点击确认即可授权，设备自动领取会话。待领取时同一账号可重试确认。")
     @ApiResponse(responseCode = "200", description = "确认成功",
         content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginConfirmation.class)))
     @ApiResponse(responseCode = "401", description = "手机端会话无效", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
@@ -142,11 +143,10 @@ public class DeviceLoginController {
     public ResponseEntity<?> poll(@RequestBody DeviceBody body, HttpServletRequest request) {
         validateDevice(body);
         String ip = clientIp(request);
-        int interval = DeviceLoginService.POLL_INTERVAL_SECONDS;
-        long retry = limit("poll:ip:" + ip, interval, POLLS_PER_SOURCE);
+        long retry = limit("poll:ip:" + ip, POLL_RATE_LIMIT_WINDOW_SECONDS, POLLS_PER_SOURCE);
         if (retry > 0) return throttled(retry);
         String secretHash = Times.sha256Hex(body.deviceSecret());
-        retry = limit("poll:request:" + body.scanId() + ":" + secretHash, interval, 3);
+        retry = limit("poll:request:" + body.scanId() + ":" + secretHash, POLL_RATE_LIMIT_WINDOW_SECONDS, 3);
         if (retry > 0) return throttled(retry);
         return privateResponse(login.poll(body.scanId(), secretHash, ip));
     }

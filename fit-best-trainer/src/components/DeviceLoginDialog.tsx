@@ -6,7 +6,6 @@ import { isNative } from '../platform/runtime'
 
 interface Preview {
   deviceName: string | null
-  verificationCode: string
 }
 
 export function parseDeviceLoginQr(raw: string): { scanId: string | null } | null {
@@ -94,8 +93,6 @@ export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, o
       ) : preview && !unavailable ? (
         <div className="mt-3 rounded-xl bg-surface p-4">
           <p className="break-words text-sm font-semibold">{preview.deviceName || t('设备端应用')}</p>
-          <p className="mt-1 text-sm text-text-sub">{t('确认核验码与设备屏幕一致。')}</p>
-          <p className="mt-2 font-mono text-2xl font-semibold tracking-widest">{preview.verificationCode}</p>
         </div>
       ) : null}
       {busy && <p role="status" className="mt-3 text-sm text-text-sub">{t('正在处理…')}</p>}

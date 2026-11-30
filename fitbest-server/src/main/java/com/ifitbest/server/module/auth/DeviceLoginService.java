@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DeviceLoginService {
-    static final int POLL_INTERVAL_SECONDS = 3;
+    private static final int POLL_INTERVAL_SECONDS = 1;
     private static final int VALID_SECONDS = 90;
     private static final String SELECT = """
         SELECT device_name, verification_code, expires_at, user_id, status
@@ -51,13 +51,13 @@ public class DeviceLoginService {
         @Schema(description = "扫码申请编号", pattern = "[a-f0-9]{32}") String scanId,
         @Schema(description = "用于绘制二维码的完整字符串") String qrPayload,
         @Schema(description = "设备端轮询与取消使用的凭证", pattern = "[a-f0-9]{64}") String deviceSecret,
-        @Schema(description = "设备屏幕和手机端显示的六位核验码", example = "082314") String verificationCode,
+        @Schema(description = "兼容旧版客户端的六位码", example = "082314", deprecated = true) String verificationCode,
         @Schema(description = "服务端到期时间", format = "date-time") String expiresAt,
-        @Schema(description = "轮询间隔秒数", example = "3") int pollIntervalSeconds) {}
+        @Schema(description = "轮询间隔秒数", example = "1") int pollIntervalSeconds) {}
     @Schema(name = "DeviceLoginPreview")
     public record Preview(
         @Schema(description = "设备名称，未填写时为 null", nullable = true) String deviceName,
-        @Schema(description = "手机端需核对的六位核验码", example = "082314") String verificationCode,
+        @Schema(description = "兼容旧版客户端的六位码", example = "082314", deprecated = true) String verificationCode,
         @Schema(description = "服务端到期时间", format = "date-time") String expiresAt) {}
 
     private final JdbcTemplate db;
