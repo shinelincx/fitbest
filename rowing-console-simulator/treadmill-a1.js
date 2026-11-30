@@ -67,7 +67,7 @@ async function revokeSession(tokens) {
   }
 }
 
-export function mountTreadmillA1(screen, online, machine) {
+export function mountTreadmillA1(screen, online, machine, options = {}) {
   screen.innerHTML = `
     <header class="sbar"><span class="live"></span></header>
     <section class="treadmill-main">
@@ -93,8 +93,8 @@ export function mountTreadmillA1(screen, online, machine) {
   const expiry = screen.querySelector('[data-expiry]');
   const canvas = screen.querySelector('canvas');
   const instructions = screen.querySelector('[data-instructions]');
-  const deviceName = machine?.name || DEVICE_NAME;
-  screen.querySelector('.live').textContent = machine ? deviceName : 'FITBEST · TREADMILL A1';
+  const deviceName = machine?.name || options.deviceName || DEVICE_NAME;
+  screen.querySelector('.live').textContent = machine || options.deviceName ? deviceName : 'FITBEST · TREADMILL A1';
   canvas.setAttribute('aria-label', deviceName + ' 设备登录二维码');
   if (machine) {
     const serial = screen.querySelector('[data-serial]');
@@ -116,7 +116,7 @@ export function mountTreadmillA1(screen, online, machine) {
     start.hidden = Boolean(attempt?.challenge || session);
     start.disabled = Boolean(attempt) || !connected();
     cancel.hidden = !attempt;
-    logout.hidden = !session;
+    logout.hidden = options.hideLogout || !session;
     const next = connected() ? message : '网络已断开，连接后可继续。';
     if (status.textContent !== next) status.textContent = next;
   }
@@ -172,6 +172,17 @@ export function mountTreadmillA1(screen, online, machine) {
           if (user.id !== result.user?.id) throw new Error('账号与登录结果不一致');
           session.nickname = user.nickname || 'Fitbest 用户';
           message = '已登录';
+          if (options.notifyHost) {
+            try {
+              window.FitBestLogin?.postMessage(JSON.stringify({
+                version: 1,
+                type: 'fitbest.login.succeeded',
+                user: { id: user.id, nickname: session.nickname },
+              }));
+            } catch {
+              // The page can also be used without an Android host.
+            }
+          }
         } catch {
           if (session !== accepted) return;
           session = null;
@@ -262,6 +273,7 @@ export function mountTreadmillA1(screen, online, machine) {
   window.addEventListener('offline', onNetwork);
   window.addEventListener('pagehide', onPageHide);
   render();
+  if (options.autoStart) start.click();
 
   return {
     setOnline(value) {

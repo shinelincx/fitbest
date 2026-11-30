@@ -19,11 +19,14 @@ function useCountdown() {
   return [left, setLeft] as const
 }
 
-export default function AuthPage({ mode, scanLogin = false }: { mode: 'login' | 'register'; scanLogin?: boolean }) {
+export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const location = useLocation()
-  const returnTo = scanLogin ? '/login/scan' : loginReturn(location.state?.returnTo)
+  const scanId = location.state?.deviceLoginScanId
+  const scanReturn = typeof scanId === 'string' && /^[a-f0-9]{32}$/.test(scanId)
+  const returnTo = scanReturn ? '/' : loginReturn(location.state?.returnTo)
+  const returnState = scanReturn ? { deviceLoginScanId: scanId } : undefined
   const recovery = location.state?.recovery === true
   const toast = useToast()
   const {
@@ -156,7 +159,7 @@ export default function AuthPage({ mode, scanLogin = false }: { mode: 'login' | 
         await loginWithWechatPhone(wxPhone, wxCode)
         toast(t('微信登录成功'))
       }
-      navigate(recovery ? '/profile/security' : returnTo, { replace: true, state: recovery ? { recovery: true } : undefined })
+      navigate(recovery ? '/profile/security' : returnTo, { replace: true, state: recovery ? { recovery: true } : returnState })
     } catch (err) {
       showError(err instanceof Error ? err.message : t('操作失败，请重试'), field)
     } finally {
@@ -171,7 +174,7 @@ export default function AuthPage({ mode, scanLogin = false }: { mode: 'login' | 
       const account = await loginWithWechat()
       if (account) {
         toast(t('微信登录成功'))
-        navigate(returnTo, { replace: true })
+        navigate(returnTo, { replace: true, state: returnState })
       } else {
         setWechatStep('new')
       }
@@ -498,11 +501,11 @@ export default function AuthPage({ mode, scanLogin = false }: { mode: 'login' | 
         )}
       </form>
 
-      {!scanLogin && <p className="reveal reveal-3 mt-5 pb-2 text-center">
+      <p className="reveal reveal-3 mt-5 pb-2 text-center">
         <Link to="/" className="text-[14px] text-text-sub underline underline-offset-2">
           {t('先逛逛，稍后登录')}
         </Link>
-      </p>}
+      </p>
     </div>
   )
 }

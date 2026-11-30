@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>FitBest 扫码登录</title>
+  <style>
+    body { margin: 0; font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 30rem; margin: auto; padding: 1.5rem; text-align: center; }
+    button { min-height: 44px; padding: .5rem 1rem; }
+    canvas { display: block; max-width: 100%; height: auto; margin: 1rem auto; image-rendering: pixelated; }
+  </style>
+</head>
+<body>
+  <main id="login"><p role="status">正在加载扫码登录…</p></main>
+  <script type="module">
+    const screen = document.querySelector('#login');
+    try {
+      const { mountTreadmillA1 } = await import('./treadmill-a1.js');
+      const flow = mountTreadmillA1(screen, true, null, {
+        deviceName: 'FitBest 扫码登录', autoStart: true, notifyHost: true, hideLogout: true,
+      });
+      window.addEventListener('pageshow', async (event) => {
+        if (!event.persisted) return;
+        await flow.reset();
+        screen.querySelector('[data-start]')?.click();
+      });
+    } catch {
+      screen.textContent = '暂时无法加载扫码登录，请检查网络后刷新。';
+    }
+  </script>
+</body>
+</html>

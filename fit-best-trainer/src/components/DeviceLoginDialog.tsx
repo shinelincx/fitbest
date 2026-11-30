@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, request } from '../api/client'
 import { useNativeBack } from '../platform/NativeRuntime'
-import { isNative } from '../platform/runtime'
 
 interface Preview {
   deviceName: string | null
@@ -88,7 +87,7 @@ export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, o
       <h2 id="device-login-title" className="font-display text-lg font-bold">{t('设备扫码登录')}</h2>
       {signInRequired ? (
         <p className="mt-3 text-sm text-text-sub">
-          {t(isNative ? '请在 Fitbest 手机网页版登录并重新扫码。' : '请先登录 Fitbest，再重新扫码。')}
+          {t('请先登录 FitBest，再确认设备登录。')}
         </p>
       ) : preview && !unavailable ? (
         <div className="mt-3 rounded-xl bg-surface p-4">
@@ -107,7 +106,7 @@ export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, o
         </button>
         {signInRequired ? (
           <button type="button" onClick={onSignIn} className="min-h-11 flex-1 rounded-md bg-text px-3 text-sm font-semibold text-bg">
-            {t(isNative ? '打开网页版' : '登录')}
+            {t('登录')}
           </button>
         ) : !unavailable && (
           <button type="button" onClick={() => void submit(preview ? 'confirm' : 'inspect')} disabled={busy}

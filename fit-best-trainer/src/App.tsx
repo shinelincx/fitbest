@@ -20,7 +20,6 @@ import DoorAccess from './pages/profile/DoorAccess'
 import Data from './pages/profile/Data'
 import About from './pages/profile/About'
 import AuthPage from './pages/Auth'
-import ScanLogin from './pages/ScanLogin'
 import SharePage from './pages/SharePage'
 import Strength from './pages/Strength'
 import PinTrain from './pages/PinTrain'
@@ -72,9 +71,8 @@ export default function App() {
             <Route path="/profile/notifications" element={<Notifications />} />
             <Route path="/profile/data" element={<Data />} />
             <Route path="/profile/about" element={<About />} />
-            <Route path="/login" element={isNative ? <Navigate to="/profile" replace /> : <AuthPage mode="login" />} />
-            <Route path="/login/scan" element={isNative ? <Navigate to="/profile" replace /> : <ScanLogin />} />
-            <Route path="/register" element={isNative ? <Navigate to="/profile" replace /> : <AuthPage mode="register" />} />
+            <Route path="/login" element={<AuthPage mode="login" />} />
+            <Route path="/register" element={<AuthPage mode="register" />} />
             <Route path="/s/:id" element={<SharePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

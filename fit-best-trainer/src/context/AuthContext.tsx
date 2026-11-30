@@ -56,20 +56,19 @@ const AuthContext = createContext<AuthValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Account | null>(() =>
-    isNative ? getLocalGuestAccount() : getSessionUser(),
+    getSessionUser() ?? (isNative && !getAccessUserId() ? getLocalGuestAccount() : null),
   )
   const [tokenChange, setTokenChange] = useState(0)
-  const [authPending, setAuthPending] = useState(() => !isNative && Boolean(getAccessUserId()) && !getSessionUser())
-  const sessionExpired = !isNative && user !== null && isCloudAccount() && !hasAccessFor(user.id)
+  const [authPending, setAuthPending] = useState(() => Boolean(getAccessUserId()) && !getSessionUser())
+  const sessionExpired = user !== null && isCloudAccount() && !hasAccessFor(user.id)
 
   useEffect(() => {
-    if (isNative) return
     let generation = 0
     const refresh = () => setTokenChange((value) => value + 1)
     async function restore() {
       const version = ++generation
       const local = getSessionUser()
-      setUser(local)
+      setUser(local ?? (isNative && !getAccessUserId() ? getLocalGuestAccount() : null))
       setAuthPending(!local && Boolean(getAccessUserId()))
       if (!local && getAccessUserId()) {
         try {
@@ -154,7 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function logout() {
     await logoutAccount()
-    setUser(getSessionUser())
+    setUser(getSessionUser() ?? (isNative ? getLocalGuestAccount() : null))
   }
 
   async function updateProfile(patch: ProfilePatch) {

@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -65,6 +65,14 @@ export default function Home() {
   const overview = useTrainingOverview(user?.id ?? null, sessionExpired)
   const toast = useToast()
   const navigate = useNavigate()
+  const location = useLocation()
+
+  useEffect(() => {
+    const scanId = location.state?.deviceLoginScanId
+    if (typeof scanId !== 'string' || !/^[a-f0-9]{32}$/.test(scanId) || !user || !hasAccessFor(user.id)) return
+    setDeviceLogin({ scanId, userId: user.id })
+    navigate('/', { replace: true, state: null })
+  }, [location.state, navigate, user])
 
   const handleScanned = useCallback(async (raw: string) => {
     setScanOpen(false)
@@ -361,12 +369,7 @@ export default function Home() {
           onClose={() => setDeviceLogin(null)}
           onSignIn={() => {
             setDeviceLogin(null)
-            if (isNative) {
-              void openExternal(import.meta.env.VITE_PUBLIC_WEB_URL || 'https://cloud.thinkfiter.com/fitbest/')
-                .catch(() => toast(t('暂时无法完成设备登录，请重试。')))
-            } else {
-              navigate('/login')
-            }
+            navigate('/login', { state: { deviceLoginScanId: deviceLogin.scanId } })
           }}
           onConfirmed={onDeviceLoginConfirmed}
         />

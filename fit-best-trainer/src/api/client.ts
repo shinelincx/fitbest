@@ -12,7 +12,28 @@
  *   - Refresh 也过期 → 清 token（调用方回落游客/重新登录）
  */
 
-const BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.trim() || '/fit-best/api/v1'
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
+
+const native = Capacitor.isNativePlatform()
+const BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.trim() ||
+  (native ? 'https://cloud.thinkfiter.com/fit-best/api/v1' : '/fit-best/api/v1')
+
+async function fetchApi(url: string, options: RequestInit): Promise<Response> {
+  if (!native || options.body instanceof FormData) return fetch(url, options)
+  options.signal?.throwIfAborted()
+  const response = await CapacitorHttp.request({
+    url,
+    method: options.method,
+    headers: options.headers as Record<string, string>,
+    data: typeof options.body === 'string' ? JSON.parse(options.body) : undefined,
+    connectTimeout: 10_000,
+    readTimeout: 10_000,
+  })
+  options.signal?.throwIfAborted()
+  const body = [204, 205, 304].includes(response.status) ? null
+    : typeof response.data === 'string' ? response.data : JSON.stringify(response.data)
+  return new Response(body, { status: response.status })
+}
 const ACCESS_KEY = 'fitbest:access'
 const REFRESH_KEY = 'fitbest:refresh'
 export const SESSION_TOKEN_EVENT = 'fitbest:session-token'
@@ -67,7 +88,7 @@ let pendingRefresh: { refresh: string; result: Promise<string | null> } | undefi
 
 async function doRefresh(access: string, refresh: string): Promise<string | null> {
   try {
-    const res = await fetch(`${BASE}/auth/refresh`, {
+    const res = await fetchApi(`${BASE}/auth/refresh`, {
       method: 'POST',
       signal: AbortSignal.timeout?.(10_000),
       headers: { 'Content-Type': 'application/json' },
@@ -120,7 +141,7 @@ export interface RequestOptions {
 export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
   const form = options.body instanceof FormData
   const doFetch = async (token: string | null): Promise<Response> =>
-    fetch(`${BASE}${path}`, {
+    fetchApi(`${BASE}${path}`, {
       method: options.method ?? 'GET',
       signal: options.signal,
       headers: {
