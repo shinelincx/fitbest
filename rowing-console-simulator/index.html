@@ -381,6 +381,24 @@ body{background:linear-gradient(180deg,#E8EAEF 0%,#D4D8DF 100%);color:var(--text
 .land .sumchart .bars{height:70px;margin-top:10px}
 @media (max-width:1200px){.brand__sub{display:none}}
 @media (max-width:980px){.phoneStage{display:none}}
+.treadmill-main{flex:1;display:grid;place-content:center;justify-items:center;gap:24px;padding:36px;text-align:center}
+.treadmill-main h1{font-size:46px;line-height:1.12}
+.treadmill-main p{font-size:22px;line-height:1.5;color:var(--muted)}
+.treadmill-main [role=status]{min-height:33px;max-width:100%;color:var(--text)}
+.treadmill-main button{font:600 24px var(--sans);min-height:64px;border-radius:14px;padding:10px 32px}
+.treadmill-main button:focus-visible{outline:3px solid var(--text);outline-offset:5px}
+.treadmill-main button.btn--brand{background:#bd1c12;border-color:#bd1c12}
+.treadmill-main button.btn--brand:hover{background:#a81810;border-color:#a81810}
+.treadmill-qr{display:grid;justify-items:center;gap:10px}
+.treadmill-main [hidden]{display:none}
+.treadmill-qr canvas{width:320px;height:320px;image-rendering:pixelated;background:#fff}
+.treadmill-qr .treadmill-code{color:var(--text);font:700 38px var(--mono);letter-spacing:.18em}
+.treadmill-user{font-size:38px;font-weight:700;max-width:min(100%,520px);overflow-wrap:anywhere}
+.land .treadmill-main{gap:10px;padding:18px}
+.land .treadmill-main h1{font-size:32px}
+.land .treadmill-qr canvas{width:225px;height:225px}
+.land .treadmill-main button{min-height:54px}
+@media (max-width:600px){.topbar{padding-inline:12px;gap:10px}.brand strong{display:none}}
 </style>
 </head>
 <body>
@@ -399,6 +417,7 @@ body{background:linear-gradient(180deg,#E8EAEF 0%,#D4D8DF 100%);color:var(--text
       <select id="deviceSel">
         <option value="tft">TFT</option>
         <option value="pm5">PM5</option>
+        <option value="treadmill-a1">FITBEST Treadmill A1</option>
       </select>
     </label>
     <label class="tool">
@@ -485,10 +504,13 @@ var S = {
 /* 设备注册表：以后新增设备只需加一项（内置或 iframe 页面） */
 var DEVICES = {
   tft:{ label:'TFT',  src:null },
-  pm5:{ label:'PM5',  src:'/console/pm5/', portraitOnly:true }
+  pm5:{ label:'PM5',  src:'/console/pm5/', portraitOnly:true },
+  'treadmill-a1':{ label:'FITBEST Treadmill A1' }
 };
 var DEV_STORE='console_device_v1';
 try{ var _dv=localStorage.getItem(DEV_STORE); if(_dv && DEVICES[_dv]) S.device=_dv; }catch(e){}
+var requestedDevice = new URLSearchParams(location.search).get('device');
+if(Object.hasOwn(DEVICES, requestedDevice)) S.device=requestedDevice;
 function curDevice(){ return DEVICES[S.device] || DEVICES.tft; }
 var CHALLENGES = [
   {key:'sprint', name:'500米冲刺',  desc:'全力爆发 · 最大功率测试', total:1, dist:500,  rest:0,  pb:96},
@@ -529,6 +551,24 @@ var GUEST  = {name:'访客', nickname:'访客', band:null, serial:null, guest:tr
 
 var host = document.getElementById('screenHost');
 var deviceWrap = document.getElementById('deviceWrap');
+var treadmill = null;
+
+function renderTreadmill(){
+  var screen = host.querySelector('.treadmill-screen');
+  if(!screen){
+    host.innerHTML = '<div class="screen treadmill-screen"><div class="treadmill-main" role="status">正在加载跑步机仪表…</div></div>';
+    screen = host.querySelector('.treadmill-screen');
+    import('./treadmill-a1.js').then(function(module){
+      if(!screen.isConnected || S.device!=='treadmill-a1') return;
+      treadmill = module.mountTreadmillA1(screen, S.online);
+    }).catch(function(){
+      if(!screen.isConnected) return;
+      screen.querySelector('[role=status]').textContent = '无法加载跑步机仪表，请刷新页面。';
+    });
+  }
+  screen.classList.toggle('land', S.land);
+  if(treadmill) treadmill.setOnline(S.online);
+}
 
 function later(fn, ms){ var id=setTimeout(fn,ms); S.timers.push(id); return id; }
 function every(fn, ms){ var id=setInterval(fn,ms); S.timers.push(id); return id; }
@@ -601,6 +641,13 @@ function render(){
   var dev = curDevice();
   var devEl=document.getElementById('device');
   if(devEl) devEl.classList.toggle('noShell', !!dev.src);
+  if(S.device==='treadmill-a1'){
+    renderTreadmill();
+    layout();
+    syncToolbar();
+    return;
+  }
+  if(treadmill){ treadmill.dispose(); treadmill=null; }
   if(dev.src){
     host.innerHTML = '<div class="screen pm5Screen"><iframe class="devFrame" src="'+dev.src+'" title="'+dev.label+' 仪表模拟器"></iframe></div>';
     var fr=host.querySelector('.devFrame');
@@ -1828,18 +1875,26 @@ function hidePause(){ var o=document.getElementById('pauseOv'); if(o) o.remove()
 /* ================= 工具栏 ================= */
 function syncToolbar(){
   var dev = curDevice();
+  var isTreadmill = S.device==='treadmill-a1';
   document.getElementById('deviceSel').value = S.device;
   document.getElementById('jump').value = S.state;
-  document.getElementById('jump').disabled = !!dev.src;
+  document.getElementById('jump').disabled = !!dev.src || isTreadmill;
   document.getElementById('oriSel').disabled = !!dev.portraitOnly;
-  var canQR = (S.state==='attract') && !dev.src;
+  var canQR = (S.state==='attract') && !dev.src && !isTreadmill;
+  document.getElementById('phoneConfirm').hidden = isTreadmill;
+  document.getElementById('phoneFail').hidden = isTreadmill;
   document.getElementById('phoneConfirm').disabled = !canQR;
   document.getElementById('phoneFail').disabled = !canQR;
 }
 document.getElementById('deviceSel').addEventListener('change', function(e){
-  if(!DEVICES[e.target.value]) return;
+  if(!Object.hasOwn(DEVICES, e.target.value)) return;
   S.device=e.target.value;
   try{ localStorage.setItem(DEV_STORE, S.device); }catch(err){}
+  var url = new URL(location.href);
+  if(S.device==='treadmill-a1' || url.searchParams.has('device')){
+    url.searchParams.set('device', S.device);
+    try{ history.replaceState(null, '', url); }catch(err){}
+  }
   render();
 });
 document.getElementById('jump').addEventListener('change', function(e){ go(e.target.value); });
@@ -1856,6 +1911,7 @@ document.getElementById('phoneFail').addEventListener('click', function(){
   if(S.state==='attract'){ toast('扫码失败 · App 未响应，请重试'); }
 });
 document.getElementById('reset').addEventListener('click', function(){
+  if(S.device==='treadmill-a1' && treadmill) treadmill.reset();
   S={state:'attract',online:true,zoom:S.zoom,land:S.land,device:S.device,user:null,selectedMode:'free',intervalCfg:{total:6,dist:500,rest:60},challenge:null,sess:null,releaseT:0,timers:[],set:loadSettings()};
   document.getElementById('offline').checked=false;
   go('attract');

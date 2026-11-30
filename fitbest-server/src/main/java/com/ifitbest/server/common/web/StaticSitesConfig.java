@@ -18,6 +18,7 @@ import org.springframework.web.servlet.resource.PathResourceResolver;
  *      · 未命中路由 → 回退各自 index.html（站点前缀隔离，互不串扰）
  *
  *  - 官网资源与模拟器：/fitbestwebsite /console → 静态文件缓存 7 天
+ *    模拟器入口和脚本使用协商缓存，以便及时加载新版仪表。
  *    官网首页由 WebsiteController 渲染已发布的内容，使用独立的缓存策略。
  *
  * 资源根目录由 fitbest.web.root 配置（容器内默认 /opt/fitbest/web，宿主机挂载）。
@@ -69,6 +70,12 @@ public class StaticSitesConfig implements WebMvcConfigurer {
                 .resourceChain(true)
                 .addResolver(new SpaResourceResolver());
         }
+
+        registry.addResourceHandler("/console/*.html", "/console/*.js")
+            .addResourceLocations("file:" + webRoot + "/console/")
+            .setCacheControl(CacheControl.noCache())
+            .resourceChain(true)
+            .addResolver(new PathResourceResolver());
 
         for (String[] site : PLAIN_SITES) {
             registry.addResourceHandler(site[0] + "/**")

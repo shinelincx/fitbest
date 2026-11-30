@@ -1,7 +1,8 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const workspace = fileURLToPath(new URL('../../', import.meta.url))
 const output = resolve(process.argv[2] ?? join(workspace, 'fitbest-server', 'web'))
@@ -45,6 +46,24 @@ for (const [source, site, files] of [
   for (const file of files) {
     cpSync(join(workspace, source, file), join(target, file), { recursive: true })
   }
+}
+
+// Bundle the QR encoder already installed by the admin console for use by the static simulator.
+const admin = join(workspace, 'fit-best-admin')
+const requireAdmin = createRequire(join(admin, 'package.json'))
+const { rolldown } = await import(pathToFileURL(requireAdmin.resolve('rolldown')))
+const encoder = join(admin, 'node_modules', '@rc-component', 'qrcode')
+const treadmill = await rolldown({
+  input: join(workspace, 'rowing-console-simulator', 'treadmill-a1.js'),
+  resolve: { alias: { 'fitbest-qr-encoder': join(encoder, 'es', 'libs', 'qrcodegen.js') } },
+})
+try {
+  await treadmill.write({
+    file: join(output, 'console', 'treadmill-a1.js'), format: 'esm',
+    banner: `/*! QR encoder copyright (c) Project Nayuki\n${readFileSync(join(encoder, 'LICENSE'), 'utf8')}\n*/`,
+  })
+} finally {
+  await treadmill.close()
 }
 
 console.log(`静态站点已构建到 ${output}`)
