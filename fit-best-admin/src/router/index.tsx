@@ -6,7 +6,7 @@ import AdminLayout from '@/layouts/AdminLayout'
 import { Result } from 'antd'
 import { useAdminStore } from '@/store/admin'
 import type { AdminInfo } from '@/api/admin'
-import { canAccessFeedback, canAccessWebsite, canManageAccounts, isPlatform } from '@/utils/adminPermissions'
+import { canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform } from '@/utils/adminPermissions'
 
 const Login = lazy(() => import('@/pages/login'))
 const Dashboard = lazy(() => import('@/pages/dashboard'))
@@ -20,6 +20,7 @@ const MachineModels = lazy(() => import('@/pages/machines/Models'))
 const Gyms = lazy(() => import('@/pages/gyms'))
 const Events = lazy(() => import('@/pages/events'))
 const Feedback = lazy(() => import('@/pages/feedback'))
+const DoorAccess = lazy(() => import('@/pages/door-access'))
 const Audit = lazy(() => import('@/pages/audit'))
 const Accounts = lazy(() => import('@/pages/system/Accounts'))
 const Organizations = lazy(() => import('@/pages/system/Organizations'))
@@ -75,6 +76,7 @@ export const router = createBrowserRouter(
           { path: 'gyms', element: withSuspense(<Gyms />) },
           { path: 'events', element: withSuspense(<Events />) },
           { path: 'feedback', element: <Restricted allowed={canAccessFeedback}><Feedback /></Restricted> },
+          { path: 'door-access', element: <Restricted allowed={canManageDoorAccess}><DoorAccess /></Restricted> },
           { path: 'audit', element: withSuspense(<Audit />) },
           { path: 'my-password', element: withSuspense(<Password />) },
           { path: 'system/accounts', element: <Restricted allowed={canManageAccounts}><Accounts /></Restricted> },

@@ -1,0 +1,304 @@
+package com.ifitbest.server.module.dooraccess;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Component
+class DoorAccessSync {
+    private final JdbcTemplate db;
+    private final TransactionTemplate transactions;
+    private final DoorAccessService access;
+    private final DoorAccessCloud cloud;
+    private final DoorAccessPhotos photos;
+
+    DoorAccessSync(JdbcTemplate db, TransactionTemplate transactions, DoorAccessService access,
+                   DoorAccessCloud cloud, DoorAccessPhotos photos) {
+        this.db = db;
+        this.transactions = transactions;
+        this.access = access;
+        this.cloud = cloud;
+        this.photos = photos;
+    }
+
+    @Scheduled(fixedDelayString = "${FITBEST_DOOR_ACCESS_SYNC_MS:7000}", initialDelayString = "${FITBEST_DOOR_ACCESS_SYNC_MS:7000}")
+    public void sync() {
+        db.update("UPDATE door_access_grants g SET allowed=false,state='revoking'," + DoorAccessService.RESET
+            + " WHERE allowed AND expires_at<=now()");
+        if (!cloud.enabled()) return;
+        // ponytail: one worker per database. Keep below the device issue API's per-minute limit.
+        transactions.executeWithoutResult(tx -> {
+            if (!Boolean.TRUE.equals(db.queryForObject("SELECT pg_try_advisory_xact_lock(1161943120)", Boolean.class))) return;
+            var job = access.first("""
+                SELECT g.id,g.gym_id,g.user_id,s.org_id FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
+                WHERE g.state IN ('queued','syncing','partial','failed','revoking') AND g.next_attempt<=now()
+                ORDER BY g.next_attempt,g.id LIMIT 1
+                """);
+            if (job == null) return;
+            UUID grantId = (UUID) job.get("id");
+            UUID gym = (UUID) job.get("gym_id");
+            UUID org = (UUID) job.get("org_id");
+            UUID user = (UUID) job.get("user_id");
+            var member = access.first("SELECT * FROM door_access_members WHERE org_id=? AND user_id=? FOR UPDATE", org, user);
+            var grant = access.first("SELECT * FROM door_access_grants WHERE id=? AND next_attempt<=now() FOR UPDATE", grantId);
+            if (grant == null) return;
+            try {
+                process(grantId, user, gym, org, grant, member);
+            } catch (DoorAccessCloud.Failure e) {
+                retry(grantId, grant, e.code == 120524 ? "海康无待下发任务，尚无对应设备确认" : e.getMessage());
+            } catch (IllegalStateException e) {
+                retry(grantId, grant, e.getMessage());
+            }
+        });
+    }
+
+    @Scheduled(fixedDelay = 3_600_000)
+    public void purgePhotos() {
+        db.update("""
+            UPDATE door_access_requests SET photo=NULL,photo_until=NULL,
+                state=CASE WHEN state='pending' THEN 'withdrawn' ELSE state END
+            WHERE photo IS NOT NULL AND photo_until<=now()
+            """);
+        db.update("""
+            DELETE FROM door_access_card_claims c
+            WHERE c.touched_at<now()-interval '1 hour' AND NOT EXISTS (
+                SELECT 1 FROM door_access_members m JOIN door_access_requests r
+                  ON r.id IN (m.card_id,m.remote_card_id)
+                WHERE c.org_id=m.org_id AND c.user_id=m.user_id AND c.card_no=r.card_no
+              ) AND NOT EXISTS (
+                SELECT 1 FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
+                WHERE c.org_id=s.org_id AND c.user_id=g.user_id AND g.state NOT IN ('active','revoked')
+              )
+            """);
+        db.update("""
+            UPDATE door_access_requests r SET card_no=NULL WHERE r.state='withdrawn' AND r.card_no IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM door_access_card_claims c WHERE c.org_id=r.org_id AND c.user_id=r.user_id AND c.card_no=r.card_no
+              ) AND NOT EXISTS (SELECT 1 FROM door_access_members m WHERE m.remote_card_id=r.id OR m.card_id=r.id)
+            """);
+    }
+
+    private void process(UUID id, UUID user, UUID gym, UUID org, Map<String, Object> grant, Map<String, Object> member) {
+        if (member == null) throw new IllegalStateException("门禁账号映射不存在");
+        var site = cloud.site(gym, org);
+        if (member.get("remote_team") != null && !site.authTeamNo().equals(member.get("remote_team"))) {
+            throw new IllegalStateException("海康团队映射已变更，需先处理历史授权");
+        }
+        if (grant.get("remote_device") != null && !site.deviceSerial().equals(grant.get("remote_device"))) {
+            throw new IllegalStateException("门店设备映射已变更，需先处理历史授权");
+        }
+        boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
+        UUID face = allowed ? (UUID) member.get("face_id") : null;
+        UUID card = allowed ? (UUID) member.get("card_id") : null;
+        String person = (String) member.get("remote_person");
+        String batch = (String) grant.get("batch_no");
+        String group = (String) grant.get("remote_group");
+        if (batch != null) {
+            poll(id, grant, face, card, cloud.batch(site, batch, person));
+            return;
+        }
+        if (person == null && !allowed) {
+            finish(id, false, null, null);
+            return;
+        }
+        if (person == null) {
+            String phone = access.phone(user);
+            if (phone == null) throw new IllegalStateException("用户尚未绑定已验证手机号");
+            var profile = access.first("SELECT nickname FROM users WHERE id=?", user);
+            person = cloud.person(site, user, (String) profile.get("nickname"), phone);
+            db.update("UPDATE door_access_members SET remote_team=?,remote_person=? WHERE org_id=? AND user_id=?",
+                site.authTeamNo(), person, org, user);
+        }
+        db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
+        boolean changed = syncCredential(site, person, org, user, member, "face", 3)
+            | syncCredential(site, person, org, user, member, "card", 1);
+        if (allowed) {
+            if (group == null) {
+                group = cloud.group(site, id, person);
+                db.update("UPDATE door_access_grants SET remote_group=? WHERE id=?", group, id);
+                changed = true;
+            }
+            if (!changed && confirmed(grant, true, face, card)) {
+                finish(id, true, face, card);
+                return;
+            }
+        } else {
+            if (group == null && grant.get("attempted_at") != null) group = cloud.findGroup(site, id);
+            if (group != null) {
+                cloud.deleteGroup(site, group);
+                db.update("UPDATE door_access_grants SET remote_group=NULL WHERE id=?", id);
+            }
+            if (group == null && confirmed(grant, false, null, null) && grant.get("attempted_at") == null) {
+                finish(id, false, null, null);
+                return;
+            }
+        }
+        db.update("UPDATE door_access_grants SET attempted_at=now() WHERE id=?", id);
+        batch = cloud.issue(site);
+        db.update("""
+            UPDATE door_access_grants SET state=?,batch_no=?,issued_revision=revision,
+                next_attempt=now()+interval '7 seconds',failure=NULL WHERE id=?
+            """, allowed ? "syncing" : "revoking", batch, id);
+    }
+
+    private boolean syncCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,
+                                   Map<String, Object> member, String kind, int type) {
+        UUID desired = (UUID) member.get(kind + "_id");
+        UUID previous = (UUID) member.get("remote_" + kind + "_id");
+        String previousKey = (String) member.get("remote_" + kind + "_key");
+        if (Objects.equals(previous, desired) && (desired == null || previousKey != null)) return false;
+        List<JsonNode> list = cloud.credentials(site, person);
+        if (previous != null && previousKey == null && !Objects.equals(previous, desired)) {
+            var oldRequest = access.first("SELECT card_no FROM door_access_requests WHERE id=?", previous);
+            previousKey = credentialKey(list, type, kind, previous,
+                oldRequest == null ? "" : Objects.toString(oldRequest.get("card_no"), ""));
+        }
+        String actualKey = null;
+        if (desired != null) {
+            String content;
+            if ("face".equals(kind)) {
+                var row = access.first("""
+                    SELECT id FROM door_access_requests WHERE id=? AND state='approved' AND photo IS NOT NULL AND photo_until>now()
+                    """, desired);
+                if (row == null) throw new IllegalStateException("待下发的人脸原图已清理，请重新采集");
+                content = photos.share(desired);
+            } else {
+                var row = access.first("SELECT card_no FROM door_access_requests WHERE id=? AND state='approved'", desired);
+                if (row == null || row.get("card_no") == null) throw new IllegalStateException("待下发的卡号已移除");
+                content = row.get("card_no").toString();
+            }
+            actualKey = credentialKey(list, type, kind, desired, content);
+            if (actualKey == null) {
+                String oldKey = previousKey;
+                if ("face".equals(kind) && list.stream().anyMatch(row ->
+                    row.path("type").asInt() == type && !row.path("id").asText().equals(oldKey))) {
+                    throw new IllegalStateException("海康人员已绑定其他人脸，需先核对归属");
+                }
+                if ("face".equals(kind) && previousKey != null) {
+                    cloud.deleteCredential(site, previousKey);
+                    previousKey = null;
+                }
+                if (previousKey == null) remember(org, user, kind, desired, null);
+                cloud.addCredential(site, person, type, content);
+                actualKey = credentialKey(cloud.credentials(site, person), type, kind, desired, content);
+                if (actualKey == null) throw new IllegalStateException("海康凭证尚未返回可核对的记录");
+            }
+        }
+        if (previousKey != null && !previousKey.equals(actualKey)) cloud.deleteCredential(site, previousKey);
+        remember(org, user, kind, desired, actualKey);
+        return true;
+    }
+
+    private void remember(UUID org, UUID user, String kind, UUID desired, String actualKey) {
+        db.update("UPDATE door_access_members SET remote_" + kind + "_id=?,remote_" + kind + "_key=? WHERE org_id=? AND user_id=?",
+            desired, actualKey, org, user);
+    }
+
+    private static String credentialKey(List<JsonNode> list, int type, String kind, UUID request, String content) {
+        return list.stream().filter(row -> row.path("type").asInt() == type)
+            .filter(row -> {
+                String value = row.path("content").asText();
+                return "face".equals(kind) ? value.contains("/api/v1/door-access/photo/" + request + "?") : value.equals(content);
+            }).map(row -> DoorAccessCloud.requireNumericId(row.path("id"))).findFirst().orElse(null);
+    }
+
+    private void poll(UUID id, Map<String, Object> grant, UUID face, UUID card, List<DoorAccessCloud.Result> rows) {
+        boolean outdated = !Objects.equals(grant.get("issued_revision"), grant.get("revision"));
+        Object time = grant.get("attempted_at");
+        Instant attempted = time instanceof OffsetDateTime offset ? offset.toInstant() : ((Timestamp) time).toInstant();
+        boolean withinWindow = attempted.isAfter(Instant.now().minusSeconds(180));
+        if ((rows.isEmpty() || rows.stream().anyMatch(r -> r.status() == 3)) && withinWindow) {
+            db.update("UPDATE door_access_grants SET next_attempt=now()+interval '7 seconds' WHERE id=?", id);
+            return;
+        }
+        boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
+        if (outdated) {
+            db.update("UPDATE door_access_grants SET batch_no=NULL,state=?,next_attempt=now() WHERE id=?",
+                allowed ? "queued" : "revoking", id);
+            return;
+        }
+        if (!allowed) {
+            if (proof(rows, 5, 2) || (
+                revokeProof(rows, 1, grant.get("effective_face_id")) && revokeProof(rows, 2, grant.get("effective_card_id"))
+                && (proof(rows, 1, 2) || proof(rows, 2, 2)))) {
+                finish(id, false, null, null);
+            } else {
+                db.update("UPDATE door_access_grants SET batch_no=NULL WHERE id=?", id);
+                retry(id, grant, "设备尚未确认撤销");
+            }
+            return;
+        }
+        UUID effectiveFace = (UUID) grant.get("effective_face_id");
+        UUID effectiveCard = (UUID) grant.get("effective_card_id");
+        boolean faceOk = credentialProof(rows, 1, face, effectiveFace, grant);
+        boolean cardOk = credentialProof(rows, 2, card, effectiveCard, grant);
+        if (faceOk && cardOk && (face != null || card != null)) {
+            finish(id, true, face, card);
+            return;
+        }
+        if (withinWindow && rows.stream().noneMatch(r -> r.status() == 2)) {
+            db.update("UPDATE door_access_grants SET next_attempt=now()+interval '7 seconds' WHERE id=?", id);
+            return;
+        }
+        db.update("""
+            UPDATE door_access_grants SET effective_face_id=?,effective_card_id=?,face_state=?,card_state=?,
+                state=?,batch_no=NULL,failure='部分凭证未获设备确认',attempts=attempts+1,
+                next_attempt=now()+interval '2 minutes' WHERE id=?
+            """, faceOk ? face : effectiveFace, cardOk ? card : effectiveCard,
+            shown(face, faceOk), shown(card, cardOk),
+            (faceOk && face != null) || (cardOk && card != null) ? "partial" : "failed", id);
+    }
+
+    private static String shown(UUID desired, boolean ok) {
+        return desired == null ? (ok ? null : "revoking") : (ok ? "active" : "failed");
+    }
+
+    private static boolean credentialProof(List<DoorAccessCloud.Result> rows, int type, UUID desired, UUID last,
+                                           Map<String, Object> grant) {
+        if (desired == null) return last == null || proof(rows, type, 2);
+        if (proof(rows, type, 1)) return true;
+        return desired.equals(last) && rows.stream().noneMatch(r -> r.type() == type && r.status() != 1)
+            && (Boolean.TRUE.equals(grant.get("effective_allowed")) || !rows.isEmpty());
+    }
+
+    private static boolean revokeProof(List<DoorAccessCloud.Result> rows, int type, Object last) {
+        return last == null || proof(rows, type, 2);
+    }
+
+    private static boolean proof(List<DoorAccessCloud.Result> rows, int type, int operation) {
+        return rows.stream().anyMatch(r -> r.type() == type && r.operation() == operation && r.status() == 1)
+            && rows.stream().noneMatch(r -> r.type() == type && r.operation() == operation && r.status() != 1);
+    }
+
+    private static boolean confirmed(Map<String, Object> grant, boolean allowed, UUID face, UUID card) {
+        return Boolean.valueOf(allowed).equals(grant.get("effective_allowed"))
+            && Objects.equals(face, grant.get("effective_face_id")) && Objects.equals(card, grant.get("effective_card_id"));
+    }
+
+    private void finish(UUID id, boolean allowed, UUID face, UUID card) {
+        db.update("""
+            UPDATE door_access_grants SET state=?,effective_allowed=?,effective_face_id=?,effective_card_id=?,
+                face_state=?,card_state=?,batch_no=NULL,failure=NULL,attempts=0,attempted_at=NULL WHERE id=?
+            """, allowed ? "active" : "revoked", allowed, face, card,
+            face == null ? null : "active", card == null ? null : "active", id);
+    }
+
+    private void retry(UUID id, Map<String, Object> grant, String message) {
+        int attempts = (Integer) grant.get("attempts");
+        db.update("""
+            UPDATE door_access_grants SET state=?,failure=?,attempts=attempts+1,
+                next_attempt=now()+make_interval(secs => ?) WHERE id=?
+            """, Boolean.TRUE.equals(grant.get("allowed")) ? "failed" : "revoking",
+            message, Math.min(900, 15 * (1 << Math.min(attempts, 6))), id);
+    }
+}

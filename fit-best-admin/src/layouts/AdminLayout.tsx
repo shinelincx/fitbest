@@ -19,7 +19,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAdminStore } from '@/store/admin'
 import { stripBase } from '@/router/base'
 import { BRAND_META, type BrandFilter } from '@/utils/brand'
-import { canAccessFeedback, canAccessWebsite, canManageAccounts, isPlatform, roleLabels } from '@/utils/adminPermissions'
+import { canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform, roleLabels } from '@/utils/adminPermissions'
 
 const { Sider, Header, Content } = Layout
 const { Text } = Typography
@@ -40,6 +40,7 @@ const menuItems = [
   { key: '/machines', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械' },
   { key: '/machine-models', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械型号' },
   { key: '/gyms', icon: <ShopOutlined />, label: '门店' },
+  { key: '/door-access', icon: <LockOutlined aria-hidden="true" />, label: '门禁管理' },
   { key: '/events', icon: <CalendarOutlined />, label: '赛事' },
   { key: '/feedback', icon: <FileTextOutlined />, label: '意见反馈' },
   { key: '/audit', icon: <FileTextOutlined />, label: '审计日志' },
@@ -152,7 +153,9 @@ export default function AdminLayout() {
         <Menu
           mode="inline"
           selectedKeys={[stripBase(location.pathname).startsWith('/users/') ? '/users' : stripBase(location.pathname)]}
-          items={[...menuItems.filter(({ key }) => key !== '/feedback' || canAccessFeedback(admin)), ...maintenanceItems]}
+          items={[...menuItems.filter(({ key }) =>
+            (key !== '/feedback' || canAccessFeedback(admin)) && (key !== '/door-access' || canManageDoorAccess(admin))
+          ), ...maintenanceItems]}
           onClick={({ key }) => {
             if (key.startsWith('ext:')) {
               const url = EXT_LINKS[key]

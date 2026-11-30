@@ -45,7 +45,8 @@ public class AuditInterceptor implements HandlerInterceptor {
             return;
         }
         if (request.getRequestURI().startsWith("/api/v1/admin/system/")
-            || request.getRequestURI().startsWith("/api/v1/admin/feedback/")) {
+            || request.getRequestURI().startsWith("/api/v1/admin/feedback/")
+            || request.getRequestURI().startsWith("/api/v1/admin/door-access/")) {
             return; // 系统维护操作在业务事务内写入结构化审计。
         }
         Object payloadObj = request.getAttribute(AdminAuthInterceptor.ATTR_ADMIN);

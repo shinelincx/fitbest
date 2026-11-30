@@ -1,0 +1,347 @@
+package com.ifitbest.server.module.dooraccess;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.math.BigInteger;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.URLDecoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import javax.crypto.Cipher;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+@Component
+class DoorAccessCloud {
+    record Site(UUID orgId, String authTeamNo, String departmentNo, String deviceSerial, boolean managed) {}
+    record Token(String access, String refresh, Instant until) {
+        boolean valid() { return Instant.now().plusSeconds(120).isBefore(until); }
+    }
+    record Result(int type, int operation, int status) {}
+
+    static final class Failure extends RuntimeException {
+        final int code;
+        Failure(int code) { super("海康接口错误 " + code); this.code = code; }
+    }
+
+    private final ObjectMapper json;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
+    private final boolean enabled;
+    private final String base;
+    private final String key;
+    private final String secret;
+    private final String developerToken;
+    private final boolean encrypted;
+    private final Map<UUID, Site> sites;
+    private final Map<String, Token> teams = new HashMap<>();
+    private Token app;
+
+    DoorAccessCloud(ObjectMapper json,
+                    @Value("${FITBEST_DOOR_ACCESS_ENABLED:false}") boolean enabled,
+                    @Value("${FITBEST_DOOR_ACCESS_SITES:}") String sitesJson,
+                    @Value("${FITBEST_HIKIOT_API_BASE:https://open-api.hikiot.com}") String base,
+                    @Value("${FITBEST_HIKIOT_APP_KEY:}") String key,
+                    @Value("${FITBEST_HIKIOT_APP_SECRET:}") String secret,
+                    @Value("${FITBEST_HIKIOT_DEVELOPER_TOKEN:}") String developerToken,
+                    @Value("${FITBEST_HIKIOT_ENCRYPTED:true}") boolean encrypted) throws IOException {
+        this.json = json;
+        this.enabled = enabled;
+        this.base = base.replaceAll("/+$", "");
+        this.key = key;
+        this.secret = secret;
+        this.developerToken = developerToken;
+        this.encrypted = encrypted;
+        sites = sitesJson.isBlank() ? Map.of() : json.readValue(sitesJson, new TypeReference<Map<UUID, Site>>() {});
+        var serials = new HashSet<String>();
+        var organizations = new HashMap<String, UUID>();
+        var organizationTeams = new HashMap<UUID, String>();
+        for (Site site : sites.values()) {
+            if (!site.managed()) continue;
+            if (site.orgId() == null || !identifier(site.authTeamNo()) || !identifier(site.departmentNo())
+                || !identifier(site.deviceSerial()) || !serials.add(site.deviceSerial())) {
+                throw new IllegalArgumentException("门禁设备映射无效或重复");
+            }
+            UUID org = organizations.putIfAbsent(site.authTeamNo(), site.orgId());
+            String team = organizationTeams.putIfAbsent(site.orgId(), site.authTeamNo());
+            if ((org != null && !org.equals(site.orgId())) || (team != null && !team.equals(site.authTeamNo()))) {
+                throw new IllegalArgumentException("Fitbest 组织与海康团队须一一映射");
+            }
+        }
+    }
+
+    boolean enabled() {
+        return enabled && !key.isBlank() && !secret.isBlank() && !developerToken.isBlank();
+    }
+
+    boolean configured(UUID gym, UUID org) {
+        Site site = sites.get(gym);
+        return site != null && site.managed() && org.equals(site.orgId());
+    }
+
+    Site site(UUID gym, UUID org) {
+        if (!configured(gym, org)) throw new IllegalStateException("试点设备的授权归属未配置");
+        return sites.get(gym);
+    }
+
+    String person(Site site, UUID user, String name, String phone) {
+        String job = user.toString().replace("-", "");
+        var matches = people(site, phone);
+        if (!matches.isEmpty()) {
+            if (matches.size() == 1 && job.equals(matches.get(0).path("jobNumber").asText())) {
+                return requireId(matches.get(0).path("personNo"));
+            }
+            throw new IllegalStateException("海康已存在该手机号，需核对人员归属");
+        }
+        return requireId(business(site, "POST", "/team/v1/person/add", Map.of(
+            "personName", providerName(name), "departNo", site.departmentNo(), "phone", phone, "jobNumber", job))
+            .path("data").path("personNo"));
+    }
+
+    String confirmPerson(Site site, String phone, String person) {
+        var matches = people(site, phone);
+        if (matches.size() != 1 || !person.equals(matches.get(0).path("personNo").asText())) {
+            throw new IllegalStateException("海康人员与账号的已验证手机号不匹配");
+        }
+        if (!credentials(site, person).isEmpty()) {
+            throw new IllegalStateException("该人员已有海康凭证，需先核对现有授权及迁移范围");
+        }
+        return requireId(matches.get(0).path("personNo"));
+    }
+
+    private JsonNode people(Site site, String phone) {
+        var response = business(site, "GET", "/team/v1/person/page",
+            Map.of("page", 1, "size", 20, "departNo", site.departmentNo(), "phone", phone));
+        var matches = response.path("data");
+        if (!matches.isArray()) throw new IllegalStateException("海康人员查询格式异常");
+        return matches;
+    }
+
+    List<JsonNode> credentials(Site site, String person) {
+        var rows = business(site, "GET", "/team/v1/person/listIdentifications", Map.of("personNo", person)).path("data");
+        if (!rows.isArray()) throw new IllegalStateException("海康凭证查询格式异常");
+        var result = new ArrayList<JsonNode>();
+        rows.forEach(result::add);
+        return result;
+    }
+
+    void addCredential(Site site, String person, int type, String content) {
+        if (!business(site, "POST", "/team/v1/person/addIdentification",
+            Map.of("personNo", person, "type", type, "content", content)).path("data").asBoolean()) {
+            throw new IllegalStateException("海康未确认录入凭证");
+        }
+    }
+
+    void deleteCredential(Site site, String id) {
+        try {
+            if (!business(site, "POST", "/team/v1/person/deleteIdentification",
+                Map.of("id", new BigInteger(id))).path("data").asBoolean()) {
+                throw new IllegalStateException("海康未确认删除凭证");
+            }
+        } catch (Failure e) {
+            if (e.code != 150403) throw e;
+        }
+    }
+
+    String group(Site site, UUID grant, String person) {
+        String existing = findGroup(site, grant);
+        if (existing != null) return existing;
+        return requireNumericId(business(site, "POST", "/issue/v1/authorityConfig/add", Map.of(
+            "configName", groupName(grant), "configDesc", "Fitbest " + grant, "selectSubjectType", 1,
+            "persons", List.of(Map.of("type", 1, "id", person)),
+            "devices", List.of(Map.of("type", 1, "id", site.deviceSerial())))).path("data"));
+    }
+
+    String findGroup(Site site, UUID grant) {
+        String name = groupName(grant);
+        String description = "Fitbest " + grant;
+        for (int page = 1; ; page++) {
+            var response = business(site, "GET", "/issue/v1/authorityConfig/page", Map.of("page", page, "size", 50));
+            var rows = response.path("data");
+            if (!rows.isArray()) throw new IllegalStateException("海康配置查询格式异常");
+            for (var row : rows) {
+                if (description.equals(row.path("configDesc").asText()) && name.equals(row.path("configName").asText())) {
+                    return requireNumericId(row.path("id"));
+                }
+            }
+            if (rows.isEmpty() || rows.size() < 50 || page * 50 >= response.path("count").asInt(Integer.MAX_VALUE)) break;
+            if (page == 100) throw new IllegalStateException("海康权限组查询超过范围");
+        }
+        return null;
+    }
+
+    private static String groupName(UUID grant) {
+        return "FB-" + grant.toString().replace("-", "").substring(0, 16);
+    }
+
+    void deleteGroup(Site site, String id) {
+        try {
+            business(site, "GET", "/issue/v1/authorityConfig/delete", Map.of("id", id));
+        } catch (Failure e) {
+            if (e.code != 120501) throw e;
+        }
+    }
+
+    String issue(Site site) {
+        return requireId(business(site, "POST", "/issue/v1/issuedJob/manualIssue",
+            Map.of("issueType", 0, "deviceScope", 1, "deviceSerials", List.of(site.deviceSerial()))).path("data"));
+    }
+
+    List<Result> batch(Site site, String batch, String person) {
+        var result = new ArrayList<Result>();
+        for (int page = 1; ; page++) {
+            var response = business(site, "POST", "/issue/v1/issuedJob/batchDetailPage",
+                Map.of("batchNo", batch, "page", page, "size", 50));
+            var rows = response.path("data");
+            if (!rows.isArray()) throw new IllegalStateException("海康下发结果格式异常");
+            for (var row : rows) {
+                if (person.equals(row.path("personNo").asText()) && site.deviceSerial().equals(row.path("deviceSerial").asText())) {
+                    result.add(new Result(row.path("dataType").asInt(), row.path("operateType").asInt(), row.path("sendStatus").asInt()));
+                }
+            }
+            if (rows.isEmpty() || rows.size() < 50 || page * 50 >= response.path("count").asInt(Integer.MAX_VALUE)) return result;
+            if (page == 100) throw new IllegalStateException("海康批次查询超过范围");
+        }
+    }
+
+    private synchronized JsonNode business(Site site, String method, String path, Map<String, ?> fields) {
+        return call(method, path, fields, getApp().access(), getTeam(site.authTeamNo()), encrypted);
+    }
+
+    private Token getApp() {
+        if (app == null || !app.valid()) {
+            var data = call("POST", "/auth/exchangeAppToken", Map.of("appKey", key, "appSecret", secret),
+                null, null, false).path("data");
+            app = token(data, "appAccessToken", "refreshAppToken", Duration.ofHours(1));
+        }
+        return app;
+    }
+
+    private String getTeam(String team) {
+        Token token = teams.get(team);
+        if (token == null || !token.valid()) {
+            String path = "/auth/third/saas/getSaasAccessToken";
+            Map<String, ?> fields = Map.of("authTeamNo", team);
+            if (token != null && !token.refresh().isBlank()) {
+                path = "/auth/third/saas/refreshSaasAccessToken";
+                fields = Map.of("authTeamNo", team, "saasAccessToken", token.access(), "refreshSaasAccessToken", token.refresh());
+            }
+            var data = call("POST", path, fields, getApp().access(), developerToken, encrypted).path("data");
+            token = token(data, "saasAccessToken", "refreshSaasAccessToken", Duration.ofDays(1));
+            teams.put(team, token);
+        }
+        return token.access();
+    }
+
+    private static Token token(JsonNode data, String name, String refresh, Duration unit) {
+        String access = data.path(name).asText();
+        int count = data.path("expiresIn").asInt();
+        if (access.isBlank() || count < 1 || count > 365) throw new IllegalStateException("海康访问凭证格式异常");
+        return new Token(access, data.path(refresh).asText(), Instant.now().plus(unit.multipliedBy(count)));
+    }
+
+    private JsonNode call(String method, String path, Map<String, ?> fields, String app, String team, boolean encrypt) {
+        try {
+            HttpRequest.Builder request;
+            if ("GET".equals(method)) {
+                String query = fields.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                    .map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("&"));
+                if (encrypt) query = "querySecret=" + encode(rsa(true, query));
+                request = HttpRequest.newBuilder(URI.create(base + path + "?" + query)).GET();
+            } else {
+                String body = json.writeValueAsString(fields);
+                if (encrypt) body = json.writeValueAsString(Map.of("bodySecret", rsa(true, body)));
+                request = HttpRequest.newBuilder(URI.create(base + path)).POST(HttpRequest.BodyPublishers.ofString(body));
+            }
+            request.timeout(Duration.ofSeconds(8)).header("Content-Type", "application/json");
+            if (app != null) request.header("App-Access-Token", app);
+            if (team != null) request.header("User-Access-Token", team);
+            var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) throw new IllegalStateException("海康接口 HTTP " + response.statusCode());
+            var result = json.readTree(response.body());
+            int code = result.path("code").asInt(-1);
+            if (code != 0) throw new Failure(code);
+            if (encrypt && result.path("data").isTextual() && !result.path("data").asText().isBlank()) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) result)
+                    .set("data", json.readTree(rsa(false, result.path("data").asText())));
+            }
+            return result;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("海康接口调用已中断");
+        } catch (IOException | GeneralSecurityException | IllegalArgumentException e) {
+            throw new IllegalStateException("海康接口连接或加解密失败");
+        }
+    }
+
+    private String rsa(boolean encrypt, String value) throws GeneralSecurityException {
+        var pk = (RSAPrivateKey) KeyFactory.getInstance("RSA")
+            .generatePrivate(new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(secret)));
+        int modulusBytes = (pk.getModulus().bitLength() + 7) / 8;
+        var cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, pk);
+        var input = encrypt ? encode(value).getBytes(StandardCharsets.UTF_8) : Base64.getDecoder().decode(value);
+        int chunk = encrypt ? modulusBytes - 11 : modulusBytes;
+        var output = new ByteArrayOutputStream();
+        for (int start = 0; start < input.length; start += chunk) {
+            output.writeBytes(cipher.doFinal(input, start, Math.min(chunk, input.length - start)));
+        }
+        return encrypt ? Base64.getEncoder().encodeToString(output.toByteArray())
+            : URLDecoder.decode(output.toString(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    static String requireId(JsonNode node) {
+        String id = node.asText();
+        if (!identifier(id) && !id.matches("[A-Za-z0-9_:-]{65,128}")) throw new IllegalStateException("海康返回的标识无效");
+        return id;
+    }
+
+    static String requireNumericId(JsonNode node) {
+        String id = node.asText();
+        if (!id.matches("[1-9][0-9]{0,30}")) throw new IllegalStateException("海康返回的凭证或配置编号无效");
+        return id;
+    }
+
+    private static boolean identifier(String id) {
+        return id != null && id.matches("[A-Za-z0-9_:-]{1,64}");
+    }
+
+    private static String providerName(String name) {
+        if (name == null || name.isBlank()) return "Fitbest";
+        var result = new StringBuilder();
+        int length = 0;
+        for (int offset = 0; offset < name.length(); ) {
+            int cp = name.codePointAt(offset);
+            var value = new String(Character.toChars(cp));
+            length += value.getBytes(StandardCharsets.UTF_8).length;
+            if (length > 32) break;
+            result.append(value);
+            offset += value.length();
+        }
+        return result.toString();
+    }
+}

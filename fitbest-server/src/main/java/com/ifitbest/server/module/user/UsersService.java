@@ -27,6 +27,7 @@ import com.ifitbest.server.infra.persistence.UserRepo;
 import com.ifitbest.server.infra.redis.RedisCodeService;
 import com.ifitbest.server.module.auth.AuthService;
 import com.ifitbest.server.module.auth.TokenService;
+import com.ifitbest.server.module.dooraccess.DoorAccessService;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -46,10 +47,11 @@ public class UsersService {
     private final TokenService tokens;
     private final WechatGateway wechat;
     private final AuthService auth;
+    private final DoorAccessService doorAccess;
 
     public UsersService(UserRepo users, UserIdentityRepo identities, UserCredentialRepo credentials,
                         UserGoalRepo goals, RedisCodeService codes, TokenService tokens, WechatGateway wechat,
-                        AuthService auth) {
+                        AuthService auth, DoorAccessService doorAccess) {
         this.users = users;
         this.identities = identities;
         this.credentials = credentials;
@@ -58,6 +60,7 @@ public class UsersService {
         this.tokens = tokens;
         this.wechat = wechat;
         this.auth = auth;
+        this.doorAccess = doorAccess;
     }
 
     public record Verification(@NotNull IdentityType channel, @NotBlank @Pattern(regexp = "^\\d{6}$") String code) {
@@ -338,6 +341,7 @@ public class UsersService {
         user.setDeletedAt(Times.nowUtc());
         user.setUpdatedAt(Times.nowUtc());
         users.save(user);
+        doorAccess.accountDeleted(userId);
         tokens.revokeAll(userId);
         return Map.of("ok", true);
     }

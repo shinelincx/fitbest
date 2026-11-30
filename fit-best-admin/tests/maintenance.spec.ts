@@ -14,6 +14,49 @@ function useFixtureAccount(page: Page, admin: AdminInfo) {
   }, admin)
 }
 
+test('门禁管理员审批卡号并向指定门店提交授权', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  let approved = false
+  let granted = false
+  const request = { id: 'card-1', kind: 'card', card_no: '001234', card_hint: '••••1234',
+    nickname: '门禁账号', created_at: '2026-11-29T14:00:00Z' }
+  await page.route('**/admin/door-access/**', route => {
+    const endpoint = new URL(route.request().url()).pathname.split('/door-access/')[1]
+    if (endpoint === 'queue') return route.fulfill({ json: approved ? [] : [request] })
+    if (endpoint === 'gyms') return route.fulfill({ json: [{ id: 'gym-1', name: '试点门店', org_id: 'org-1', configured: true }] })
+    if (endpoint === 'lookup') return route.fulfill({ json: {
+      userId: 'account-1', nickname: '门禁账号', phoneHint: '139****1234', requests: approved ? [request] : [],
+    } })
+    if (endpoint === 'requests/card-1/review') {
+      approved = route.request().postDataJSON().approve === true
+      return route.fulfill({ json: {} })
+    }
+    if (endpoint === 'grants' && route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toMatchObject({ userId: 'account-1', gymIds: ['gym-1'], cardId: 'card-1' })
+      granted = true
+      return route.fulfill({ json: {} })
+    }
+    if (endpoint === 'grants') return route.fulfill({ json: granted ? [
+      { id: 'grant-1', nickname: '门禁账号', gym_name: '试点门店', state: 'queued', allowed: true, card_state: 'queued' },
+    ] : [] })
+    return route.abort()
+  })
+  await page.goto('/fit-best/door-access')
+  await expect(page.getByText('门禁卡 · 001234')).toBeVisible()
+  await page.getByRole('button', { name: '通过', exact: true }).click()
+  await expect(page.getByText('审核已通过')).toBeVisible()
+  await page.getByRole('combobox', { name: '管理门店' }).click()
+  await page.getByText('试点门店', { exact: true }).click()
+  await page.getByLabel('已验证手机号').fill('13900001234')
+  await page.getByRole('button', { name: '查询账号' }).click()
+  await expect(page.getByText('门禁账号 · 139****1234')).toBeVisible()
+  await page.getByRole('combobox', { name: '门禁卡凭证' }).click()
+  await page.getByText(/门禁卡 ••••1234/).click()
+  await page.getByRole('button', { name: '下发门禁' }).click()
+  await expect(page.getByText('已提交门店授权，等待设备确认')).toBeVisible()
+  await expect(page.getByRole('button', { name: '撤销本店授权' })).toBeVisible()
+})
+
 test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏好', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   const config: MachineNavigationConfig = {

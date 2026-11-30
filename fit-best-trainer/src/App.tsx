@@ -16,6 +16,7 @@ import Notifications from './pages/profile/Notifications'
 import Settings, { FeedbackSettings, LanguageSettings, TrainingPreferences } from './pages/profile/Settings'
 import Install from './pages/profile/Install'
 import Identities from './pages/profile/Identities'
+import DoorAccess from './pages/profile/DoorAccess'
 import Data from './pages/profile/Data'
 import About from './pages/profile/About'
 import AuthPage from './pages/Auth'
@@ -24,7 +25,7 @@ import Strength from './pages/Strength'
 import PinTrain from './pages/PinTrain'
 import Pins from './pages/Pins'
 import Discover from './pages/Discover'
-import { isNative } from './platform/runtime'
+import { isNative, supportsDoorAccess } from './platform/runtime'
 
 function AccountPage({ children }: { children: ReactNode }) {
   const { user, authPending } = useAuth()
@@ -52,6 +53,7 @@ export default function App() {
             <Route path="/records" element={<Records />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/profile/edit" element={<AccountPage><EditProfile /></AccountPage>} />
+            <Route path="/profile/door-access" element={supportsDoorAccess ? <AccountPage><DoorAccess /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/goals" element={<AccountPage><EditProfile goals /></AccountPage>} />
             <Route
               path="/profile/security"

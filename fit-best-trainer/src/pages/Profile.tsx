@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ClipboardList,
   Flame,
+  KeyRound,
   Settings,
   Share2,
   Target,
@@ -16,6 +17,7 @@ import WeeklyShareSheet from '../components/WeeklyShareSheet'
 import { useAuth } from '../context/AuthContext'
 import { useTrainingOverview } from '../hooks/useTrainingOverview'
 import { maskContact } from '../utils/auth'
+import { supportsDoorAccess } from '../platform/runtime'
 import {
   formatDistance,
   formatDuration,
@@ -214,6 +216,7 @@ export default function Profile() {
 
           {/* 设置入口 */}
           <section className="reveal reveal-7 overflow-hidden rounded-md border border-border bg-surface">
+            {supportsDoorAccess && <Row to="/profile/door-access" icon={<KeyRound size={16} />} label={t('门店门禁')} desc={t('申请人脸或门禁卡，查看通行状态')} />}
             <Row to="/profile/settings" icon={<Settings size={16} />} label={t('设置')} desc={t('首页提醒 · 安全 · 数据 · 偏好')} />
           </section>
         </div>
