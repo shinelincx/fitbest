@@ -1,0 +1,255 @@
+{
+  "main": {
+    "id": "66530667f2ce5c88",
+    "type": "split",
+    "children": [
+      {
+        "id": "5d23692e0753702e",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "20c4fbbc48e87a6b",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "wiki/主题/构建发布与部署.md",
+                "mode": "preview",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "构建发布与部署"
+            }
+          }
+        ]
+      },
+      {
+        "id": "e508547362e3a936",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "6f20850d952f41b8",
+            "type": "leaf",
+            "state": {
+              "type": "graph",
+              "state": {},
+              "icon": "lucide-git-fork",
+              "title": "关系图谱"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "62c68ab7196c28b6",
+    "type": "split",
+    "children": [
+      {
+        "id": "b8788882fa56eb23",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "611c40008cfebd0a",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "文件列表"
+            }
+          },
+          {
+            "id": "24280ac14f914e13",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "搜索"
+            }
+          },
+          {
+            "id": "eab10e8f90c08ef9",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "书签"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "8aef961da1cf4908",
+    "type": "split",
+    "children": [
+      {
+        "id": "6e37ce4db5e24237",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "5b7af8cb96ac937e",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "wiki/主题/构建发布与部署.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "反向链接"
+            }
+          },
+          {
+            "id": "5d388489cc1dfc77",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "wiki/主题/构建发布与部署.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "出链"
+            }
+          },
+          {
+            "id": "318dbee7cc74074e",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "标签"
+            }
+          },
+          {
+            "id": "2eb149dbb2e12d15",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "添加笔记属性"
+            }
+          },
+          {
+            "id": "4a8e4f7d85850491",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "wiki/主题/构建发布与部署.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "大纲"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:打开快速切换": false,
+      "graph:查看关系图谱": false,
+      "canvas:新建白板": false,
+      "daily-notes:打开/创建今天的日记": false,
+      "templates:插入模板": false,
+      "command-palette:打开命令面板": false,
+      "bases:新建数据库": false
+    }
+  },
+  "active": "20c4fbbc48e87a6b",
+  "lastOpenFiles": [
+    "wiki/来源/S09 摘要.md",
+    "raw/S09-未使用文件与代码盘点.md",
+    "raw/assets/2026-11-19-HYROX偏好设置/revision-hd-after.png",
+    "raw/assets/2026-11-19-HYROX偏好设置/revision-mobile-after.png",
+    "raw/assets/2026-11-19-HYROX偏好设置/hd-after.png",
+    "raw/assets/2026-11-19-HYROX偏好设置/mobile-after.png",
+    "raw/assets/2026-11-19-HYROX偏好设置/hd-before.png",
+    "raw/assets/2026-11-19-HYROX偏好设置/mobile-before.png",
+    "raw/assets/2026-11-19-HYROX偏好设置",
+    "raw/assets/2026-11-18-用户端P0-P2复测/04-install-help.png",
+    "raw/assets/2026-11-18-用户端P0-P2复测/03-account-deletion.png",
+    "raw/assets/2026-11-18-用户端P0-P2复测/02-profile-week.png",
+    "raw/assets/2026-11-18-用户端P0-P2复测/01-home-week.png",
+    "raw/assets/2026-11-18-用户端P0-P2复测",
+    "wiki/主题/用户端三模块评审与优化.md",
+    "raw/assets/2026-11-18-用户端评审",
+    "raw/assets",
+    "wiki/来源/S08 摘要.md",
+    "raw/S08-Fitbest 用户端功能测试依据.md",
+    "wiki/主题/用户端功能测试用例.md",
+    "wiki/来源/S05 摘要.md",
+    "wiki/来源/S06 摘要.md",
+    "wiki/来源/S07 摘要.md",
+    "wiki/主题/设计与实现差异.md",
+    "wiki/主题/API与账户.md",
+    "wiki/主题/数据库与迁移.md",
+    "wiki/主题/客户端与站点.md",
+    "wiki/主题/后台基础维护与官网运营.md",
+    "wiki/主题/构建发布与部署.md",
+    "wiki/问答/去重与删除保护.md",
+    "wiki/来源/S04 摘要.md",
+    "wiki/来源/S03 摘要.md",
+    "wiki/来源/S02 摘要.md",
+    "wiki/来源/S01 摘要.md",
+    "AGENTS.md",
+    "欢迎.md",
+    "raw/S02-服务端与契约.md",
+    "wiki/主题/平台架构.md",
+    "index.md",
+    "wiki/问答",
+    "wiki/主题/训练数据与离线同步.md",
+    "wiki/主题",
+    "wiki/来源",
+    "wiki",
+    "raw"
+  ]
+}
