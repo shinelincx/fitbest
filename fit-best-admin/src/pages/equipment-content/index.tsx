@@ -9,14 +9,16 @@ const endpoint = '/admin/system/equipment-content'
 const labels = { VOD: '视频点播', SCENIC: '实景视频', COACH: '教练', COURSE: '教练课程' } as const
 type Kind = keyof typeof labels
 
-type Segment = { title: string; seconds: number; speedKph: number; inclinePercent: number }
+type Segment = { title: string; seconds: number; speedKph?: number; inclinePercent?: number; targets?: Record<string, number> }
+type SegmentField = { key: string; label: string; min: number; max: number; precision?: number | null; defaultValue?: number | null }
 type Content = {
   title: string; description?: string; machineType?: string; mediaId?: string; imageId?: string
   tags?: string[]; sortOrder: number; durationSeconds?: number; referenceKph?: number
   coachId?: string; segments?: Segment[]
 }
 type Entry = { id: string; kind: Kind; revision: number; draft: Content; published: Content | null; sourceKey?: string; sourceNote?: string }
-type State = { entries: Entry[]; machineTypes: { code: string; label: string }[]; mediaConfigured: boolean }
+type State = { entries: Entry[]; machineTypes: { code: string; label: string; segmentFields: SegmentField[] }[]; mediaConfigured?: boolean }
+type Preview = { id: string; title: string; url: string; image: boolean; failed?: boolean }
 type ImportResult = { sourceKey: string; status: 'ready' | 'imported' | 'skipped' | 'error'; message: string }
 
 export default function EquipmentContentPage() {
@@ -25,14 +27,14 @@ export default function EquipmentContentPage() {
 
 function ContentManager() {
   const { message } = App.useApp()
-  const [state, setState] = useState<State>({ entries: [], machineTypes: [], mediaConfigured: true })
+  const [state, setState] = useState<State>({ entries: [], machineTypes: [] })
   const [kind, setKind] = useState<Kind>('VOD')
   const [query, setQuery] = useState('')
   const [machine, setMachine] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const [edit, setEdit] = useState<Entry>()
-  const [preview, setPreview] = useState<{ title: string; url: string; image: boolean }>()
+  const [preview, setPreview] = useState<Preview>()
   const [showImport, setShowImport] = useState(false)
 
   async function load() {
@@ -50,9 +52,10 @@ function ContentManager() {
   useEffect(() => { void load() }, [])
 
   function create() {
+    const machineType = kind === 'COACH' ? undefined : machine ?? 'treadmill'
     setEdit({ id: crypto.randomUUID(), kind, revision: 0, published: null,
-      draft: { title: '', sortOrder: 0, machineType: kind === 'COACH' ? undefined : 'treadmill',
-        referenceKph: kind === 'SCENIC' ? 6 : undefined, segments: [] } })
+      draft: { title: '', sortOrder: 0, machineType,
+        referenceKph: kind === 'SCENIC' && machineType === 'treadmill' ? 6 : undefined, segments: [] } })
   }
 
   async function publication(entry: Entry, published: boolean) {
@@ -63,15 +66,18 @@ function ContentManager() {
     } catch { /* 请求层显示错误 */ }
   }
 
-  async function openPreview(entry: Entry) {
+  async function loadPreview(id: string, title: string, image: boolean) {
     try {
-      const content = entry.draft
-      const image = entry.kind === 'COACH'
-      const id = image ? content.imageId : content.mediaId
-      if (!id) { message.info('请先上传媒体'); return }
       const { url } = await http.get<{ url: string }>(`${endpoint}/media/${id}`)
-      setPreview({ title: content.title, url, image })
+      setPreview({ id, title, url, image })
     } catch { /* 请求层显示错误 */ }
+  }
+
+  function openPreview(entry: Entry) {
+    const image = entry.kind === 'COACH'
+    const id = image ? entry.draft.imageId : entry.draft.mediaId
+    if (!id) { message.info('请先上传媒体'); return }
+    void loadPreview(id, entry.draft.title, image)
   }
 
   const machineOptions = state.machineTypes.map(type => ({ label: type.label, value: type.code }))
@@ -83,7 +89,9 @@ function ContentManager() {
   return <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
     <Typography.Title level={2} style={{ margin: 0 }}>器械内容</Typography.Title>
     {failed && <Alert type="error" showIcon title="内容加载失败" action={<Button onClick={() => void load()}>重试</Button>} />}
-    {!state.mediaConfigured && <Alert type="warning" showIcon title="阿里云 OSS 尚未配置，上传和媒体预览暂不可用" />}
+    {state.mediaConfigured === false && <Alert type="warning" showIcon title="阿里云 OSS 尚未配置"
+      description="当前服务未读取到完整的 OSS 配置。更新部署配置后可重新检测。"
+      action={<Button loading={loading} onClick={() => void load()}>重新检测</Button>} />}
     <Card>
       <Tabs activeKey={kind} onChange={key => setKind(key as Kind)}
         items={Object.entries(labels).map(([key, label]) => ({ key, label }))} />
@@ -91,8 +99,9 @@ function ContentManager() {
         <Input.Search aria-label="搜索内容" placeholder="标题或旧库编号" allowClear value={query} onChange={event => setQuery(event.target.value)} />
         {kind !== 'COACH' && <Select aria-label="按器械筛选" allowClear placeholder="全部器械" style={{ minWidth: 150 }}
           value={machine} onChange={setMachine} options={machineOptions} />}
-        <Button type="primary" onClick={create}>新增{labels[kind]}</Button>
+        <Button type="primary" disabled={state.mediaConfigured === undefined} onClick={create}>新增{labels[kind]}</Button>
         <Button onClick={() => setShowImport(true)}>旧库批量导入</Button>
+        {state.mediaConfigured && <Tag color="green">阿里云 OSS 已配置</Tag>}
       </Space>
       <Table<Entry> rowKey="id" dataSource={rows} loading={loading} scroll={{ x: 'max-content' }}
         columns={[
@@ -105,7 +114,7 @@ function ContentManager() {
           { title: '排序', render: (_, entry) => entry.draft.sortOrder },
           { title: '操作', render: (_, entry) => <Space wrap>
             <Button size="small" onClick={() => setEdit(entry)}>编辑</Button>
-            <Button size="small" onClick={() => void openPreview(entry)}>预览草稿</Button>
+            <Button size="small" disabled={!state.mediaConfigured} onClick={() => openPreview(entry)}>预览草稿</Button>
             <Popconfirm title="发布后游客可直接播放。确认发布？" onConfirm={() => publication(entry, true)}>
               <Button size="small">{entry.published ? '发布更新' : '发布'}</Button>
             </Popconfirm>
@@ -117,8 +126,12 @@ function ContentManager() {
     </Card>
     {edit && <Editor entry={edit} state={state} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); void load() }} />}
     {preview && <Modal open title={preview.title} footer={null} onCancel={() => setPreview(undefined)} width={800}>
-      {preview.image ? <img alt={preview.title} src={preview.url} style={{ maxWidth: '100%' }} />
-        : <video controls playsInline preload="metadata" src={preview.url} style={{ width: '100%' }} />}
+      {preview.failed ? <Alert type="error" showIcon title="媒体预览加载失败"
+        action={<Button onClick={() => void loadPreview(preview.id, preview.title, preview.image)}>重试预览</Button>} />
+        : preview.image ? <img alt={preview.title} src={preview.url} style={{ maxWidth: '100%' }}
+          onError={() => setPreview({ ...preview, failed: true })} />
+          : <video controls playsInline preload="metadata" src={preview.url} style={{ width: '100%' }}
+            onError={() => setPreview({ ...preview, failed: true })} />}
     </Modal>}
     {showImport && <LegacyImport onClose={() => setShowImport(false)} onImported={() => void load()} />}
   </Space>
@@ -133,23 +146,29 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
   const videoKind = entry.kind !== 'COACH'
   const imageId = Form.useWatch('imageId', form)
   const mediaId = Form.useWatch('mediaId', form)
+  const machineType = Form.useWatch('machineType', form) ?? entry.draft.machineType
+  const treadmill = machineType === 'treadmill'
+  const segmentFields = state.machineTypes.find(type => type.code === machineType)?.segmentFields ?? []
 
   async function upload(file: File, field: 'imageId' | 'mediaId') {
     setUploading(0)
     setFileError('')
+    let failureMessage = '无法获取 OSS 上传授权。请检查文件格式和大小后重试。'
     try {
       const mime = file.type || (field === 'mediaId' && file.name.toLowerCase().endsWith('.mp4') ? 'video/mp4' : '')
       const intent = await http.post<{ id: string; url: string; headers: Record<string, string> }>(`${endpoint}/media`,
         { contentType: mime, byteCount: file.size })
+      failureMessage = '文件未传到 OSS。请检查网络和上传权限后重试。'
       await axios.put(intent.url, file, {
         headers: intent.headers,
         onUploadProgress: event => setUploading(Math.round(event.loaded * 100 / file.size)),
       })
+      failureMessage = '文件已传到 OSS，但服务校验未完成。请重新上传。'
       await http.post(`${endpoint}/media/${intent.id}/complete`)
       form.setFieldValue(field, intent.id)
       message.success('媒体已上传')
     } catch {
-      setFileError('上传未完成。请检查文件格式、网络及阿里云 OSS 设置后重试。')
+      setFileError(failureMessage)
     } finally {
       setUploading(null)
     }
@@ -158,7 +177,16 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
   async function save(values: Content) {
     setSaving(true)
     try {
-      await http.put(`${endpoint}/entries/${entry.id}`, { revision: entry.revision, kind: entry.kind, content: values })
+      const segments = values.segments?.map(({ title, seconds, speedKph, inclinePercent, targets }) => {
+        if (treadmill) return { title, seconds, speedKph, inclinePercent }
+        const validTargets = segmentFields.flatMap(({ key }) => {
+          const value = targets?.[key]
+          return value == null ? [] : [[key, value] as const]
+        })
+        return { title, seconds, targets: Object.fromEntries(validTargets) }
+      })
+      const content = { ...values, segments, referenceKph: treadmill ? values.referenceKph : undefined }
+      await http.put(`${endpoint}/entries/${entry.id}`, { revision: entry.revision, kind: entry.kind, content })
       message.success('草稿已保存')
       onSaved()
     } catch { /* 请求层显示错误 */ }
@@ -174,7 +202,13 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
       <Form.Item name="description" label="简介"><Input.TextArea maxLength={5000} rows={3} /></Form.Item>
       {entry.kind !== 'COACH' && <>
         <Form.Item name="machineType" label="器械类型" rules={[{ required: true }]}>
-          <Select options={state.machineTypes.map(type => ({ value: type.code, label: type.label }))} />
+          <Select virtual={false} getPopupContainer={trigger => trigger.parentElement ?? document.body}
+            options={state.machineTypes.map(type => ({ value: type.code, label: type.label }))}
+            onChange={code => {
+              if (entry.kind === 'SCENIC' && code === 'treadmill' && form.getFieldValue('referenceKph') == null) {
+                form.setFieldValue('referenceKph', 6)
+              }
+            }} />
         </Form.Item>
         <Form.Item name="tags" label="标签"><Select mode="tags" tokenSeparators={[',', '，']} /></Form.Item>
         <Form.Item name="sortOrder" label="排序权重" extra="权重越大越靠前"><InputNumber precision={0} /></Form.Item>
@@ -200,7 +234,7 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
         </Form.Item>
         <Form.Item name="durationSeconds" label="视频时长（秒）"><InputNumber min={1} max={21600} precision={0} /></Form.Item>
       </>}
-      {entry.kind === 'SCENIC' && <Form.Item name="referenceKph" label="实景标定速度（km/h）" rules={[{ required: true }]}
+      {entry.kind === 'SCENIC' && treadmill && <Form.Item name="referenceKph" label="实景标定速度（km/h）" rules={[{ required: true }]}
         extra="模拟速度等于标定速度时，视频按原速播放。"><InputNumber min={0.5} max={25} step={0.5} /></Form.Item>}
       {videoKind && <>
         <Typography.Title level={5}>视频分段</Typography.Title>
@@ -210,15 +244,21 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
               <Form.Item name={[field.name, 'title']} label="分段名称" rules={[{ required: true }]}><Input /></Form.Item>
               <Space wrap align="start">
                 <Form.Item name={[field.name, 'seconds']} label="时长（秒）" rules={[{ required: true }]}><InputNumber min={1} precision={0} /></Form.Item>
-                <Form.Item name={[field.name, 'speedKph']} label="速度（km/h）" rules={[{ required: true }]}><InputNumber min={0} max={25} /></Form.Item>
-                <Form.Item name={[field.name, 'inclinePercent']} label="坡度（%）" rules={[{ required: true }]}><InputNumber min={-10} max={30} /></Form.Item>
+                {segmentFields.map(metric => <Form.Item key={metric.key}
+                  name={treadmill ? [field.name, metric.key] : [field.name, 'targets', metric.key]}
+                  label={metric.label} rules={metric.defaultValue == null ? undefined : [{ required: true }]}>
+                  <InputNumber min={metric.min} max={metric.max} precision={metric.precision ?? undefined}
+                    placeholder={metric.defaultValue == null ? '选填' : undefined} />
+                </Form.Item>)}
               </Space>
               <Space>
                 <Button size="small" disabled={index === 0} onClick={() => move(index, index - 1)}>上移</Button>
                 <Button size="small" onClick={() => remove(field.name)}>移除分段</Button>
               </Space>
             </Card>)}
-            <Button onClick={() => add({ title: '', seconds: 60, speedKph: 5, inclinePercent: 0 })}>新增分段</Button>
+            <Button onClick={() => add({ title: '', seconds: 60, ...(treadmill
+              ? Object.fromEntries(segmentFields.map(field => [field.key, field.defaultValue]))
+              : { targets: {} }) })}>新增分段</Button>
           </>}
         </Form.List>
       </>}

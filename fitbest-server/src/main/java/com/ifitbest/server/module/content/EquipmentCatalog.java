@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class EquipmentCatalog {
     public enum Kind { VOD, SCENIC, COACH, COURSE }
 
-    public record Segment(String title, int seconds, BigDecimal speedKph, BigDecimal inclinePercent) {}
+    public record Segment(String title, int seconds, BigDecimal speedKph, BigDecimal inclinePercent,
+                          Map<String, BigDecimal> targets) {}
     public record Content(String title, String description, String machineType, UUID mediaId, UUID imageId,
                           List<String> tags, int sortOrder, Integer durationSeconds, BigDecimal referenceKph,
                           UUID coachId, List<Segment> segments) {}
@@ -38,7 +39,34 @@ public class EquipmentCatalog {
     public record Card(UUID id, Kind kind, String title, String description, String imageUrl,
                        String videoUrl, Integer durationSeconds, BigDecimal referenceKph,
                        String coach, List<String> tags, List<Segment> segments) {}
-    public record MachineType(String code, String label) {}
+    public record MachineType(String code, String label, List<SegmentField> segmentFields) {}
+    public record SegmentField(String key, String label, int min, int max, Integer precision, Integer defaultValue) {
+        private boolean accepts(BigDecimal value) {
+            return between(value, min, max) && (precision == null || value.stripTrailingZeros().scale() <= precision);
+        }
+    }
+
+    private static final SegmentField SPEED = new SegmentField("speedKph", "速度（km/h）", 0, 25, null, 5);
+    private static final SegmentField INCLINE = new SegmentField("inclinePercent", "坡度（%）", -10, 30, null, 0);
+    private static final SegmentField PEDAL_CADENCE = new SegmentField("cadenceRpm", "踏频（rpm）", 0, 250, 0, null);
+    private static final SegmentField STEP_CADENCE = new SegmentField("stepRateSpm", "步频（次/分钟）", 0, 300, 0, null);
+    private static final SegmentField PACE = new SegmentField("paceSecondsPer500m", "配速（秒/500 米）", 1, 1800, 0, null);
+    private static final SegmentField RESISTANCE = new SegmentField("resistanceLevel", "阻力档位", 0, 1000, 0, null);
+    private static final SegmentField LOAD = new SegmentField("loadKg", "负重（kg）", 0, 1000, 1, null);
+
+    private static List<SegmentField> segmentFields(String machineType) {
+        return switch (machineType) {
+            case "treadmill" -> List.of(SPEED, INCLINE);
+            case "rower" -> List.of(new SegmentField("strokeRateSpm", "桨频（次/分钟）", 0, 120, 0, null), PACE);
+            case "ski" -> List.of(new SegmentField("strokeRateSpm", "拉频（次/分钟）", 0, 120, 0, null), PACE);
+            case "bike" -> List.of(PEDAL_CADENCE, new SegmentField("powerWatts", "功率（W）", 0, 3000, 0, null));
+            case "spin", "upright" -> List.of(PEDAL_CADENCE, RESISTANCE);
+            case "elliptical", "stair" -> List.of(STEP_CADENCE, RESISTANCE);
+            case "sled" -> List.of(new SegmentField("distanceMeters", "距离（米）", 1, 10000, 1, null), LOAD);
+            case "rep" -> List.of(new SegmentField("repetitions", "次数", 1, 1000, 0, null), LOAD);
+            default -> List.of();
+        };
+    }
 
     private final JdbcTemplate db;
     private final ObjectMapper json;
@@ -56,7 +84,7 @@ public class EquipmentCatalog {
 
     List<MachineType> machineTypes() {
         return db.query("SELECT code::text, label FROM machine_type_dictionary WHERE selectable ORDER BY sort_order",
-            (rs, row) -> new MachineType(rs.getString(1), rs.getString(2)));
+            (rs, row) -> new MachineType(rs.getString(1), rs.getString(2), segmentFields(rs.getString(1))));
     }
 
     @Transactional
@@ -200,7 +228,7 @@ public class EquipmentCatalog {
         if (content.durationSeconds() != null && segmentLength(content) > content.durationSeconds()) {
             throw BizException.badRequest("分段总时长超出视频时长");
         }
-        if (kind == Kind.SCENIC && !positiveAtMost(content.referenceKph(), 25)) {
+        if (kind == Kind.SCENIC && "treadmill".equals(content.machineType()) && !positiveAtMost(content.referenceKph(), 25)) {
             throw BizException.badRequest("实景标定速度应大于 0 且不超过 25 km/h");
         }
         if (content.mediaId() != null && !EquipmentMedia.VIDEO.equals(media.ready(content.mediaId()).contentType())) {
@@ -211,14 +239,28 @@ public class EquipmentCatalog {
         }
     }
 
-    private static void validateSegments(Content content) {
+    static void validateSegments(Content content) {
         if (content.segments() == null) return;
         if (content.segments().size() > 200) throw BizException.badRequest("视频分段最多 200 段");
+        List<SegmentField> fields = segmentFields(content.machineType());
         for (Segment segment : content.segments()) {
             if (segment == null || segment.title() == null || segment.title().isBlank() || segment.title().length() > 120
-                || segment.seconds() <= 0 || segment.seconds() > 21600
-                || !between(segment.speedKph(), 0, 25) || !between(segment.inclinePercent(), -10, 30)) {
-                throw BizException.badRequest("请检查分段名称、时长、目标速度和坡度");
+                || segment.seconds() <= 0 || segment.seconds() > 21600) {
+                throw BizException.badRequest("请检查分段名称和时长");
+            }
+            Map<String, BigDecimal> targets = segment.targets() == null ? Map.of() : segment.targets();
+            if ("treadmill".equals(content.machineType())) {
+                if (!targets.isEmpty() || !SPEED.accepts(segment.speedKph()) || !INCLINE.accepts(segment.inclinePercent())) {
+                    throw BizException.badRequest("请检查跑步机分段速度和坡度");
+                }
+                continue;
+            }
+            for (var target : targets.entrySet()) {
+                SegmentField field = fields.stream().filter(candidate -> candidate.key().equals(target.getKey())).findFirst()
+                    .orElseThrow(() -> BizException.badRequest("分段包含不适用于该器械的训练目标"));
+                if (!field.accepts(target.getValue())) {
+                    throw BizException.badRequest("请检查分段的" + field.label());
+                }
             }
         }
     }

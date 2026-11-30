@@ -49,9 +49,10 @@ public class EquipmentContentController {
 
     @AuthedAdmin
     @GetMapping(ADMIN)
-    public CatalogState state(@CurrentAdmin AdminPayload payload) {
+    public ResponseEntity<CatalogState> state(@CurrentAdmin AdminPayload payload) {
         platform(payload);
-        return new CatalogState(catalog.entries(), catalog.machineTypes(), media.configured());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(new CatalogState(catalog.entries(), catalog.machineTypes(), media.configured()));
     }
 
     @AuthedAdmin

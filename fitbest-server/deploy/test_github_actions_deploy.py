@@ -21,6 +21,26 @@ spec.loader.exec_module(relay)
 
 
 class DeploymentTest(unittest.TestCase):
+    def test_released_env_file_is_used_by_the_server_container(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            release = project / "release"
+            release.mkdir()
+            (project / ".env").write_text("POSTGRES_PASSWORD=original\n")
+            credentials = release / ".env"
+            credentials.write_text("POSTGRES_PASSWORD=original\nFITBEST_OSS_BUCKET=fixture-bucket\n")
+            compose = REMOTE.parent.parent / "docker-compose.yml"
+            selected = release / compose.name
+            selected.write_bytes(compose.read_bytes())
+            config = subprocess.check_output(
+                ["docker", "compose", "--project-directory", str(project), "--env-file", str(credentials),
+                 "-f", str(selected), "config", "--format", "json"],
+                env=dict(os.environ, FITBEST_RUNTIME_ENV_FILE=str(credentials)),
+            )
+            environment = json.loads(config)["services"]["fitbest-server"]["environment"]
+            self.assertEqual(environment.get("FITBEST_OSS_BUCKET"), "fixture-bucket")
+            self.assertEqual(environment.get("DB_PASSWORD"), "original")
+
     def test_first_deployment_requires_existing_configuration(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
@@ -46,7 +66,7 @@ class DeploymentTest(unittest.TestCase):
             bin_dir = path / "bin"
             bin_dir.mkdir()
             for name, content in {
-                "docker": "#!/bin/sh\necho \"$*\" >> \"$DOCKER_LOG\"\ncase \"$*\" in *' port fitbest-server 8080') echo 0.0.0.0:9090;; esac\n",
+                "docker": "#!/bin/sh\necho \"$*\" >> \"$DOCKER_LOG\"\necho \"runtime-file=$FITBEST_RUNTIME_ENV_FILE\" >> \"$DOCKER_LOG\"\ncase \"$*\" in *' port fitbest-server 8080') echo 0.0.0.0:9090;; esac\n",
                 "curl": "#!/bin/sh\nexit ${FAIL_CURL:-0}\n",
                 "python3": "#!/bin/sh\necho \"pull $*\" >> \"$DOCKER_LOG\"\nexit ${FAIL_PULL:-0}\n",
             }.items():
@@ -68,6 +88,7 @@ class DeploymentTest(unittest.TestCase):
                 self.assertEqual((path / ".fitbest-current").resolve(), path / ".fitbest-releases/1-1")
                 self.assertFalse(archive.exists())
             docker_calls = (path / "docker.log").read_text()
+            self.assertIn(f"runtime-file={path / '.fitbest-releases/1-1/.env'}", docker_calls)
             self.assertIn("image inspect ghcr.io/example/test-server:sha-test ghcr.io/example/test-web:sha-test", docker_calls)
             self.assertIn("up --no-build --pull never", docker_calls)
             archive = path / "upload-3.tar"

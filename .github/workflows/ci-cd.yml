@@ -168,5 +168,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          cache-dependency-path: fitbest-server/pom.xml
+      - name: Verify actual OSS with the application media service
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, tempfile
+          from pathlib import Path
+
+          os.umask(0o077)
+          with tempfile.TemporaryDirectory() as directory:
+              root = Path(directory)
+              (root / ".env").write_text(os.environ["FITBEST_PRODUCTION_ENV"] + "\n")
+              (root / "compose.yml").write_text("services:\n  media:\n    image: busybox\n    env_file: [.env]\n")
+              configuration = subprocess.run(["docker", "compose", "config", "--format", "json"],
+                  cwd=root, capture_output=True)
+              if configuration.returncode:
+                  raise SystemExit("Could not load production OSS settings.")
+          env = json.loads(configuration.stdout)["services"]["media"]["environment"]
+          oss = {name: value for name, value in env.items() if name.startswith("FITBEST_OSS_") and value is not None}
+          for sensitive in ("FITBEST_PRODUCTION_ENV", "DEPLOY_SSH_PRIVATE_KEY", "DEPLOY_SSH_KNOWN_HOSTS"):
+              os.environ.pop(sensitive, None)
+          sample = Path("rowing-console-simulator/media/rowing-pov.mp4").resolve()
+          subprocess.run(["mvn", "-B", "-f", "fitbest-server/pom.xml", "-Dtest=EquipmentMediaLiveTest", "test"],
+              env={**os.environ, **oss, "FITBEST_OSS_LIVE_TEST": "1", "FITBEST_OSS_PROBE_MP4": str(sample)}, check=True)
+          PY
       - name: Pull verified release and deploy
         run: bash fitbest-server/deploy/github-actions-deploy.sh

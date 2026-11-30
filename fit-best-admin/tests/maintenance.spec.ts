@@ -7,6 +7,15 @@ const platformAdmin: AdminInfo = {
   orgId: 'org-1', orgName: '测试组织', gymId: null, gymName: null,
 }
 
+const treadmill = { code: 'treadmill', label: '跑步机', segmentFields: [
+  { key: 'speedKph', label: '速度（km/h）', min: 0, max: 25, defaultValue: 5 },
+  { key: 'inclinePercent', label: '坡度（%）', min: -10, max: 30, defaultValue: 0 },
+] }
+const rower = { code: 'rower', label: '划船机', segmentFields: [
+  { key: 'strokeRateSpm', label: '桨频（次/分钟）', min: 0, max: 120, precision: 0 },
+  { key: 'paceSecondsPer500m', label: '配速（秒/500 米）', min: 1, max: 1800, precision: 0 },
+] }
+
 function useFixtureAccount(page: Page, admin: AdminInfo) {
   return page.addInitScript(account => {
     localStorage.setItem('fitbest_admin_token', 'test-session')
@@ -19,7 +28,7 @@ test('器械内容保存后关闭编辑框并刷新草稿列表', async ({ page 
   await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
   const entries: object[] = []
   await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
-    entries, mediaConfigured: true, machineTypes: [{ code: 'treadmill', label: '跑步机' }],
+    entries, mediaConfigured: true, machineTypes: [treadmill],
   } }))
   await page.route('**/admin/system/equipment-content/entries/*', route => {
     const { content, kind } = route.request().postDataJSON()
@@ -43,8 +52,14 @@ test('三类器械视频均可配置分段和上传，教练课程独立维护�
   await useFixtureAccount(page, platformAdmin)
   await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
   await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
-    entries: [], mediaConfigured: true, machineTypes: [{ code: 'treadmill', label: '跑步机' }],
+    entries: [], mediaConfigured: true, machineTypes: [treadmill, rower],
   } }))
+  await page.route('**/admin/system/equipment-content/entries/*', async route => {
+    const { content } = route.request().postDataJSON()
+    expect(content.machineType).toBe('rower')
+    expect(content.segments).toEqual([{ title: '热身', seconds: 60, targets: { strokeRateSpm: 24 } }])
+    await route.fulfill({ json: {} })
+  })
   await page.goto('/fit-best/equipment-content')
   for (const name of ['视频点播', '实景视频', '教练课程']) {
     await page.getByRole('tab', { name, exact: true }).click()
@@ -58,9 +73,45 @@ test('三类器械视频均可配置分段和上传，教练课程独立维护�
     await dialog.getByLabel('分段名称').fill('热身')
     await expect(dialog.getByRole('spinbutton', { name: /^(?:\*\s*)?速度（km\/h）$/ })).toHaveValue('5')
     await expect(dialog.getByLabel('坡度（%）')).toHaveValue('0')
-    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    const type = dialog.getByRole('combobox', { name: '器械类型' })
+    await type.click()
+    await type.press('ArrowDown')
+    await type.press('Enter')
+    await expect(dialog.getByLabel('分段名称')).toHaveValue('热身')
+    await expect(dialog.getByLabel('时长（秒）', { exact: true })).toHaveValue('60')
+    await expect(dialog.getByLabel('桨频（次/分钟）')).toBeVisible()
+    await expect(dialog.getByLabel('配速（秒/500 米）')).toBeVisible()
+    await expect(dialog.getByLabel('坡度（%）')).toHaveCount(0)
+    await expect(dialog.getByLabel('实景标定速度（km/h）')).toHaveCount(0)
+    if (name === '视频点播') {
+      await dialog.getByRole('textbox', { name: /^(?:\*\s*)?名称$/ }).fill('划船热身')
+      await dialog.getByLabel('桨频（次/分钟）').fill('24')
+      await dialog.getByRole('button', { name: '保存草稿' }).click()
+    } else {
+      await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    }
     await expect(dialog).toHaveCount(0)
   }
+})
+
+test('OSS 状态可重新检测并恢复上传入口', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  let mediaConfigured = false
+  await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
+    entries: [], machineTypes: [treadmill], mediaConfigured,
+  } }))
+  await page.goto('/fit-best/equipment-content')
+  await expect(page.getByText('阿里云 OSS 尚未配置', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '新增视频点播' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('上传视频封面')).toBeDisabled()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  mediaConfigured = true
+  await page.getByRole('button', { name: '重新检测' }).click()
+  await expect(page.getByText('阿里云 OSS 已配置', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '新增视频点播' }).click()
+  await expect(dialog.getByLabel('上传视频封面')).toBeEnabled()
 })
 
 test('门禁管理员审批卡号并向指定门店提交授权', async ({ page }) => {

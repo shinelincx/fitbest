@@ -33,7 +33,7 @@ services:
     restart: unless-stopped
     # .env 提供全部业务配置（JWT 密钥 / 验证码策略 / 公开地址 / 短信等），必须注入
     env_file:
-      - .env
+      - ${FITBEST_RUNTIME_ENV_FILE:-.env}
     environment:
       JDBC_DATABASE_URL: jdbc:postgresql://postgres:5432/fitbest?stringtype=unspecified
       DB_USERNAME: fitbest

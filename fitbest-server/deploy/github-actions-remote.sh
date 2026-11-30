@@ -15,6 +15,8 @@ if [[ ! -L $path/.fitbest-current && -f $path/.env ]] && ! cmp -s "$path/.env" "
 fi
 
 export FITBEST_IMAGE_NAMESPACE="$namespace" FITBEST_RELEASE_TAG="$tag"
+# --env-file supplies interpolation values, while the service env_file needs the release path.
+export FITBEST_RUNTIME_ENV_FILE="$release/.env"
 # Nginx runs on the Docker host and reaches Spring through this bridge gateway.
 FITBEST_DEPLOY_PROXY_GATEWAY=$(docker network inspect fitbest-net --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)
 export FITBEST_DEPLOY_PROXY_GATEWAY

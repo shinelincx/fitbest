@@ -19,6 +19,8 @@ import com.aliyun.oss.model.GeneratePresignedUrlRequest;
 import com.aliyun.oss.model.ResponseHeaderOverrides;
 import com.ifitbest.server.common.error.BizException;
 import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +28,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class EquipmentMedia {
+    private static final Logger log = LoggerFactory.getLogger(EquipmentMedia.class);
     static final String VIDEO = "video/mp4";
     private static final long MAX_VIDEO_BYTES = 4L * 1024 * 1024 * 1024;
     private static final Map<String, Long> LIMITS = Map.of(VIDEO, MAX_VIDEO_BYTES,
@@ -54,6 +57,7 @@ public class EquipmentMedia {
         oss = OSSClientBuilder.create().endpoint(endpoint).region(region)
             .credentialsProvider(new DefaultCredentialProvider(accessKey, secretKey))
             .clientConfiguration(config).build();
+        log.info("Equipment media OSS configuration loaded");
     }
 
     record Upload(UUID id, String url, String contentType, Map<String, String> headers) {}
