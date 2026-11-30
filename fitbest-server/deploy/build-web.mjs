@@ -39,7 +39,7 @@ for (const { name, builds } of projects) {
 
 for (const [source, site, files] of [
   ['fitbest-website', 'fitbestwebsite', ['index.html', 'logo.png']],
-  ['rowing-console-simulator', 'console', ['index.html', 'device-login.html', 'logo.png', 'media']],
+  ['rowing-console-simulator', 'console', ['index.html', 'device-login.html', 'treadmill-content.js', 'logo.png', 'media']],
 ]) {
   const target = join(output, site)
   mkdirSync(target, { recursive: true })

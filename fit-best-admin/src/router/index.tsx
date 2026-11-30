@@ -30,6 +30,7 @@ const MachineNavigation = lazy(() => import('@/pages/system/MachineNavigation'))
 const GymSettings = lazy(() => import('@/pages/system/GymSettings'))
 const Password = lazy(() => import('@/pages/system/Password'))
 const Website = lazy(() => import('@/pages/system/Website'))
+const EquipmentContent = lazy(() => import('@/pages/equipment-content'))
 
 function PageLoading() {
   return (
@@ -74,6 +75,7 @@ export const router = createBrowserRouter(
           { path: 'training-records', element: withSuspense(<TrainingRecords />) },
           { path: 'device-sessions', element: withSuspense(<DeviceSessions />) },
           { path: 'machines', element: withSuspense(<Machines />) },
+          { path: 'equipment-content', element: <Restricted allowed={isPlatform}><EquipmentContent /></Restricted> },
           { path: 'machine-models', element: withSuspense(<MachineModels />) },
           { path: 'gyms', element: withSuspense(<Gyms />) },
           { path: 'events', element: withSuspense(<Events />) },

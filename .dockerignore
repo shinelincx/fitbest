@@ -59,6 +59,7 @@ rowing-console-simulator/**
 !rowing-console-simulator/index.html
 !rowing-console-simulator/device-login.html
 !rowing-console-simulator/treadmill-a1.js
+!rowing-console-simulator/treadmill-content.js
 !fit-best-trainer/.env.hd
 !hyrox-trainer/.env.hd
 !btwe-trainer/.env.hd

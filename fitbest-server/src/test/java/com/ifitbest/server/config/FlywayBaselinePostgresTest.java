@@ -80,6 +80,24 @@ class FlywayBaselinePostgresTest {
     }
 
     @Test
+    void addsEquipmentCatalogToAnExistingV20Database() throws Exception {
+        String schema = testSchema();
+        try {
+            Flyway.configure().dataSource(url, user, password).defaultSchema(schema)
+                .target("20").load().migrate();
+            var release = Flyway.configure().dataSource(url, user, password).defaultSchema(schema)
+                .target("20.1").load();
+            assertThat(release.migrate().migrationsExecuted).isEqualTo(1);
+            assertThat(release.info().current().getVersion().getVersion()).isEqualTo("20.1");
+            assertThat(exists(schema, "equipment_catalog")).isTrue();
+            assertThat(exists(schema, "equipment_media")).isTrue();
+            assertThat(exists(schema, "machine_navigation")).isTrue();
+        } finally {
+            dropFixture(schema);
+        }
+    }
+
+    @Test
     void upgradesExistingNavigationNamesAndKeepsThePreviouslyRenderedOrder() throws Exception {
         String schema = testSchema();
         try {

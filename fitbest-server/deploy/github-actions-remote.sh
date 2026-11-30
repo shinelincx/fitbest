@@ -43,7 +43,7 @@ docker image inspect "${namespace}-server:${tag}" "${namespace}-web:${tag}" > /d
 host_address=$("${compose[@]}" port fitbest-server 8080 | head -n 1)
 host_port=${host_address##*:}
 [[ $host_port =~ ^[0-9]+$ ]]
-for route in actuator/health fitbest/ fitbest-hd/ fit-best/ hyrox/ hyrox/HD/ btwe/ btwe/HD/ fitbestwebsite/ console/ console/device-login.html console/treadmill-a1.js; do
+for route in actuator/health fitbest/ fitbest-hd/ fit-best/ hyrox/ hyrox/HD/ btwe/ btwe/HD/ fitbestwebsite/ console/ console/device-login.html console/treadmill-a1.js console/treadmill-content.js api/v1/equipment-content; do
   curl --fail --silent --show-error "http://127.0.0.1:$host_port/$route" > /dev/null
 done
 ln -sfn "$release" "$path/.fitbest-current.next"

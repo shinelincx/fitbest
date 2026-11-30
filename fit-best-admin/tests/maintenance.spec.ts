@@ -14,6 +14,31 @@ function useFixtureAccount(page: Page, admin: AdminInfo) {
   }, admin)
 }
 
+test('器械内容保存后关闭编辑框并刷新草稿列表', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  const entries: object[] = []
+  await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
+    entries, mediaConfigured: true, machineTypes: [{ code: 'treadmill', label: '跑步机' }],
+  } }))
+  await page.route('**/admin/system/equipment-content/entries/*', route => {
+    const { content, kind } = route.request().postDataJSON()
+    const saved = { id: new URL(route.request().url()).pathname.split('/').at(-1), kind,
+      revision: 1, draft: content, published: null }
+    entries.push(saved)
+    return route.fulfill({ json: saved })
+  })
+
+  await page.goto('/fit-best/equipment-content')
+  await page.getByRole('button', { name: '新增视频点播' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: '名称' }).fill('跑步机教学草稿')
+  await dialog.getByRole('button', { name: '保存草稿' }).click()
+  await expect(dialog).toHaveCount(0)
+  const row = page.getByRole('row').filter({ hasText: '跑步机教学草稿' })
+  await expect(row.getByRole('cell', { name: '草稿', exact: true })).toBeVisible()
+})
+
 test('门禁管理员审批卡号并向指定门店提交授权', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   let approved = false
