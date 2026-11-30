@@ -2,6 +2,7 @@ package com.ifitbest.server.module.content;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -15,8 +16,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -44,7 +43,10 @@ class EquipmentMediaLiveTest {
         var image = new ByteArrayOutputStream();
         assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "PNG", image));
         roundTrip("image/png", image.toByteArray());
-        roundTrip("video/mp4", Files.readAllBytes(Path.of(System.getenv("FITBEST_OSS_PROBE_MP4"))));
+        try (var sample = getClass().getResourceAsStream("/equipment-media-probe.mp4")) {
+            assertNotNull(sample, "MP4 probe fixture");
+            roundTrip("video/mp4", sample.readAllBytes());
+        }
     }
 
     private void roundTrip(String type, byte[] data) {
