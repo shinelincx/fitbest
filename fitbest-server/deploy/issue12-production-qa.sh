@@ -10,7 +10,7 @@ member=$(cat /proc/sys/kernel/random/uuid)
 ops=$(cat /proc/sys/kernel/random/uuid)
 phone="199${GITHUB_RUN_ID: -8}"
 [[ $phone =~ ^199[0-9]{8}$ ]]
-password=$(openssl rand -hex 24)
+password=$(openssl rand -hex 12)
 echo "::add-mask::$password"
 hash=$(QA_PASSWORD="$password" PYTHONWARNINGS=ignore python3 -c 'import crypt,os; print(crypt.crypt(os.environ["QA_PASSWORD"], crypt.mksalt(crypt.METHOD_BLOWFISH, rounds=1024)))')
 [[ $hash =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]]
