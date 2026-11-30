@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { appendFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 
 export async function verifyManagedMedia({ ops, consolePage, tag, screenshot, videoFile, imageFile }) {
@@ -23,7 +24,16 @@ export async function verifyManagedMedia({ ops, consolePage, tag, screenshot, vi
   async function upload(label, path) {
     const completed = ops.waitForResponse(r => r.url().endsWith('/complete')
       && r.url().includes('/equipment-content/media/'))
+    const created = ops.waitForResponse(r => r.url().endsWith('/equipment-content/media')
+      && r.request().method() === 'POST')
     await controls.getByLabel(label, { exact: true }).setInputFiles(path)
+    const signed = await created
+    assert(signed.ok(), 'Could not allocate QA media for upload')
+    const { id } = await signed.json()
+    if (process.env.FITBEST_A1_E2E_MEDIA_IDS) {
+      assert(/^[0-9a-f-]{36}$/.test(id))
+      await appendFile(process.env.FITBEST_A1_E2E_MEDIA_IDS, id + '\n')
+    }
     const outcome = await completed
     assert(outcome.ok(), await outcome.text())
   }
