@@ -9,6 +9,8 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -17,10 +19,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.imageio.ImageIO;
 
 import com.aliyun.oss.ClientBuilderConfiguration;
 import com.aliyun.oss.OSSClientBuilder;
@@ -35,13 +37,13 @@ import org.springframework.jdbc.core.RowMapper;
 @EnabledIfEnvironmentVariable(named = "FITBEST_OSS_LIVE_TEST", matches = "1")
 class EquipmentMediaLiveTest {
     private static final String ORIGIN = "https://cloud.thinkfiter.com";
-    private static final byte[] PNG = Base64.getDecoder().decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLZkAAAAASUVORK5CYII=");
     private final HttpClient browser = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
 
     @Test
     void browserSignedUploadAndPreview() throws Exception {
-        roundTrip("image/png", PNG);
+        var image = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "PNG", image));
+        roundTrip("image/png", image.toByteArray());
         roundTrip("video/mp4", Files.readAllBytes(Path.of(System.getenv("FITBEST_OSS_PROBE_MP4"))));
     }
 
