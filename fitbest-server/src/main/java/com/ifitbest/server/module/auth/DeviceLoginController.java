@@ -48,8 +48,10 @@ public class DeviceLoginController {
 
     @Schema(name = "DeviceLoginStartRequest")
     public record StartBody(
-        @Schema(description = "在手机确认页显示的设备名称", example = "划船机 R-01")
-        @Size(max = 120) @Pattern(regexp = "[^\\p{Cc}]*") String deviceName) {}
+        @Schema(description = "未指定器械序列号时在手机确认页显示的设备名称", example = "划船机 R-01")
+        @Size(max = 120) @Pattern(regexp = "[^\\p{Cc}]*") String deviceName,
+        @Schema(description = "后台登记的启用器械序列号，服务端据此生成确认页的设备名称", example = "FB-TM-001")
+        @Size(max = 100) @Pattern(regexp = "[^\\p{Cc}]+") String serialNo) {}
     @Schema(name = "DeviceLoginMobileRequest")
     public record MobileBody(
         @Schema(description = "二维码中的申请编号", pattern = SCAN_ID_PATTERN,
@@ -91,7 +93,11 @@ public class DeviceLoginController {
         description = "设备端将 qrPayload 原样绘制成二维码。二维码有效期为 90 秒，只能领取一次。")
     @ApiResponse(responseCode = "200", description = "二维码及设备凭证",
         content = @Content(mediaType = "application/json", schema = @Schema(implementation = DeviceLoginService.Start.class)))
-    @ApiResponse(responseCode = "400", description = "请求体或设备名称格式不正确",
+    @ApiResponse(responseCode = "400", description = "请求体、设备名称或序列号格式不正确",
+        content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "404", description = "序列号对应的器械不存在",
+        content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
+    @ApiResponse(responseCode = "409", description = "序列号对应的器械未启用",
         content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @ApiResponse(responseCode = "429", description = "申请过于频繁",
         headers = @Header(name = "Retry-After", description = "可重试前需等待的秒数", schema = @Schema(type = "integer")),
@@ -100,7 +106,7 @@ public class DeviceLoginController {
     public ResponseEntity<?> start(@Valid @RequestBody(required = false) StartBody body, HttpServletRequest request) {
         long retry = limit("start:" + clientIp(request), 60, STARTS_PER_MINUTE);
         if (retry > 0) return throttled(retry);
-        return privateResponse(login.start(body == null ? null : body.deviceName()));
+        return privateResponse(login.start(body == null ? null : body.deviceName(), body == null ? null : body.serialNo()));
     }
 
     @Authed

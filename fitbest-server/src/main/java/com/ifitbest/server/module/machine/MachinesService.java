@@ -87,6 +87,15 @@ public class MachinesService {
             .toList();
     }
 
+    public MachineView requireActiveBySerialNo(String serialNo) {
+        Machine machine = machines.findBySerialNo(serialNo)
+            .orElseThrow(() -> BizException.notFound("未找到此序列号的器械"));
+        if (machine.getStatus() != MachineStatus.active) {
+            throw BizException.conflict("该器械当前未启用");
+        }
+        return view(machine);
+    }
+
     public Map<String, Object> resolve(String kind, String value) {
         UUID machineId = null;
 
@@ -116,9 +125,7 @@ public class MachinesService {
             throw BizException.badRequest("该设备维护中，请更换其他器械");
         }
 
-        MachineModel model = models.findById(machine.getModelId()).orElseThrow();
-        String gymName = machine.getGymId() == null ? null : gyms.findById(machine.getGymId()).map(Gym::getName).orElse(null);
-        MachineView view = MachineView.of(machine, model, gymName);
+        MachineView view = view(machine);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("id", view.id());
         out.put("type", view.type());
@@ -130,6 +137,12 @@ public class MachinesService {
         out.put("gymId", view.gymId());
         out.put("gymName", view.gymName());
         return Map.of("machine", out);
+    }
+
+    private MachineView view(Machine machine) {
+        MachineModel model = models.findById(machine.getModelId()).orElseThrow();
+        String gymName = machine.getGymId() == null ? null : gyms.findById(machine.getGymId()).map(Gym::getName).orElse(null);
+        return MachineView.of(machine, model, gymName);
     }
 
     private UUID machineIdFromTag(String value, TagType tagType) {

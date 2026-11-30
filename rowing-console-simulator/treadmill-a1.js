@@ -27,6 +27,10 @@ async function request(path, { body, accessToken, keepalive = false } = {}) {
   return response.json();
 }
 
+export function findMachine(serialNo) {
+  return request('/machines/by-serial?' + new URLSearchParams({ serialNo }));
+}
+
 function drawQr(canvas, value) {
   const qr = QrCode.encodeText(value, Ecc.MEDIUM);
   const quiet = 4, scale = 8;
@@ -63,14 +67,15 @@ async function revokeSession(tokens) {
   }
 }
 
-export function mountTreadmillA1(screen, online) {
+export function mountTreadmillA1(screen, online, machine) {
   screen.innerHTML = `
-    <header class="sbar"><span class="live">FITBEST · TREADMILL A1</span></header>
+    <header class="sbar"><span class="live"></span></header>
     <section class="treadmill-main">
       <h1>设备扫码登录</h1>
+      <p data-serial hidden></p>
       <p data-instructions>使用 Fitbest 手机端首页的「扫码」。</p>
       <div class="treadmill-qr" data-challenge hidden>
-        <canvas role="img" aria-label="FITBEST Treadmill A1 设备登录二维码"></canvas>
+        <canvas role="img"></canvas>
         <p data-expiry></p>
       </div>
       <strong class="treadmill-user" data-user hidden></strong>
@@ -88,6 +93,14 @@ export function mountTreadmillA1(screen, online) {
   const expiry = screen.querySelector('[data-expiry]');
   const canvas = screen.querySelector('canvas');
   const instructions = screen.querySelector('[data-instructions]');
+  const deviceName = machine?.name || DEVICE_NAME;
+  screen.querySelector('.live').textContent = machine ? deviceName : 'FITBEST · TREADMILL A1';
+  canvas.setAttribute('aria-label', deviceName + ' 设备登录二维码');
+  if (machine) {
+    const serial = screen.querySelector('[data-serial]');
+    serial.textContent = '序列号 ' + machine.serialNo;
+    serial.hidden = false;
+  }
 
   let attempt = null;
   let session = null;
@@ -192,7 +205,8 @@ export function mountTreadmillA1(screen, online) {
     message = '正在生成登录二维码…';
     render();
     try {
-      const challenge = await request(LOGIN + '/start', { body: { deviceName: DEVICE_NAME } });
+      const body = machine ? { serialNo: machine.serialNo } : { deviceName };
+      const challenge = await request(LOGIN + '/start', { body });
       if (attempt !== current) {
         void cancelChallenge(challenge);
         return;
@@ -206,7 +220,9 @@ export function mountTreadmillA1(screen, online) {
     } catch (error) {
       if (attempt !== current) return;
       endAttempt(true);
-      message = error.status === 429 ? '出码过于频繁，请稍后重试。' : '无法生成二维码，请重试。';
+      message = '无法生成二维码，请重试。';
+      if (error.status === 429) message = '出码过于频繁，请稍后重试。';
+      if (error.status === 404 || error.status === 409) message = '器械已变更，请刷新页面。';
     }
     render();
   });

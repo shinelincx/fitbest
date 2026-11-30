@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.infra.persistence.UserRepo;
+import com.ifitbest.server.module.machine.MachinesService;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
@@ -63,17 +64,24 @@ public class DeviceLoginService {
     private final JdbcTemplate db;
     private final UserRepo users;
     private final AuthService auth;
+    private final MachinesService machines;
     private final ObjectMapper json;
     private final SecureRandom random = new SecureRandom();
 
-    public DeviceLoginService(JdbcTemplate db, UserRepo users, AuthService auth, ObjectMapper json) {
+    public DeviceLoginService(JdbcTemplate db, UserRepo users, AuthService auth, MachinesService machines, ObjectMapper json) {
         this.db = db;
         this.users = users;
         this.auth = auth;
+        this.machines = machines;
         this.json = json;
     }
 
-    Start start(String deviceName) {
+    Start start(String deviceName, String serialNo) {
+        if (serialNo != null) {
+            var machine = machines.requireActiveBySerialNo(serialNo);
+            String label = machine.name() + " · " + machine.serialNo();
+            deviceName = label.length() <= 120 ? label : machine.serialNo();
+        }
         String scanId = randomHex(16);
         String secret = randomHex(32);
         String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));

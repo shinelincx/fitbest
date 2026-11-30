@@ -509,7 +509,9 @@ var DEVICES = {
 var DEV_STORE='console_device_v1';
 try{ var _dv=localStorage.getItem(DEV_STORE); if(_dv && DEVICES[_dv]) S.device=_dv; }catch(e){}
 var requestedDevice = new URLSearchParams(location.search).get('device');
-if(Object.hasOwn(DEVICES, requestedDevice)) S.device=requestedDevice;
+var machineSerial = requestedDevice && !Object.hasOwn(DEVICES, requestedDevice) ? requestedDevice : null;
+if(machineSerial) S.device='treadmill-a1';
+else if(Object.hasOwn(DEVICES, requestedDevice)) S.device=requestedDevice;
 function curDevice(){ return DEVICES[S.device] || DEVICES.tft; }
 var CHALLENGES = [
   {key:'sprint', name:'500米冲刺',  desc:'全力爆发 · 最大功率测试', total:1, dist:500,  rest:0,  pb:96},
@@ -555,14 +557,22 @@ var treadmill = null;
 function renderTreadmill(){
   var screen = host.querySelector('.treadmill-screen');
   if(!screen){
-    host.innerHTML = '<div class="screen treadmill-screen"><div class="treadmill-main" role="status">正在加载跑步机仪表…</div></div>';
+    host.innerHTML = '<div class="screen treadmill-screen"><div class="treadmill-main" role="status">正在加载器械仪表…</div></div>';
     screen = host.querySelector('.treadmill-screen');
-    import('./treadmill-a1.js').then(function(module){
+    import('./treadmill-a1.js').then(async function(module){
+      var machine = machineSerial ? await module.findMachine(machineSerial) : null;
       if(!screen.isConnected || S.device!=='treadmill-a1') return;
-      treadmill = module.mountTreadmillA1(screen, S.online);
-    }).catch(function(){
+      if(machine && machine.type!=='treadmill'){
+        screen.querySelector('[role=status]').textContent = '当前模拟器不支持该器械型号，请选择其他器械。';
+        return;
+      }
+      treadmill = module.mountTreadmillA1(screen, S.online, machine);
+    }).catch(function(error){
       if(!screen.isConnected) return;
-      screen.querySelector('[role=status]').textContent = '无法加载跑步机仪表，请刷新页面。';
+      var message = '无法加载器械仪表，请刷新页面。';
+      if(error.status===400 || error.status===404) message = '未找到该器械，请检查链接中的序列号。';
+      if(error.status===409) message = '该器械当前未启用，请选择其他器械。';
+      screen.querySelector('[role=status]').textContent = message;
     });
   }
   screen.classList.toggle('land', S.land);
@@ -1887,6 +1897,7 @@ function syncToolbar(){
 }
 document.getElementById('deviceSel').addEventListener('change', function(e){
   if(!Object.hasOwn(DEVICES, e.target.value)) return;
+  machineSerial=null;
   S.device=e.target.value;
   try{ localStorage.setItem(DEV_STORE, S.device); }catch(err){}
   var url = new URL(location.href);

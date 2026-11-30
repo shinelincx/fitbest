@@ -536,7 +536,7 @@ class TrainingSyncPostgresTest {
             "https://play.google.com/store/apps/details?id=com.fitbest.www",
             "力量训练记录和智能插销绑定保存在当前设备")
             .doesNotContain("href=\"#\"");
-        var console = http.getForEntity("/console/?device=treadmill-a1", String.class);
+        var console = http.getForEntity("/console/?device=FB-TM-001", String.class);
         assertThat(console.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(console.getBody()).contains("src=\"/fitbest/\"", "FITBEST Treadmill A1", "./treadmill-a1.js");
         assertThat(console.getHeaders().getCacheControl()).contains("no-cache");

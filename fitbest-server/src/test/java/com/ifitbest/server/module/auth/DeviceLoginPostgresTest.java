@@ -95,6 +95,45 @@ class DeviceLoginPostgresTest {
     }
 
     @Test
+    void serialNumberIdentifiesTheRegisteredMachineDuringLogin() {
+        UUID org = UUID.randomUUID();
+        UUID model = UUID.randomUUID();
+        UUID machine = UUID.randomUUID();
+        String serial = "QA-" + machine;
+        String lookup = "/api/v1/machines/by-serial?serialNo=";
+        db.update("INSERT INTO orgs (id, name, code) VALUES (?, 'QA', ?)", org, org.toString());
+        try {
+            db.update("INSERT INTO machine_models (id, org_id, type, brand, model) VALUES (?, ?, 'treadmill', 'FITBEST', 'Treadmill A1')", model, org);
+            db.update("INSERT INTO machines (id, org_id, model_id, serial_no) VALUES (?, ?, ?, ?)", machine, org, model, serial);
+            assertThat(http.getForEntity(lookup + "unknown-" + serial, JsonNode.class).getStatusCode().value()).isEqualTo(404);
+            assertThat(post(DEVICE + "/start", Map.of("serialNo", "unknown-" + serial), null).getStatusCode().value()).isEqualTo(404);
+            JsonNode equipment = ok(http.getForEntity(lookup + serial, JsonNode.class));
+            assertThat(equipment.path("serialNo").asText()).isEqualTo(serial);
+            assertThat(equipment.path("type").asText()).isEqualTo("treadmill");
+
+            String bearer = signIn(user).path("accessToken").asText();
+            JsonNode start = ok(post(DEVICE + "/start", Map.of("serialNo", serial, "deviceName", "Other name"), null));
+            String scanId = start.path("scanId").asText();
+            var mobileBody = Map.of("scanId", scanId);
+            var device = Map.of("scanId", scanId, "deviceSecret", start.path("deviceSecret").asText());
+            String label = "FITBEST Treadmill A1 · " + serial;
+            assertThat(ok(post(DEVICE + "/inspect", mobileBody, bearer)).path("deviceName").asText()).isEqualTo(label);
+            assertStatus("/poll", device, "pending");
+            ok(post(DEVICE + "/confirm", mobileBody, bearer));
+            assertStatus("/poll", device, "signed_in");
+            assertThat(db.queryForObject("SELECT count(*) FROM user_sessions WHERE user_id = ? AND device = ?", Long.class, user, label)).isEqualTo(1L);
+
+            db.update("UPDATE machines SET status = 'maintenance' WHERE id = ?", machine);
+            assertThat(http.getForEntity(lookup + serial, JsonNode.class).getStatusCode().value()).isEqualTo(409);
+            assertThat(post(DEVICE + "/start", Map.of("serialNo", serial), null).getStatusCode().value()).isEqualTo(409);
+        } finally {
+            db.update("DELETE FROM machines WHERE id = ?", machine);
+            db.update("DELETE FROM machine_models WHERE id = ?", model);
+            db.update("DELETE FROM orgs WHERE id = ?", org);
+        }
+    }
+
+    @Test
     void deviceSignsInWithIndependentSessionAfterMobileConfirms() throws Exception {
         JsonNode mobile = signIn(user);
         String bearer = mobile.path("accessToken").asText();

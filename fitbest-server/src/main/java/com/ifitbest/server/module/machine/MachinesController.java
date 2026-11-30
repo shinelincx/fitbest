@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 /** 器械端点 —— /api/v1/machines（公开）、/api/v1/scan/resolve（公开） */
 @RestController
@@ -32,6 +33,12 @@ public class MachinesController {
     @GetMapping("machines")
     public java.util.List<Map<String, Object>> list(@RequestParam(required = false) String gymId) {
         return machines.list(gymId);
+    }
+
+    @GetMapping("machines/by-serial")
+    public MachinesService.MachineView bySerial(
+            @RequestParam @Size(max = 100) @Pattern(regexp = "[^\\p{Cc}]+") String serialNo) {
+        return machines.requireActiveBySerialNo(serialNo);
     }
 
     @PostMapping("scan/resolve")
