@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -47,7 +48,8 @@ public class EquipmentMedia {
         }
         var config = S3Configuration.builder().pathStyleAccessEnabled(!endpoint.isBlank())
             .checksumValidationEnabled(false).chunkedEncodingEnabled(false).build();
-        var client = S3Client.builder().region(Region.of(region)).serviceConfiguration(config);
+        var client = S3Client.builder().region(Region.of(region)).serviceConfiguration(config)
+            .httpClientBuilder(UrlConnectionHttpClient.builder());
         var signer = S3Presigner.builder().region(Region.of(region)).serviceConfiguration(config);
         if (!endpoint.isBlank()) {
             client.endpointOverride(URI.create(endpoint));

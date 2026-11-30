@@ -21,6 +21,7 @@
     <!-- 字节码目标 17：本机 JDK17 可编译；生产容器以 JRE21 运行（虚拟线程自动启用） -->
     <java.version>17</java.version>
     <jjwt.version>0.12.6</jjwt.version>
+    <aws.sdk.version>2.59.10</aws.sdk.version>
   </properties>
 
   <dependencies>
@@ -66,7 +67,19 @@
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>s3</artifactId>
-      <version>2.59.10</version>
+      <version>${aws.sdk.version}</version>
+      <exclusions>
+        <!-- Keep the SDK from changing Spring's HTTP client selection and 429 handling. -->
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>apache5-client</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>url-connection-client</artifactId>
+      <version>${aws.sdk.version}</version>
     </dependency>
 
     <!-- 数据库 -->
