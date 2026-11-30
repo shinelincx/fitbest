@@ -27,7 +27,8 @@ export function summarizeTraining(
     }
   }
   const sorted = [...validItems.values()].sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
-  const week = sorted.filter((item) => Date.parse(item.date) >= yearWeekStart.getTime())
+  const counted = sorted.filter((item) => item.app !== 'cardio' || !item.a1Acceptance)
+  const week = counted.filter((item) => Date.parse(item.date) >= yearWeekStart.getTime())
   const dayCounts = Array<number>(7).fill(0)
   for (const item of week) dayCounts[(new Date(item.date).getDay() + 6) % 7]++
 
@@ -41,7 +42,7 @@ export function summarizeTraining(
   }
   return {
     all: sorted,
-    lifetime: total(sorted),
+    lifetime: total(counted),
     weekly: total(week),
     week,
     dayCounts,

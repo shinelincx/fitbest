@@ -79,7 +79,8 @@ public class ShareService {
         String ogImageUrl = null;
 
         if (sessionId != null) {
-            Session session = sessions.findById(sessionId).filter(s -> s.getUserId().equals(userId)).orElse(null);
+            Session session = sessions.findById(sessionId)
+                .filter(s -> s.getUserId().equals(userId) && !s.isA1Acceptance()).orElse(null);
             if (session == null) {
                 throw BizException.notFound("训练记录不存在");
             }

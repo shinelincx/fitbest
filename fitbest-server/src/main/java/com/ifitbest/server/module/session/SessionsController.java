@@ -2,6 +2,7 @@ package com.ifitbest.server.module.session;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,11 +37,33 @@ import jakarta.validation.constraints.Size;
 @RequestMapping("/api/v1")
 @Authed
 public class SessionsController {
+    private final A1Acceptance acceptance;
 
     private final SessionsService sessions;
 
-    public SessionsController(SessionsService sessions) {
+    public SessionsController(SessionsService sessions, A1Acceptance acceptance) {
         this.sessions = sessions;
+        this.acceptance = acceptance;
+    }
+
+    public record A1Body(
+        @NotNull UUID trainingId,
+        @NotNull @Min(1) @Max(86400) Integer durationSec,
+        @NotNull @Min(0) @Max(1000000) Integer distanceM,
+        @NotNull @Min(0) @Max(10000) Integer calories,
+        @NotNull LocalDateTime startedAt,
+        @NotNull LocalDateTime endedAt) {}
+
+    @GetMapping("a1-acceptance")
+    public Map<String, Object> a1Access(@CurrentUser UUID userId) {
+        return Map.of("enabled", acceptance.allows(userId));
+    }
+
+    @PostMapping("a1-acceptance/sessions")
+    public Map<String, Object> createA1(@CurrentUser UUID userId, @Valid @RequestBody A1Body body) {
+        acceptance.require(userId);
+        return sessions.createA1(userId, body.trainingId(), body.durationSec(), body.distanceM(), body.calories(),
+            body.startedAt().toInstant(ZoneOffset.UTC), body.endedAt().toInstant(ZoneOffset.UTC));
     }
 
     public record CreateBody(

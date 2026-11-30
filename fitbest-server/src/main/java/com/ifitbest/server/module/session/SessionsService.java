@@ -1,7 +1,11 @@
 package com.ifitbest.server.module.session;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,9 +22,10 @@ import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.config.JacksonConfig;
 import com.ifitbest.server.infra.persistence.Machine;
-import com.ifitbest.server.infra.persistence.MachineRepo;
 import com.ifitbest.server.infra.persistence.MachineModel;
 import com.ifitbest.server.infra.persistence.MachineModelRepo;
+import com.ifitbest.server.infra.persistence.MachineRepo;
+import com.ifitbest.server.infra.persistence.MachineStatus;
 import com.ifitbest.server.infra.persistence.MachineType;
 import com.ifitbest.server.infra.persistence.Session;
 import com.ifitbest.server.infra.persistence.SessionRepo;
@@ -62,6 +67,8 @@ public class SessionsService {
         out.put("target", s.getTarget());
         out.put("completed", s.getCompleted());
         out.put("source", s.getSource().name());
+        if (s.isA1Acceptance()) out.put("clientPlatform", "console");
+        out.put("a1Acceptance", s.isA1Acceptance());
         out.put("startedAt", s.getStartedAt());
         out.put("endedAt", s.getEndedAt());
         out.put("createdAt", s.getCreatedAt());
@@ -76,7 +83,30 @@ public class SessionsService {
 
     @Transactional
     public Map<String, Object> create(UUID userId, String idempotencyKey, CreateInput input) {
-        return store(userId, idempotencyKey, input, false);
+        return store(userId, idempotencyKey, input, false, false);
+    }
+
+    @Transactional
+    public Map<String, Object> createA1(UUID userId, UUID trainingId, int seconds, int meters, int calories,
+                                        Instant start, Instant end) {
+        if (end.isAfter(Instant.now().plusSeconds(300)) || Duration.between(start, end).toSeconds() < seconds) {
+            throw BizException.badRequest("模拟训练时间无效");
+        }
+        Machine machine = machines.findBySerialNo(A1Acceptance.SERIAL)
+            .orElseThrow(() -> BizException.notFound("找不到验收器械"));
+        if (machine.getStatus() != MachineStatus.active || machineModels.findById(machine.getModelId())
+            .filter(model -> model.getType() == MachineType.treadmill).isEmpty()) {
+            throw BizException.conflict("验收器械未启用或类型不匹配");
+        }
+        BigDecimal speed = BigDecimal.valueOf(meters).multiply(BigDecimal.valueOf(3.6))
+            .divide(BigDecimal.valueOf(seconds), 1, RoundingMode.HALF_UP);
+        // Active time is stored in whole seconds and distance is rounded to meters.
+        if (meters > (seconds + 1) * 20 / 3.6 + 1) throw BizException.badRequest("模拟训练速度无效");
+        CreateInput input = new CreateInput(machine.getId(), machine.getGymId(), MachineType.treadmill, null,
+            "free", seconds, meters, calories, null, speed, null, null, SessionSource.sim,
+            LocalDateTime.ofInstant(start, ZoneOffset.UTC), LocalDateTime.ofInstant(end, ZoneOffset.UTC),
+            null, true);
+        return store(userId, trainingId.toString(), input, false, true);
     }
 
     @Transactional
@@ -84,21 +114,25 @@ public class SessionsService {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw BizException.badRequest("恢复训练记录需要幂等键");
         }
-        return store(userId, idempotencyKey, input, true);
+        return store(userId, idempotencyKey, input, true, false);
     }
 
-    private Map<String, Object> store(UUID userId, String idempotencyKey, CreateInput input, boolean restore) {
+    private Map<String, Object> store(UUID userId, String idempotencyKey, CreateInput input, boolean restore,
+                                      boolean a1Acceptance) {
         lockUser(userId);
         if (idempotencyKey != null && idempotencyKey.isBlank()) idempotencyKey = null;
         if (idempotencyKey != null) {
             locks.acquire("machine-session", idempotencyKey);
             if (restore) {
                 List<Session> matching = findOwnedReference(userId, idempotencyKey);
-                if (!matching.isEmpty()) return userView(matching.get(0));
+                if (!matching.isEmpty()) {
+                    if (matching.get(0).isA1Acceptance()) throw BizException.conflict("验收记录不能通过备份恢复");
+                    return userView(matching.get(0));
+                }
             }
             Session existing = sessions.findByIdempotencyKey(idempotencyKey).orElse(null);
             if (existing != null) {
-                if (!existing.getUserId().equals(userId)) {
+                if (!existing.getUserId().equals(userId) || existing.isA1Acceptance() != a1Acceptance) {
                     throw BizException.conflict("幂等键冲突");
                 }
                 return userView(existing);
@@ -144,6 +178,7 @@ public class SessionsService {
         session.setTarget(input.target());
         session.setCompleted(input.completed());
         session.setSource(input.source() == null ? SessionSource.ble : input.source());
+        session.setA1Acceptance(a1Acceptance);
         session.setStartedAt(input.startedAt() == null ? Times.nowUtc() : input.startedAt());
         session.setEndedAt(input.endedAt());
         session.setCreatedAt(Times.nowUtc());
@@ -192,6 +227,7 @@ public class SessionsService {
     private static Map<String, Object> userView(Session session) {
         Map<String, Object> out = serialize(session);
         out.put("clientId", session.getIdempotencyKey());
+        if (session.isA1Acceptance()) out.put("machineSerialNo", A1Acceptance.SERIAL);
         return out;
     }
 
@@ -252,7 +288,7 @@ public class SessionsService {
 
     public Map<String, Object> weeklyStats(UUID userId) {
         LocalDateTime weekStart = Times.weekStartShanghai();
-        List<Session> rows = sessions.findByUserIdAndStartedAtGreaterThanEqualOrderByStartedAtDesc(userId, weekStart);
+        List<Session> rows = sessions.findByUserIdAndA1AcceptanceFalseAndStartedAtGreaterThanEqualOrderByStartedAtDesc(userId, weekStart);
 
         int totalSec = 0;
         int totalCalories = 0;

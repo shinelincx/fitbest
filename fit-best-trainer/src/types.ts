@@ -37,6 +37,8 @@ export interface MachineSession {
   date: string // ISO 开始时间
   endedAt?: string
   machine: MachineType
+  machineSerialNo?: string
+  a1Acceptance?: boolean
   mode: TrainMode
   durationSec: number
   distanceM: number

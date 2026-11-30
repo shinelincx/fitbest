@@ -50,16 +50,16 @@ public interface SessionRepo extends JpaRepository<Session, UUID>, JpaSpecificat
     @Query("delete from Session s where s.userId = :userId and s.machineType in :types")
     int deleteAllForUser(UUID userId, List<MachineType> types);
 
-    List<Session> findByUserIdAndStartedAtGreaterThanEqualOrderByStartedAtDesc(UUID userId, LocalDateTime since);
+    List<Session> findByUserIdAndA1AcceptanceFalseAndStartedAtGreaterThanEqualOrderByStartedAtDesc(UUID userId, LocalDateTime since);
 
-    List<Session> findByUserIdOrderByStartedAtDesc(UUID userId, Pageable pageable);
+    List<Session> findByUserIdAndA1AcceptanceFalseOrderByStartedAtDesc(UUID userId, Pageable pageable);
 
-    List<Session> findByUserIdAndGymIdInOrderByStartedAtDesc(UUID userId, List<UUID> gymIds, Pageable pageable);
+    List<Session> findByUserIdAndGymIdInAndA1AcceptanceFalseOrderByStartedAtDesc(UUID userId, List<UUID> gymIds, Pageable pageable);
 
     /** 门店范围内本周会话（管理端 byType 汇总用） */
-    List<Session> findByGymIdInAndStartedAtGreaterThanEqual(List<UUID> gymIds, LocalDateTime since);
+    List<Session> findByGymIdInAndA1AcceptanceFalseAndStartedAtGreaterThanEqual(List<UUID> gymIds, LocalDateTime since);
 
-    List<Session> findByStartedAtGreaterThanEqual(LocalDateTime since);
+    List<Session> findByA1AcceptanceFalseAndStartedAtGreaterThanEqual(LocalDateTime since);
 
     List<Session> findByUserId(UUID userId);
 }

@@ -107,7 +107,7 @@ export default function Home() {
   }, [t, toast])
 
   const { week, weekly, dayCounts, todayIndex, time: now, loading } = overview
-  const recent = overview.all.slice(0, 3)
+  const recent = overview.all.filter((item) => item.app !== 'cardio' || !item.a1Acceptance).slice(0, 3)
   const { count: totalCount, durationSec: totalDuration, distanceM: totalDistance } = weekly
   const machineCount = week.filter((item) => item.app === 'cardio').length
   const strengthCount = week.filter((item) => item.app === 'strength').length

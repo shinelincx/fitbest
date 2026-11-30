@@ -159,7 +159,7 @@ public class AdminService {
         }
         Set<UUID> ids = new HashSet<>();
         if (!gymIds.isEmpty()) {
-            sessions.findByGymIdInAndStartedAtGreaterThanEqual(gymIds, LocalDateTime.of(1970, 1, 1, 0, 0))
+            sessions.findByGymIdInAndA1AcceptanceFalseAndStartedAtGreaterThanEqual(gymIds, LocalDateTime.of(1970, 1, 1, 0, 0))
                 .forEach(s -> ids.add(s.getUserId()));
         }
         return ids;
@@ -340,8 +340,8 @@ public class AdminService {
         }
 
         List<Session> weekSessions = gymScope == null
-            ? sessions.findByStartedAtGreaterThanEqual(weekStart)
-            : (gymScope.isEmpty() ? List.of() : sessions.findByGymIdInAndStartedAtGreaterThanEqual(gymScope, weekStart));
+            ? sessions.findByA1AcceptanceFalseAndStartedAtGreaterThanEqual(weekStart)
+            : (gymScope.isEmpty() ? List.of() : sessions.findByGymIdInAndA1AcceptanceFalseAndStartedAtGreaterThanEqual(gymScope, weekStart));
 
         long usersCount;
         if (userScope == null) {
@@ -515,8 +515,8 @@ public class AdminService {
         List<UUID> gymScope = scopeGymIds(admin);
         PageRequest recentSessions = PageRequest.of(0, 10);
         List<Session> sessionRows = gymScope == null
-            ? sessions.findByUserIdOrderByStartedAtDesc(id, recentSessions)
-            : sessions.findByUserIdAndGymIdInOrderByStartedAtDesc(id, gymScope, recentSessions);
+            ? sessions.findByUserIdAndA1AcceptanceFalseOrderByStartedAtDesc(id, recentSessions)
+            : sessions.findByUserIdAndGymIdInAndA1AcceptanceFalseOrderByStartedAtDesc(id, gymScope, recentSessions);
 
         List<UserIdentity> ids = identities.findByUserIdOrderByCreatedAtAsc(id);
         UserGoal goal = goals.findById(id).orElse(null);
@@ -588,7 +588,8 @@ public class AdminService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> sessions(JwtCodec.AdminPayload admin, String gymId, String machineId,
-                                        String app, String from, String to, String page, String pageSize) {
+                                        UUID userId, boolean a1Acceptance, String app, String from, String to,
+                                        String page, String pageSize) {
         int[] paging = pageParams(page, pageSize);
         List<UUID> gymScope = scopeGymIds(admin);
         Set<UUID> userScope = scopeUserIds(admin);
@@ -610,6 +611,8 @@ public class AdminService {
 
         Specification<Session> spec = (root, query, cb) -> {
             List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("a1Acceptance"), a1Acceptance));
+            if (userId != null) predicates.add(cb.equal(root.get("userId"), userId));
             if (gymScope != null) {
                 predicates.add(gymScope.isEmpty() ? cb.disjunction() : root.get("gymId").in(gymScope));
             }
@@ -631,15 +634,18 @@ public class AdminService {
 
         Map<UUID, User> usersById = indexById(users.findAllById(rows.stream().map(Session::getUserId).distinct().toList()), User::getId);
         Map<UUID, Machine> machinesById = indexById(machines.findAllById(rows.stream()
-            .map(Session::getMachineId).filter(java.util.Objects::nonNull).distinct().toList()), Machine::getId);
+            .map(Session::getMachineId).filter(java.util.Objects::nonNull).distinct().toList())
+            .stream().filter(machine -> inMachineScope(admin, machine)).toList(), Machine::getId);
 
         List<Map<String, Object>> items = rows.stream().map(s -> {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("id", s.getId().toString());
+            User user = usersById.get(s.getUserId());
+            out.put("userId", user == null || "deleted".equals(user.getStatus()) ? null : user.getId().toString());
             out.put("userNickname", nickname(usersById, s.getUserId()));
             out.put("gymId", s.getGymId() == null ? null : s.getGymId().toString());
-            out.put("machineId", s.getMachineId() == null ? null : s.getMachineId().toString());
             Machine machine = machinesById.get(s.getMachineId());
+            out.put("machineId", machine == null ? null : machine.getId().toString());
             out.put("machineSerialNo", machine == null ? null : machine.getSerialNo());
             out.put("machineType", s.getMachineType().name());
             out.put("machineModel", s.getMachineModel());
@@ -651,6 +657,8 @@ public class AdminService {
             out.put("cadence", s.getCadence());
             out.put("power", s.getPower());
             out.put("source", s.getSource().name());
+            if (s.isA1Acceptance()) out.put("clientPlatform", "console");
+            out.put("a1Acceptance", s.isA1Acceptance());
             out.put("startedAt", s.getStartedAt());
             out.put("endedAt", s.getEndedAt());
             return out;

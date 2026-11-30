@@ -69,6 +69,9 @@ public class Session {
     @Column(nullable = false)
     private SessionSource source = SessionSource.ble;
 
+    @Column(name = "a1_acceptance", nullable = false)
+    private boolean a1Acceptance;
+
     @Column(name = "started_at", nullable = false)
     private LocalDateTime startedAt;
 

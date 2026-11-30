@@ -9,17 +9,18 @@ const terminalMessages = {
   cancelled: '扫码请求已取消，请重新生成。',
 };
 
-async function request(path, { body, accessToken, keepalive = false } = {}) {
+async function request(path, { body, accessToken, keepalive = false, method } = {}) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (accessToken) headers.Authorization = 'Bearer ' + accessToken;
   const response = await fetch(API + path, {
-    method: body === undefined ? 'GET' : 'POST', headers, keepalive,
+    method: method || (body === undefined ? 'GET' : 'POST'), headers, keepalive, cache: 'no-store',
     signal: AbortSignal.timeout(8000),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    const error = new Error('HTTP ' + response.status);
+    const details = await response.json().catch(() => null);
+    const error = new Error(details?.message || 'HTTP ' + response.status);
     error.status = response.status;
     error.retrySeconds = Number(response.headers.get('Retry-After')) || 3;
     throw error;
@@ -108,6 +109,36 @@ export function mountTreadmillA1(screen, online, machine, options = {}) {
   let resetVersion = 0;
   const connected = () => online && navigator.onLine;
 
+  async function authenticated(owner, path, options = {}) {
+    if (session !== owner) throw Error('仪表会话已结束');
+    if (!connected()) throw Error('网络已断开');
+    const send = () => request(path, { ...options, accessToken: owner.tokens.accessToken });
+    const token = owner.tokens.accessToken;
+    let result;
+    try {
+      result = await send();
+    } catch (error) {
+      if (error.status !== 401 || session !== owner) throw error;
+      if (token === owner.tokens.accessToken) {
+        owner.refreshing ??= request('/auth/refresh', { body: { refreshToken: owner.tokens.refreshToken } })
+          .then((pair) => {
+            if (session === owner) owner.tokens = pair;
+            else void revokeSession(pair).catch(() => undefined);
+          }).finally(() => { owner.refreshing = null; });
+        try {
+          await owner.refreshing;
+        } catch (refreshError) {
+          if (refreshError.status === 401 && session === owner) void reset(true);
+          throw refreshError;
+        }
+      }
+      if (session !== owner) throw Error('仪表会话已结束');
+      result = await send();
+    }
+    if (session !== owner) throw Error('仪表会话已结束');
+    return result;
+  }
+
   function render() {
     challengeView.hidden = !attempt?.challenge;
     instructions.hidden = Boolean(session);
@@ -172,6 +203,7 @@ export function mountTreadmillA1(screen, online, machine, options = {}) {
           if (user.id !== result.user?.id) throw new Error('账号与登录结果不一致');
           session.nickname = user.nickname || 'Fitbest 用户';
           message = '已登录';
+          options.onAccount?.({ user, send: (path, options) => authenticated(accepted, path, options), connected });
           if (options.notifyHost) {
             try {
               window.FitBestLogin?.postMessage(JSON.stringify({
@@ -249,6 +281,7 @@ export function mountTreadmillA1(screen, online, machine, options = {}) {
     endAttempt(true);
     const previous = session;
     session = null;
+    if (previous) options.onAccount?.(null);
     message = report ? '正在退出登录…' : '';
     render();
     if (!previous) return;

@@ -48,6 +48,7 @@ export interface AdminUserRow {
 
 export interface AdminSessionRow {
   id: string
+  userId: string | null
   userNickname: string
   gymId: string | null
   machineId: string | null
@@ -62,6 +63,8 @@ export interface AdminSessionRow {
   cadence: number | null
   power: number | null
   source: string
+  clientPlatform?: 'console'
+  a1Acceptance?: boolean
   startedAt: string
   endedAt: string | null
 }
@@ -170,6 +173,8 @@ export const adminApi = {
   sessions: (params: {
     gymId?: string
     machineId?: string
+    userId?: string
+    a1Acceptance?: boolean
     app?: string
     from?: string
     to?: string

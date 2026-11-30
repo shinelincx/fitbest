@@ -36,6 +36,8 @@ interface CloudSession {
   id: string
   clientId?: string | null
   machineType: string
+  machineSerialNo?: string
+  a1Acceptance?: boolean
   mode?: string | null
   durationSec: number
   distanceM: number
@@ -57,6 +59,8 @@ function fromCloud(s: CloudSession): MachineSession {
     date: s.startedAt,
     endedAt: s.endedAt ?? undefined,
     machine: s.machineType as MachineSession['machine'],
+    machineSerialNo: s.machineSerialNo,
+    a1Acceptance: s.a1Acceptance,
     mode: (s.mode ?? 'free') as TrainMode,
     durationSec: s.durationSec,
     distanceM: s.distanceM,

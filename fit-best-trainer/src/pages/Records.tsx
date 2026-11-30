@@ -257,6 +257,7 @@ function renderCardio(
               {t(MODE_LABELS[s.mode])}
             </span>
             {!s.completed && <span className="text-[11px] text-warning">{t('未达成')}</span>}
+            {s.a1Acceptance && <span className="text-[11px] text-warning">{t('A1 模拟验收')}</span>}
             {s.syncState && (
               <span className="text-[11px] text-warning">{s.syncState === 'failed' ? t('同步失败') : t('待同步')}</span>
             )}
@@ -276,6 +277,11 @@ function renderCardio(
 
       {open && (
         <div className="border-t border-border px-3 pb-3 pt-3">
+          {s.a1Acceptance && (
+            <p className="mb-2 text-xs text-text-sub">
+              {s.machineSerialNo} {s.endedAt && <>· {t('结束时间')} {new Date(s.endedAt).toLocaleString()}</>}
+            </p>
+          )}
           <div className="grid grid-cols-3 gap-2">
             {[
               { icon: Zap, label: '平均功率', value: s.power ? `${s.power} W` : '—' },
@@ -302,12 +308,12 @@ function renderCardio(
             >
               <Trash2 size={12} /> {t('删除这条记录')}
             </button>
-            <button
+            {!s.a1Acceptance && <button
               onClick={() => setShareSession(s)}
               className="flex items-center gap-1 text-[14px] text-text-sub"
             >
               <Share2 size={12} /> {t('分享')}
-            </button>
+            </button>}
           </div>
         </div>
       )}

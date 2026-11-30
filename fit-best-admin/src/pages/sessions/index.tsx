@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMachineTypes } from '@/hooks/useMachineTypes'
-import { Button, DatePicker, Form, Input, Table, Tag, Typography, message } from 'antd'
+import { Button, Checkbox, DatePicker, Form, Input, Table, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import dayjs, { Dayjs } from 'dayjs'
@@ -9,10 +9,14 @@ import { exportCsvPages } from '@/utils/exportCsv'
 
 const { Title, Text } = Typography
 const { RangePicker } = DatePicker
+const SOURCE_LABELS: Record<string, string> = { ble: '蓝牙', sim: '模拟器', manual: '手动' }
+const PLATFORM_LABELS: Record<string, string> = { h5: 'H5', android: 'Android', ios: 'iOS', console: 'A1 仪表' }
 
 interface Filters {
   gymId?: string
   machineId?: string
+  userId?: string
+  a1Acceptance?: boolean
   range?: [Dayjs, Dayjs]
 }
 
@@ -28,12 +32,14 @@ export default function Sessions() {
   const [applied, setApplied] = useState<Filters>({ range: [dayjs().subtract(7, 'day'), dayjs()] })
 
   const paramsOf = (filters: Filters) => {
-    const params: Record<string, string | number> = {}
+    const params: Record<string, string | number | boolean> = {}
     if (filters.gymId) params.gymId = filters.gymId
     if (filters.machineId) params.machineId = filters.machineId
+    if (filters.userId?.trim()) params.userId = filters.userId.trim()
+    if (filters.a1Acceptance) params.a1Acceptance = true
     if (filters.range && filters.range.length === 2) {
-      params.from = filters.range[0].format('YYYY-MM-DD')
-      params.to = filters.range[1].format('YYYY-MM-DD')
+      params.from = filters.range[0].startOf('day').toISOString()
+      params.to = filters.range[1].endOf('day').toISOString()
     }
     return params
   }
@@ -65,7 +71,7 @@ export default function Sessions() {
       await exportCsvPages(
         message,
         '训练记录',
-        ['用户', '器械类型', '器械型号', '序列号', '时长(分钟)', '距离(km)', '千卡', '平均心率', '来源', '开始时间'],
+        ['用户', '器械类型', '器械型号', '序列号', '时长(分钟)', '距离(km)', '千卡', '平均心率', '采集方式', '客户端来源', '开始时间'],
         (page, pageSize) => adminApi.sessions({ ...paramsOf(applied), page, pageSize }),
         (row) => [
           row.userNickname,
@@ -76,7 +82,8 @@ export default function Sessions() {
           (row.distanceM / 1000).toFixed(2),
           row.calories,
           row.avgHr,
-          row.source,
+          row.a1Acceptance ? 'A1 模拟验收' : SOURCE_LABELS[row.source] ?? row.source,
+          PLATFORM_LABELS[row.clientPlatform ?? ''] ?? '未知',
           dayjs(row.startedAt).format('YYYY-MM-DD HH:mm'),
         ],
       )
@@ -91,7 +98,7 @@ export default function Sessions() {
       dataIndex: 'userNickname',
       key: 'userNickname',
       width: 120,
-      render: (t: string) => <span style={{ fontWeight: 500 }}>{t}</span>,
+      render: (nickname: string) => <Text>{nickname || '—'}</Text>,
     },
     {
       title: '器械',
@@ -105,7 +112,7 @@ export default function Sessions() {
             </Tag>
             <span style={{ marginLeft: 6, fontSize: 13 }}>{r.machineModel}</span>
           </div>
-          {r.machineSerialNo && <Text type="secondary" style={{ fontSize: 12 }}>{r.machineSerialNo}</Text>}
+          {r.machineSerialNo && <Text type="secondary">{r.machineSerialNo}</Text>}
         </div>
       ),
     },
@@ -142,13 +149,22 @@ export default function Sessions() {
       ),
     },
     {
-      title: '来源',
+      title: '采集方式',
       dataIndex: 'source',
       key: 'source',
-      width: 80,
-      render: (s: string) => (
-        <Tag color={s === 'ble' ? 'green' : s === 'sim' ? 'orange' : 'default'}>{s}</Tag>
+      width: 92,
+      render: (s: string, row) => (
+        <Tag color={s === 'ble' ? 'green' : s === 'sim' ? 'orange' : 'default'}>
+          {row.a1Acceptance ? 'A1 模拟验收' : SOURCE_LABELS[s] ?? s}
+        </Tag>
       ),
+    },
+    {
+      title: '客户端来源',
+      dataIndex: 'clientPlatform',
+      key: 'clientPlatform',
+      width: 110,
+      render: (platform: SessionRow['clientPlatform']) => PLATFORM_LABELS[platform ?? ''] ?? '未知',
     },
     {
       title: '开始时间',
@@ -177,6 +193,12 @@ export default function Sessions() {
         <Form.Item name="machineId">
           <Input placeholder="器械 ID" style={{ width: 180 }} allowClear />
         </Form.Item>
+        <Form.Item name="userId">
+          <Input placeholder="用户 ID" style={{ width: 180 }} allowClear />
+        </Form.Item>
+        <Form.Item name="a1Acceptance" valuePropName="checked">
+          <Checkbox>仅 A1 模拟验收</Checkbox>
+        </Form.Item>
         <Form.Item name="range" label="时间范围">
           <RangePicker />
         </Form.Item>
@@ -188,7 +210,8 @@ export default function Sessions() {
             icon={<ReloadOutlined />}
             style={{ marginLeft: 8 }}
             onClick={() => {
-              const v: Filters = { range: [dayjs().subtract(7, 'day'), dayjs()] }
+              const v: Filters = { range: [dayjs().subtract(7, 'day'), dayjs()], a1Acceptance: false }
+              form.resetFields()
               form.setFieldsValue(v)
               fetchList(v)
             }}
@@ -206,7 +229,7 @@ export default function Sessions() {
         columns={columns}
         dataSource={data}
         loading={loading}
-        scroll={{ x: 1100 }}
+        scroll={{ x: 1210 }}
         pagination={{
           current: page,
           pageSize,

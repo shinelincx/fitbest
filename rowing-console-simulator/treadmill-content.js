@@ -19,7 +19,7 @@ function clock(seconds) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
 }
 
-export function mountTreadmillContent(screen, machineType, online) {
+export function mountTreadmillContent(screen, machineType, online, features = null) {
   const login = screen.querySelector('.treadmill-main');
   const nav = element('nav', 'a1-content-nav');
   nav.setAttribute('aria-label', 'A1 仪表功能');
@@ -30,6 +30,10 @@ export function mountTreadmillContent(screen, machineType, online) {
   const controls = new Map();
   controls.set('login', button('设备登录', () => show('login')));
   for (const [kind, label] of Object.entries(labels)) controls.set(kind, button(label, () => show(kind)));
+  if (features) {
+    controls.set('training', button('训练闭环验收', () => show('training')));
+    controls.set('challenges', button('挑战管理', () => show('challenges')));
+  }
   nav.append(...controls.values());
 
   let current = 'login';
@@ -47,11 +51,16 @@ export function mountTreadmillContent(screen, machineType, online) {
   async function show(kind) {
     leave();
     current = kind;
+    if (kind !== 'training' && kind !== 'challenges') features?.close();
     for (const [name, control] of controls) control.setAttribute('aria-pressed', String(name === kind));
     login.hidden = kind !== 'login';
     panel.hidden = kind === 'login';
     panel.replaceChildren();
     if (panel.hidden) return;
+    if (kind === 'training' || kind === 'challenges') {
+      features.show(kind, panel, () => show('login'), online);
+      return;
+    }
     const heading = element('h1', '', labels[kind]);
     const status = element('p');
     status.setAttribute('role', 'status');

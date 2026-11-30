@@ -414,6 +414,17 @@ body{background:linear-gradient(180deg,#E8EAEF 0%,#D4D8DF 100%);color:var(--text
 .a1-player-controls{padding:12px 0;align-items:center}
 .a1-player-controls label{display:flex;gap:12px;align-items:center;font-size:20px}
 .a1-content [data-score],.a1-content [data-targets]{font-size:21px;margin:8px 0}
+.a1-tools{display:grid;gap:12px;align-content:start}
+.a1-tools .a1-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.a1-tools label{display:grid;gap:4px}
+.a1-tools :is(input,select,textarea){max-width:100%;min-height:44px;padding:6px 9px;border:1px solid #6c6e7b;border-radius:8px;color:var(--text);background:#1e2027;color-scheme:dark;font:inherit}
+.a1-tools :is(input,select,textarea):focus-visible{outline:3px solid white;outline-offset:2px}
+.a1-tools form{display:grid;gap:10px;max-width:100%}
+.a1-tools form.a1-actions{display:flex;align-items:end}
+.a1-tools p,.a1-tools li{overflow-wrap:anywhere}
+.a1-tools ul,.a1-tools ol{padding-inline-start:28px}
+.a1-tools li{margin-block:8px}
+.a1-tools [data-workout-metrics]{font-size:28px;font-variant-numeric:tabular-nums}
 @media (max-width:600px){.topbar{padding-inline:12px;gap:10px}.brand strong{display:none}}
 </style>
 </head>
@@ -576,7 +587,7 @@ function renderTreadmill(){
   if(!screen){
     host.innerHTML = '<div class="screen treadmill-screen"><div class="treadmill-main" role="status">正在加载器械仪表…</div></div>';
     screen = host.querySelector('.treadmill-screen');
-    Promise.all([import('./treadmill-a1.js'), import('./treadmill-content.js')]).then(async function(modules){
+    Promise.all([import('./treadmill-a1.js'), import('./treadmill-content.js'), import('./treadmill-features.js')]).then(async function(modules){
       var module = modules[0];
       var machine = machineSerial ? await module.findMachine(machineSerial) : null;
       if(!screen.isConnected || S.device!=='treadmill-a1') return;
@@ -584,12 +595,13 @@ function renderTreadmill(){
         screen.querySelector('[role=status]').textContent = '当前模拟器不支持该器械型号，请选择其他器械。';
         return;
       }
-      var login = module.mountTreadmillA1(screen, S.online, machine);
-      var content = modules[1].mountTreadmillContent(screen, machine?.type || 'treadmill', S.online);
+      var features = machine?.serialNo === 'FB-TM-001' ? modules[2].createTreadmillFeatures() : null;
+      var login = module.mountTreadmillA1(screen, S.online, machine, { onAccount: (account) => features?.setAccount(account) });
+      var content = modules[1].mountTreadmillContent(screen, machine?.type || 'treadmill', S.online, features);
       treadmill = {
-        setOnline: function(online){login.setOnline(online);content.setOnline(online);},
+        setOnline: function(online){login.setOnline(online);features?.sync();content.setOnline(online);},
         reset: function(){login.reset();content.reset();},
-        dispose: function(){content.dispose();login.dispose();}
+        dispose: function(){content.dispose();login.dispose();features?.dispose();}
       };
     }).catch(function(error){
       if(!screen.isConnected) return;

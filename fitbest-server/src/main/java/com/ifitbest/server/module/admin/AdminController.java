@@ -143,12 +143,14 @@ public class AdminController {
     public Map<String, Object> sessions(@CurrentAdmin JwtCodec.AdminPayload payload,
                                         @RequestParam(required = false) String gymId,
                                         @RequestParam(required = false) String machineId,
+                                        @RequestParam(required = false) UUID userId,
+                                        @RequestParam(defaultValue = "false") boolean a1Acceptance,
                                         @RequestParam(required = false) String app,
                                         @RequestParam(required = false) String from,
                                         @RequestParam(required = false) String to,
                                         @RequestParam(required = false) String page,
                                         @RequestParam(required = false) String pageSize) {
-        return admin.sessions(payload, gymId, machineId, app, from, to, page, pageSize);
+        return admin.sessions(payload, gymId, machineId, userId, a1Acceptance, app, from, to, page, pageSize);
     }
 
     @GetMapping("training-records")

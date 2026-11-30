@@ -104,7 +104,7 @@ class AdminTenantScopeTest {
         Gym second = new Gym();
         second.setId(secondGym);
         when(gyms.findByOrgId(orgId)).thenReturn(List.of(first, second));
-        when(sessions.findByGymIdInAndStartedAtGreaterThanEqual(eq(List.of(gymId, secondGym)), any()))
+        when(sessions.findByGymIdInAndA1AcceptanceFalseAndStartedAtGreaterThanEqual(eq(List.of(gymId, secondGym)), any()))
             .thenReturn(List.of(session(allowedUser), session(secondUser)));
         Device device = new Device();
         device.setId(deviceId);
@@ -167,7 +167,7 @@ class AdminTenantScopeTest {
     }
 
     private void allowUsers(UUID gym, UUID... userIds) {
-        when(sessions.findByGymIdInAndStartedAtGreaterThanEqual(eq(List.of(gym)), any()))
+        when(sessions.findByGymIdInAndA1AcceptanceFalseAndStartedAtGreaterThanEqual(eq(List.of(gym)), any()))
             .thenReturn(List.of(userIds).stream().map(AdminTenantScopeTest::session).toList());
     }
 
