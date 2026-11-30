@@ -27,8 +27,8 @@ public class EquipmentCatalog {
 
     public record Segment(String title, int seconds, BigDecimal speedKph, BigDecimal inclinePercent) {}
     public record Content(String title, String description, String machineType, UUID mediaId, UUID imageId,
-                          String imageUrl, List<String> tags, int sortOrder, Integer durationSeconds, BigDecimal referenceKph,
-                          UUID videoId, UUID coachId, List<Segment> segments) {}
+                          List<String> tags, int sortOrder, Integer durationSeconds, BigDecimal referenceKph,
+                          UUID coachId, List<Segment> segments) {}
     public record Entry(UUID id, Kind kind, long revision, String sourceKey, String sourceNote,
                         Content draft, Content published) {}
     public record Write(long revision, @NotNull Kind kind, @NotNull Content content) {}
@@ -84,15 +84,8 @@ public class EquipmentCatalog {
         if (release) {
             validate(entries, entry.kind(), entry.draft(), true);
         } else if (entries.stream().filter(other -> other.kind() == Kind.COURSE && other.published() != null)
-            .anyMatch(other -> id.equals(other.published().videoId()) || id.equals(other.published().coachId()))) {
-            throw BizException.conflict("请先下架引用该内容的教练课程");
-        }
-        if (release && entry.kind() == Kind.VOD && entries.stream()
-            .filter(other -> other.kind() == Kind.COURSE && other.published() != null)
-            .map(Entry::published).filter(course -> id.equals(course.videoId()))
-            .anyMatch(course -> !entry.draft().machineType().equals(course.machineType())
-                || segmentLength(course) > entry.draft().durationSeconds())) {
-            throw BizException.conflict("新视频与已发布课程的器械或分段不匹配，请先下架相关课程");
+            .anyMatch(other -> id.equals(other.published().coachId()))) {
+            throw BizException.conflict("请先下架该教练的已发布课程");
         }
         Entry next = new Entry(id, entry.kind(), revision + 1, entry.sourceKey(), entry.sourceNote(),
             entry.draft(), release ? entry.draft() : null);
@@ -128,8 +121,9 @@ public class EquipmentCatalog {
             }
             try {
                 validate(entries, row.kind(), row.content(), false);
-                if ((row.kind() == Kind.VOD || row.kind() == Kind.SCENIC) && !batch.preview()
-                    && row.content().mediaId() == null) throw BizException.badRequest("请先复制源视频到对象存储");
+                if (row.kind() != Kind.COACH && !batch.preview() && row.content().mediaId() == null) {
+                    throw BizException.badRequest("请先上传该条目的视频到阿里云 OSS");
+                }
                 entries.add(new Entry(row.id(), row.kind(), 1, row.sourceKey(), row.sourceNote(), row.content(), null));
                 results.add(new ImportResult(row.sourceKey(), batch.preview() ? "ready" : "imported", ""));
                 count++;
@@ -158,24 +152,19 @@ public class EquipmentCatalog {
         Entry entry = requireEntry(entries, id);
         Content content = entry.published();
         if (content == null) throw BizException.notFound("内容尚未发布");
-        if (entry.kind() == Kind.COURSE && !image) content = requireEntry(entries, content.videoId()).published();
-        UUID mediaId = content == null ? null : (image ? content.imageId() : content.mediaId());
+        UUID mediaId = image ? content.imageId() : (entry.kind() == Kind.COACH ? null : content.mediaId());
         if (mediaId == null) throw BizException.notFound("媒体不存在");
         return media.playback(mediaId);
     }
 
     private Card card(List<Entry> entries, Entry entry) {
         Content content = entry.published();
-        Content video = entry.kind() == Kind.COURSE ? requireEntry(entries, content.videoId()).published() : content;
         Entry linkedCoach = search(entries, content.coachId());
         Content coach = linkedCoach == null ? null : linkedCoach.published();
         String base = "/api/v1/equipment-content/";
-        String image = content.imageId() != null ? base + entry.id() + "/image" : content.imageUrl();
-        if (image == null && entry.kind() == Kind.COURSE) {
-            image = video.imageId() != null ? base + content.videoId() + "/image" : video.imageUrl();
-        }
+        String image = content.imageId() != null ? base + entry.id() + "/image" : null;
         return new Card(entry.id(), entry.kind(), content.title(), content.description(), image,
-            base + entry.id() + "/video", video.durationSeconds(), content.referenceKph(),
+            base + entry.id() + "/video", content.durationSeconds(), content.referenceKph(),
             coach == null ? null : coach.title(), content.tags() == null ? List.of() : content.tags(),
             content.segments() == null ? List.of() : content.segments());
     }
@@ -184,9 +173,6 @@ public class EquipmentCatalog {
         if (content.title() == null || content.title().isBlank() || content.title().length() > 200
             || (content.description() != null && content.description().length() > 5000)) {
             throw BizException.badRequest("请填写标题，标题最长 200 字，简介最长 5000 字");
-        }
-        if (content.imageUrl() != null && !content.imageUrl().isBlank() && !https(content.imageUrl())) {
-            throw BizException.badRequest("外部封面地址须使用 HTTPS");
         }
         if (content.tags() != null && (content.tags().size() > 20 || content.tags().stream()
             .anyMatch(tag -> tag == null || tag.isBlank() || tag.length() > 40))) {
@@ -200,24 +186,19 @@ public class EquipmentCatalog {
             "SELECT EXISTS (SELECT 1 FROM machine_type_dictionary WHERE code::text = ?)", Boolean.class, content.machineType()))) {
             throw BizException.badRequest("请选择器械类型");
         }
-        if (kind == Kind.COURSE) {
+        if (kind == Kind.COURSE || content.coachId() != null) {
             Entry coach = requireEntry(entries, content.coachId());
-            Entry video = requireEntry(entries, content.videoId());
-            if (coach.kind() != Kind.COACH || video.kind() != Kind.VOD) throw BizException.badRequest("请选择教练和点播视频");
-            Content source = publishing ? video.published() : video.draft();
-            if (source == null || (publishing && coach.published() == null)) throw BizException.conflict("请先发布教练和引用的视频");
-            if (!content.machineType().equals(source.machineType())) throw BizException.badRequest("课程器械类型须与引用的视频相同");
-            validateSegments(content);
-            if (source.durationSeconds() != null && segmentLength(content) > source.durationSeconds()) {
-                throw BizException.badRequest("分段总时长超出视频时长");
+            if (coach.kind() != Kind.COACH) throw BizException.badRequest("请选择关联教练");
+            if (kind == Kind.COURSE && publishing && coach.published() == null) {
+                throw BizException.conflict("请先发布该课程的教练");
             }
-            return;
-        }
-        if (content.coachId() != null && requireEntry(entries, content.coachId()).kind() != Kind.COACH) {
-            throw BizException.badRequest("请选择关联教练");
         }
         if (content.durationSeconds() != null && (content.durationSeconds() <= 0 || content.durationSeconds() > 21600)) {
             throw BizException.badRequest("视频时长应在 1 秒至 6 小时之间");
+        }
+        validateSegments(content);
+        if (content.durationSeconds() != null && segmentLength(content) > content.durationSeconds()) {
+            throw BizException.badRequest("分段总时长超出视频时长");
         }
         if (kind == Kind.SCENIC && !positiveAtMost(content.referenceKph(), 25)) {
             throw BizException.badRequest("实景标定速度应大于 0 且不超过 25 km/h");
@@ -225,14 +206,14 @@ public class EquipmentCatalog {
         if (content.mediaId() != null && !EquipmentMedia.VIDEO.equals(media.ready(content.mediaId()).contentType())) {
             throw BizException.badRequest("视频须为 MP4");
         }
-        if (publishing && (content.mediaId() == null || content.durationSeconds() == null)) {
-            throw BizException.badRequest("请上传视频并填写时长后发布");
+        if (publishing && (content.mediaId() == null || content.durationSeconds() == null || content.imageId() == null)) {
+            throw BizException.badRequest("请上传视频和封面并填写时长后发布");
         }
     }
 
     private static void validateSegments(Content content) {
         if (content.segments() == null) return;
-        if (content.segments().size() > 200) throw BizException.badRequest("课程分段最多 200 段");
+        if (content.segments().size() > 200) throw BizException.badRequest("视频分段最多 200 段");
         for (Segment segment : content.segments()) {
             if (segment == null || segment.title() == null || segment.title().isBlank() || segment.title().length() > 120
                 || segment.seconds() <= 0 || segment.seconds() > 21600
@@ -252,15 +233,6 @@ public class EquipmentCatalog {
 
     private static boolean positiveAtMost(BigDecimal value, int max) {
         return between(value, 0, max) && value.signum() > 0;
-    }
-
-    private static boolean https(String input) {
-        try {
-            URI url = URI.create(input);
-            return input.length() <= 2000 && "https".equals(url.getScheme()) && url.getHost() != null && url.getUserInfo() == null;
-        } catch (IllegalArgumentException error) {
-            return false;
-        }
     }
 
     private List<Entry> entries(boolean lock) {

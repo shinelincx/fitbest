@@ -98,6 +98,50 @@ class FlywayBaselinePostgresTest {
     }
 
     @Test
+    void givesExistingCoursesIndependentDraftAndPublishedMedia() throws Exception {
+        String schema = testSchema();
+        try {
+            prepareLegacy(schema, "20.1");
+            try (var connection = DriverManager.getConnection(url, user, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("set search_path to " + schema);
+                statement.executeUpdate("""
+                    update equipment_catalog set entries = '[
+                      {"id":"00000000-0000-0000-0000-000000000001","kind":"VOD","revision":3,
+                       "draft":{"mediaId":"00000000-0000-0000-0000-000000000002","durationSeconds":50,"imageUrl":"https://example.com/old"},
+                       "published":{"mediaId":"00000000-0000-0000-0000-000000000003","durationSeconds":35,"imageId":"00000000-0000-0000-0000-000000000004"}},
+                      {"id":"00000000-0000-0000-0000-000000000005","kind":"COURSE","revision":5,
+                       "draft":{"videoId":"00000000-0000-0000-0000-000000000001","mediaId":null,"imageId":"00000000-0000-0000-0000-000000000006"},
+                       "published":{"videoId":"00000000-0000-0000-0000-000000000001","segments":[{"title":"热身","seconds":15}]}}
+                    ]' where id = 1
+                    """);
+                prepareLegacy(schema, "20.2");
+                try (var actual = statement.executeQuery("""
+                    select entries #>> '{1,draft,mediaId}', entries #>> '{1,published,mediaId}',
+                           entries #>> '{1,draft,imageId}', entries #>> '{1,published,imageId}',
+                           entries #>> '{1,published,durationSeconds}', entries #>> '{1,revision}',
+                           entries #>> '{1,published,segments,0,title}',
+                           (entries #> '{0,draft}') ? 'imageUrl', (entries #> '{1,published}') ? 'videoId'
+                    from equipment_catalog where id = 1
+                    """)) {
+                    assertThat(actual.next()).isTrue();
+                    assertThat(actual.getString(1)).isEqualTo("00000000-0000-0000-0000-000000000002");
+                    assertThat(actual.getString(2)).isEqualTo("00000000-0000-0000-0000-000000000003");
+                    assertThat(actual.getString(3)).isEqualTo("00000000-0000-0000-0000-000000000006");
+                    assertThat(actual.getString(4)).isEqualTo("00000000-0000-0000-0000-000000000004");
+                    assertThat(actual.getInt(5)).isEqualTo(35);
+                    assertThat(actual.getInt(6)).isEqualTo(6);
+                    assertThat(actual.getString(7)).isEqualTo("热身");
+                    assertThat(actual.getBoolean(8)).isFalse();
+                    assertThat(actual.getBoolean(9)).isFalse();
+                }
+            }
+        } finally {
+            dropFixture(schema);
+        }
+    }
+
+    @Test
     void upgradesExistingNavigationNamesAndKeepsThePreviouslyRenderedOrder() throws Exception {
         String schema = testSchema();
         try {

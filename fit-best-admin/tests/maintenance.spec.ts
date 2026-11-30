@@ -39,6 +39,30 @@ test('器械内容保存后关闭编辑框并刷新草稿列表', async ({ page 
   await expect(row.getByRole('cell', { name: '草稿', exact: true })).toBeVisible()
 })
 
+test('三类器械视频均可配置分段和上传，教练课程独立维护媒体', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
+    entries: [], mediaConfigured: true, machineTypes: [{ code: 'treadmill', label: '跑步机' }],
+  } }))
+  await page.goto('/fit-best/equipment-content')
+  for (const name of ['视频点播', '实景视频', '教练课程']) {
+    await page.getByRole('tab', { name, exact: true }).click()
+    await page.getByRole('button', { name: `新增${name}` }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByLabel('上传 MP4 视频')).toBeVisible()
+    await expect(dialog.getByLabel('上传视频封面')).toBeVisible()
+    await expect(dialog.getByRole('textbox', { name: /封面.*地址/ })).toHaveCount(0)
+    await expect(dialog.getByText('引用点播视频', { exact: true })).toHaveCount(0)
+    await dialog.getByRole('button', { name: '新增分段' }).click()
+    await dialog.getByLabel('分段名称').fill('热身')
+    await expect(dialog.getByRole('spinbutton', { name: /^(?:\*\s*)?速度（km\/h）$/ })).toHaveValue('5')
+    await expect(dialog.getByLabel('坡度（%）')).toHaveValue('0')
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+})
+
 test('门禁管理员审批卡号并向指定门店提交授权', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   let approved = false

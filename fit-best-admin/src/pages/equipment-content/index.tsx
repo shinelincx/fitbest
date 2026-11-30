@@ -11,9 +11,9 @@ type Kind = keyof typeof labels
 
 type Segment = { title: string; seconds: number; speedKph: number; inclinePercent: number }
 type Content = {
-  title: string; description?: string; machineType?: string; mediaId?: string; imageId?: string; imageUrl?: string
+  title: string; description?: string; machineType?: string; mediaId?: string; imageId?: string
   tags?: string[]; sortOrder: number; durationSeconds?: number; referenceKph?: number
-  videoId?: string; coachId?: string; segments?: Segment[]
+  coachId?: string; segments?: Segment[]
 }
 type Entry = { id: string; kind: Kind; revision: number; draft: Content; published: Content | null; sourceKey?: string; sourceNote?: string }
 type State = { entries: Entry[]; machineTypes: { code: string; label: string }[]; mediaConfigured: boolean }
@@ -67,10 +67,9 @@ function ContentManager() {
     try {
       const content = entry.draft
       const image = entry.kind === 'COACH'
-      const media = entry.kind === 'COURSE' ? state.entries.find(row => row.id === content.videoId)?.draft.mediaId : content.mediaId
-      const id = image ? content.imageId : media
-      const url = id ? (await http.get<{ url: string }>(`${endpoint}/media/${id}`)).url : image ? content.imageUrl : null
-      if (!url) { message.info('请先上传或关联媒体'); return }
+      const id = image ? content.imageId : content.mediaId
+      if (!id) { message.info('请先上传媒体'); return }
+      const { url } = await http.get<{ url: string }>(`${endpoint}/media/${id}`)
       setPreview({ title: content.title, url, image })
     } catch { /* 请求层显示错误 */ }
   }
@@ -84,7 +83,7 @@ function ContentManager() {
   return <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
     <Typography.Title level={2} style={{ margin: 0 }}>器械内容</Typography.Title>
     {failed && <Alert type="error" showIcon title="内容加载失败" action={<Button onClick={() => void load()}>重试</Button>} />}
-    {!state.mediaConfigured && <Alert type="warning" showIcon title="对象存储尚未配置，上传和媒体预览暂不可用" />}
+    {!state.mediaConfigured && <Alert type="warning" showIcon title="阿里云 OSS 尚未配置，上传和媒体预览暂不可用" />}
     <Card>
       <Tabs activeKey={kind} onChange={key => setKind(key as Kind)}
         items={Object.entries(labels).map(([key, label]) => ({ key, label }))} />
@@ -131,27 +130,26 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
   const [uploading, setUploading] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [fileError, setFileError] = useState('')
-  const videoKind = entry.kind === 'VOD' || entry.kind === 'SCENIC'
+  const videoKind = entry.kind !== 'COACH'
   const imageId = Form.useWatch('imageId', form)
   const mediaId = Form.useWatch('mediaId', form)
-  const machine = Form.useWatch('machineType', form)
 
   async function upload(file: File, field: 'imageId' | 'mediaId') {
     setUploading(0)
     setFileError('')
     try {
       const mime = file.type || (field === 'mediaId' && file.name.toLowerCase().endsWith('.mp4') ? 'video/mp4' : '')
-      const intent = await http.post<{ id: string; url: string; contentType: string }>(`${endpoint}/media`,
+      const intent = await http.post<{ id: string; url: string; headers: Record<string, string> }>(`${endpoint}/media`,
         { contentType: mime, byteCount: file.size })
       await axios.put(intent.url, file, {
-        headers: { 'Content-Type': intent.contentType, 'If-None-Match': '*' },
+        headers: intent.headers,
         onUploadProgress: event => setUploading(Math.round(event.loaded * 100 / file.size)),
       })
       await http.post(`${endpoint}/media/${intent.id}/complete`)
       form.setFieldValue(field, intent.id)
       message.success('媒体已上传')
     } catch {
-      setFileError('上传未完成。请检查文件格式、网络及对象存储设置后重试。')
+      setFileError('上传未完成。请检查文件格式、网络及阿里云 OSS 设置后重试。')
     } finally {
       setUploading(null)
     }
@@ -181,17 +179,18 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
         <Form.Item name="tags" label="标签"><Select mode="tags" tokenSeparators={[',', '，']} /></Form.Item>
         <Form.Item name="sortOrder" label="排序权重" extra="权重越大越靠前"><InputNumber precision={0} /></Form.Item>
       </>}
-      <Form.Item name="imageUrl" label="封面或头像 HTTPS 地址"><Input type="url" /></Form.Item>
       <Form.Item name="imageId" hidden><Input /></Form.Item>
-      <Form.Item label="上传封面或头像" htmlFor="equipment-image-file">
+      <Form.Item label={videoKind ? '上传视频封面' : '上传教练头像'} htmlFor="equipment-image-file"
+        extra={videoKind ? '发布前需上传 JPEG、PNG 或 WebP 封面。' : undefined}>
         <input id="equipment-image-file" type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading !== null || !state.mediaConfigured}
           onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file, 'imageId') }} />
         {imageId && <Button size="small" type="link" onClick={() => form.setFieldValue('imageId', null)}>移除已上传图片</Button>}
       </Form.Item>
       {videoKind && <>
-        <Form.Item name="coachId" label="关联教练">
-          <Select allowClear options={state.entries.filter(item => item.kind === 'COACH')
-            .map(item => ({ value: item.id, label: item.draft.title }))} />
+        <Form.Item name="coachId" label={entry.kind === 'COURSE' ? '教练' : '关联教练'}
+          rules={entry.kind === 'COURSE' ? [{ required: true }] : undefined}>
+          <Select allowClear={entry.kind !== 'COURSE'} showSearch={{ optionFilterProp: 'label' }}
+            options={state.entries.filter(item => item.kind === 'COACH').map(item => ({ value: item.id, label: item.draft.title }))} />
         </Form.Item>
         <Form.Item name="mediaId" hidden><Input /></Form.Item>
         <Form.Item label="上传 MP4 视频" htmlFor="equipment-video-file">
@@ -203,16 +202,8 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
       </>}
       {entry.kind === 'SCENIC' && <Form.Item name="referenceKph" label="实景标定速度（km/h）" rules={[{ required: true }]}
         extra="模拟速度等于标定速度时，视频按原速播放。"><InputNumber min={0.5} max={25} step={0.5} /></Form.Item>}
-      {entry.kind === 'COURSE' && <>
-        <Form.Item name="videoId" label="引用点播视频" rules={[{ required: true }]}>
-          <Select showSearch={{ optionFilterProp: 'label' }} options={state.entries.filter(item => item.kind === 'VOD' && (!machine || item.draft.machineType === machine))
-            .map(item => ({ value: item.id, label: item.draft.title }))} />
-        </Form.Item>
-        <Form.Item name="coachId" label="教练" rules={[{ required: true }]}>
-          <Select showSearch={{ optionFilterProp: 'label' }} options={state.entries.filter(item => item.kind === 'COACH')
-            .map(item => ({ value: item.id, label: item.draft.title }))} />
-        </Form.Item>
-        <Typography.Title level={5}>课程分段</Typography.Title>
+      {videoKind && <>
+        <Typography.Title level={5}>视频分段</Typography.Title>
         <Form.List name="segments">
           {(fields, { add, remove, move }) => <>
             {fields.map((field, index) => <Card key={field.key} size="small" title={`分段 ${index + 1}`} style={{ marginBottom: 10 }}>

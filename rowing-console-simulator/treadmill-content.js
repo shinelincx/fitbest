@@ -114,13 +114,14 @@ export function mountTreadmillContent(screen, machineType, online) {
     back.focus();
     if (item.description) panel.append(element('p', '', item.description));
     if (item.kind === 'SCENIC') scenic = scenicControls(video, item.referenceKph, status, panel);
-    if (item.kind === 'COURSE') {
+    const segments = item.segments ?? [];
+    if (segments.length || item.coach) {
       const targets = element('p');
       targets.dataset.targets = '';
       targets.setAttribute('aria-live', 'polite');
       const update = () => {
         let end = 0;
-        const segment = item.segments.find(part => {
+        const segment = segments.find(part => {
           end += part.seconds;
           return video.currentTime < end;
         });

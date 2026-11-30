@@ -123,13 +123,14 @@ def read_video(opener, kind, identifier, area):
         note += ' 旧分段含异常值或总时长超出视频，请人工核对。'
         segments = []
     content = {'title': title[:200], 'description': ' '.join(form.textareas['describe'].split())[:5000],
-               'machineType': 'treadmill', 'imageUrl': form.image(), 'sortOrder': int(form.get('sort', '0')),
+               'machineType': 'treadmill', 'segments': segments, 'sortOrder': int(form.get('sort', '0')),
                'durationSeconds': duration, 'tags': [tag.strip()[:40] for tag in form.fields['tagid[]'] if tag and tag.strip()][:20]}
     if kind == 'SCENIC':
         content['referenceKph'] = 6
     if coach:
         content['coachId'] = str(uuid5(NAMESPACE_URL, key('COACH', coach)))
-    return {**row(kind, identifier, content, note), 'sourceUrl': url, 'sourceSegments': source_segments}, coach, segments
+    return {**row(kind, identifier, content, note), 'sourceUrl': url, 'sourceImageUrl': form.image(),
+            'sourceSegments': source_segments}, coach
 
 
 def scan():
@@ -144,7 +145,7 @@ def scan():
             raise ValueError('旧后台登录失败')
     legacy_text(opener, '/index.php/index/islogin')
     legacy_text(opener, '/cpadmin.php/index/index/brandid/100.html')
-    videos, courses, coaches = [], [], {}
+    videos, coaches = [], {}
     for kind, area in (('VOD', 'video'), ('SCENIC', 'realvideo')):
         home = f'/cpadmin.php/{area}/videolist/vtypeid/1.html'
         first = legacy_text(opener, home)
@@ -158,20 +159,16 @@ def scan():
             raise ValueError(f'{kind} 目录显示 {total[1]} 条，实际读到 {len(ids)} 条')
         print(f'{kind} 目录核对 {len(ids)} 条', flush=True)
         for identifier in ids:
-            video, coach, segments = read_video(opener, kind, identifier, area)
+            video, coach = read_video(opener, kind, identifier, area)
             videos.append(video)
             if coach and coach not in coaches:
                 form = Form(legacy_text(opener, f'/cpadmin.php/drill/drillshow/did/{coach}.html'))
                 name = form.get('name')
                 if not name:
                     raise ValueError(f'旧库教练 #{coach} 缺少名称')
-                coaches[coach] = row('COACH', coach, {'title': name[:200], 'description': form.textareas['note'][:5000],
-                                                       'imageUrl': form.image()}, '旧库教练档案。')
-            if kind == 'VOD' and coach:
-                content = video['content']
-                courses.append(row('COURSE', identifier, {**content, 'videoId': video['id'], 'segments': segments},
-                                   '根据旧点播视频的教练与分段生成的课程草稿，请运营核对。' + video['sourceNote']))
-    return list(coaches.values()) + videos + courses
+                coaches[coach] = {**row('COACH', coach, {'title': name[:200], 'description': form.textareas['note'][:5000]},
+                                         '旧库教练档案。'), 'sourceImageUrl': form.image()}
+    return list(coaches.values()) + videos
 
 
 def write_manifest(path, rows):
@@ -200,7 +197,7 @@ def copy(path, api):
                     if entry.get('sourceKey') and entry['draft'].get('mediaId')}
     failed = 0
     for item in rows:
-        if item['kind'] not in ('VOD', 'SCENIC') or item['content'].get('mediaId'):
+        if item['kind'] == 'COACH' or item['content'].get('mediaId'):
             continue
         try:
             if item['sourceKey'] in existing:
@@ -218,7 +215,9 @@ def copy(path, api):
                     if error.code != 409:
                         raise
                     item.pop('pendingMediaId')
-            source = item['sourceUrl']
+            source = item.get('sourceUrl')
+            if not source:
+                raise ValueError('清单缺少独立视频来源，请在运营后台上传该条目的视频')
             origin = urlsplit(source)
             if (origin.scheme != 'https' or origin.hostname not in LEGACY_MEDIA_HOSTS or origin.username
                     or origin.port not in (None, 443) or not origin.path.lower().endswith('.mp4')):
@@ -240,8 +239,8 @@ def copy(path, api):
                 upload = urlsplit(intent['url'])
                 if upload.scheme != 'https' and not (upload.scheme == 'http' and endpoint.hostname in ('localhost', '127.0.0.1')):
                     raise ValueError('对象存储上传地址必须使用 HTTPS')
-                with request(transport, intent['url'], 'PUT', file, {'Content-Length': str(size),
-                             'Content-Type': 'video/mp4', 'If-None-Match': '*'}, timeout=120):
+                headers = {**intent['headers'], 'Content-Length': str(size)}
+                with request(transport, intent['url'], 'PUT', file, headers, timeout=120):
                     pass
                 post(f'/media/{intent["id"]}/complete')
                 item['content']['mediaId'] = item.pop('pendingMediaId')

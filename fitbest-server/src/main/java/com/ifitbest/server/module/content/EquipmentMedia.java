@@ -2,24 +2,27 @@ package com.ifitbest.server.module.content;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
 import java.util.Map;
 import java.util.UUID;
 
+import com.aliyun.oss.ClientBuilderConfiguration;
+import com.aliyun.oss.ClientException;
+import com.aliyun.oss.HttpMethod;
+import com.aliyun.oss.OSS;
+import com.aliyun.oss.OSSClientBuilder;
+import com.aliyun.oss.OSSException;
+import com.aliyun.oss.common.auth.DefaultCredentialProvider;
+import com.aliyun.oss.common.comm.SignVersion;
+import com.aliyun.oss.model.GeneratePresignedUrlRequest;
+import com.aliyun.oss.model.ResponseHeaderOverrides;
 import com.ifitbest.server.common.error.BizException;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
-import software.amazon.awssdk.core.exception.SdkException;
-import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
-import software.amazon.awssdk.regions.Region;
-import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.S3Configuration;
-import software.amazon.awssdk.services.s3.model.S3Exception;
-import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 @Component
 public class EquipmentMedia {
@@ -30,44 +33,33 @@ public class EquipmentMedia {
 
     private final JdbcTemplate db;
     private final String bucket;
-    private final S3Client s3;
-    private final S3Presigner presigner;
+    private final OSS oss;
 
     public EquipmentMedia(JdbcTemplate db,
-                          @Value("${FITBEST_MEDIA_BUCKET:}") String bucket,
-                          @Value("${FITBEST_MEDIA_REGION:us-east-1}") String region,
-                          @Value("${FITBEST_MEDIA_ENDPOINT:}") String endpoint,
-                          @Value("${FITBEST_MEDIA_ACCESS_KEY:}") String accessKey,
-                          @Value("${FITBEST_MEDIA_SECRET_KEY:}") String secretKey) {
+                          @Value("${FITBEST_OSS_BUCKET:}") String bucket,
+                          @Value("${FITBEST_OSS_REGION:}") String region,
+                          @Value("${FITBEST_OSS_ENDPOINT:}") String endpoint,
+                          @Value("${FITBEST_OSS_ACCESS_KEY_ID:}") String accessKey,
+                          @Value("${FITBEST_OSS_ACCESS_KEY_SECRET:}") String secretKey,
+                          @Value("${FITBEST_OSS_CNAME:false}") boolean cname) {
         this.db = db;
         this.bucket = bucket;
-        if (bucket.isBlank()) {
-            s3 = null;
-            presigner = null;
+        if (bucket.isBlank() || region.isBlank() || endpoint.isBlank() || accessKey.isBlank() || secretKey.isBlank()) {
+            oss = null;
             return;
         }
-        var config = S3Configuration.builder().pathStyleAccessEnabled(!endpoint.isBlank())
-            .checksumValidationEnabled(false).chunkedEncodingEnabled(false).build();
-        var client = S3Client.builder().region(Region.of(region)).serviceConfiguration(config)
-            .httpClientBuilder(UrlConnectionHttpClient.builder());
-        var signer = S3Presigner.builder().region(Region.of(region)).serviceConfiguration(config);
-        if (!endpoint.isBlank()) {
-            client.endpointOverride(URI.create(endpoint));
-            signer.endpointOverride(URI.create(endpoint));
-        }
-        if (!accessKey.isBlank() && !secretKey.isBlank()) {
-            var credentials = StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey));
-            client.credentialsProvider(credentials);
-            signer.credentialsProvider(credentials);
-        }
-        s3 = client.build();
-        presigner = signer.build();
+        var config = new ClientBuilderConfiguration();
+        config.setSignatureVersion(SignVersion.V4);
+        config.setSupportCname(cname);
+        oss = OSSClientBuilder.create().endpoint(endpoint).region(region)
+            .credentialsProvider(new DefaultCredentialProvider(accessKey, secretKey))
+            .clientConfiguration(config).build();
     }
 
-    record Upload(UUID id, String url, String contentType) {}
+    record Upload(UUID id, String url, String contentType, Map<String, String> headers) {}
     record Stored(String contentType, long byteCount, boolean ready) {}
 
-    boolean configured() { return s3 != null; }
+    boolean configured() { return oss != null; }
 
     Upload start(String contentType, long byteCount) {
         requireStorage();
@@ -76,13 +68,16 @@ public class EquipmentMedia {
         }
         UUID id = UUID.randomUUID();
         try {
-            var signed = presigner.presignPutObject(request -> request.signatureDuration(Duration.ofHours(2))
-                .putObjectRequest(object -> object.bucket(bucket).key(key(id)).contentType(contentType)
-                    .contentLength(byteCount).ifNoneMatch("*")));
+            var request = signedRequest(id, HttpMethod.PUT, Duration.ofHours(2));
+            request.setContentType(contentType);
+            request.addHeader("Content-Length", Long.toString(byteCount));
+            request.addAdditionalHeaderName("content-length");
+            request.addHeader("x-oss-forbid-overwrite", "true");
+            String signed = oss.generatePresignedUrl(request).toExternalForm();
             db.update("INSERT INTO equipment_media (id, content_type, byte_count) VALUES (?, ?, ?)", id, contentType, byteCount);
-            return new Upload(id, signed.url().toExternalForm(), contentType);
-        } catch (SdkException failure) {
-            throw error(HttpStatus.BAD_GATEWAY, "对象存储未能授权上传");
+            return new Upload(id, signed, contentType, Map.of("Content-Type", contentType, "x-oss-forbid-overwrite", "true"));
+        } catch (OSSException | ClientException failure) {
+            throw error(HttpStatus.BAD_GATEWAY, "阿里云 OSS 未能授权上传");
         }
     }
 
@@ -91,16 +86,16 @@ public class EquipmentMedia {
         Stored stored = find(id);
         if (stored.ready()) return;
         try {
-            var head = s3.headObject(request -> request.bucket(bucket).key(key(id)));
-            if (head.contentLength() != stored.byteCount() || !stored.contentType().equals(head.contentType())) {
+            var head = oss.getObjectMetadata(bucket, key(id));
+            if (head.getContentLength() != stored.byteCount() || !stored.contentType().equals(head.getContentType())) {
                 throw error(HttpStatus.BAD_REQUEST, "上传的文件大小或类型与申报不符");
             }
             db.update("UPDATE equipment_media SET ready = true WHERE id = ?", id);
-        } catch (S3Exception failure) {
-            if (failure.statusCode() == 404) throw error(HttpStatus.CONFLICT, "文件尚未上传完成");
-            throw error(HttpStatus.BAD_GATEWAY, "对象存储校验失败");
-        } catch (SdkException failure) {
-            throw error(HttpStatus.BAD_GATEWAY, "对象存储校验失败");
+        } catch (OSSException failure) {
+            if ("NoSuchKey".equals(failure.getErrorCode())) throw error(HttpStatus.CONFLICT, "文件尚未上传完成");
+            throw error(HttpStatus.BAD_GATEWAY, "阿里云 OSS 校验失败");
+        } catch (ClientException failure) {
+            throw error(HttpStatus.BAD_GATEWAY, "阿里云 OSS 校验失败");
         }
     }
 
@@ -114,11 +109,20 @@ public class EquipmentMedia {
         requireStorage();
         ready(id);
         try {
-            return URI.create(presigner.presignGetObject(request -> request.signatureDuration(Duration.ofMinutes(30))
-                .getObjectRequest(object -> object.bucket(bucket).key(key(id)))).url().toExternalForm());
-        } catch (SdkException failure) {
-            throw error(HttpStatus.BAD_GATEWAY, "对象存储未能授权播放");
+            var request = signedRequest(id, HttpMethod.GET, Duration.ofMinutes(30));
+            var response = new ResponseHeaderOverrides();
+            response.setContentDisposition("inline");
+            request.setResponseHeaders(response);
+            return URI.create(oss.generatePresignedUrl(request).toExternalForm());
+        } catch (OSSException | ClientException failure) {
+            throw error(HttpStatus.BAD_GATEWAY, "阿里云 OSS 未能授权播放");
         }
+    }
+
+    private GeneratePresignedUrlRequest signedRequest(UUID id, HttpMethod method, Duration duration) {
+        var request = new GeneratePresignedUrlRequest(bucket, key(id), method);
+        request.setExpiration(Date.from(Instant.now().plus(duration)));
+        return request;
     }
 
     private Stored find(UUID id) {
@@ -128,7 +132,7 @@ public class EquipmentMedia {
     }
 
     private void requireStorage() {
-        if (s3 == null) throw error(HttpStatus.SERVICE_UNAVAILABLE, "尚未配置器械媒体对象存储");
+        if (oss == null) throw error(HttpStatus.SERVICE_UNAVAILABLE, "尚未配置器械媒体的阿里云 OSS");
     }
 
     private static String key(UUID id) {
@@ -141,9 +145,6 @@ public class EquipmentMedia {
 
     @PreDestroy
     void close() {
-        if (s3 != null) {
-            s3.close();
-            presigner.close();
-        }
+        if (oss != null) oss.shutdown();
     }
 }
