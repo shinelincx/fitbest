@@ -68,7 +68,9 @@ Java Controller 使用 `/api/v1`，分享落地页由 `/s/{code}` 提供。发�
 
 ### 服务端上线交付
 
-**当前设计。** 手机侧 H5 只有一个入口，未登录时展示登录表单，已登录时展示扫码按钮。相机和授权确认是弹层。H5 扫描第三方设备屏幕已有的登录码，验码并确认授权，不出码、不查询器械资料。此前独立出码页属于已撤回方向。
+Issue #11 后续确认由独立 H5 自动出码，FitBest 手机端扫码并确认。独立页通过同源 `/api/v1` 领取并核对会话，Android 宿主只接收 `fitbest.login.succeeded` 及用户 ID、昵称。当前发布和验收以 [[wiki/主题/第三方安卓扫码登录H5接入文档#Issue 11 服务端交付|Issue 11 服务端交付]] 为准。以下为此前手机侧扫码页方案记录。 [Issue #11](https://github.com/shinelincx/fitbest/issues/11)
+
+**早期设计。** 手机侧 H5 只有一个入口，未登录时展示登录表单，已登录时展示扫码按钮。相机和授权确认是弹层。H5 扫描第三方设备屏幕已有的登录码，验码并确认授权。独立出码页后来在 Issue #11 中恢复为正式方案。
 
 **安卓宿主回调。** 在打开 H5 之前注册 `FitBestLogin` 消息监听，只接收部署 HTTPS 来源的主框架消息。H5 调用 `window.FitBestLogin.postMessage(JSON.stringify(payload))`。字段如下，回调用于界面和流程通知。第三方若需登录会话，仍由出码端通过 `poll` 领取。
 
@@ -77,10 +79,10 @@ Java Controller 使用 `/api/v1`，分享落地页由 `/s/{code}` 提供。发�
 | `fitbest.login.succeeded` | `version: 1`、`user: { id, nickname }` | H5 已建立或恢复登录态 |
 | `fitbest.device-login.authorized` | `version: 1`、`user: { id, nickname }`、`scanId` | 手机确认授权且服务端返回成功 |
 
-**服务端待交付。**
+**早期方案拟交付范围。**
 
 - 发布包含 `/login/scan` 的 FitBest 手机 Web 构建，提供第三方 Android WebView 可打开的正式 HTTPS URL。建议 `https://cloud.thinkfiter.com/fitbest/#/login/scan`，以实际部署返回为准。
 - 保证页面与既有验证码、登录、设备登录 `inspect`、`confirm` 接口同源可用，设备侧保持既有 `start`、`poll` 及取消契约。当前交付未要求新增接口。避免上线后继续使用本地预览来源，否则验证码请求可能被生产 CORS 拒绝。[设备扫码登录接口](../../../device-scan-login-api.md)
 - 回传正式链接和联调结果。验收至少覆盖直达和刷新、实际收码登录、WebView 相机权限、扫码预览和授权、宿主收到两条回调、出码端轮询领取会话，以及过期二维码的提示。
 
-**状态。** H5 和回调代码已在工作区，PWA 构建通过。本地验证过路由入口，真实验证码、安卓宿主接收和正式链接待验收。
+**当时状态。** 手机侧 H5 和回调代码完成本地构建及路由检查，尚未进行真实验证码和安卓宿主验收。
