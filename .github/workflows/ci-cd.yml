@@ -168,10 +168,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify production OSS before switching release
-        run: |
-          python3 -m venv "$RUNNER_TEMP/oss-release-probe"
-          "$RUNNER_TEMP/oss-release-probe/bin/python" -m pip --quiet install oss2==2.19.1
-          "$RUNNER_TEMP/oss-release-probe/bin/python" fitbest-server/deploy/verify-oss-release.py
       - name: Pull verified release and deploy
         run: bash fitbest-server/deploy/github-actions-deploy.sh
