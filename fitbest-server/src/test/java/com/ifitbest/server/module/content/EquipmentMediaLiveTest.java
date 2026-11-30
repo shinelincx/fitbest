@@ -78,9 +78,9 @@ class EquipmentMediaLiveTest {
             stage = "signed PUT";
             var request = request(signedUpload).header("Origin", ORIGIN);
             intent.headers().forEach(request::header);
+            uploaded = intent.id();
             var result = send(request.PUT(HttpRequest.BodyPublishers.ofByteArray(data)));
             assertEquals(200, result.statusCode(), stage);
-            uploaded = intent.id();
             assertEquals(ORIGIN, result.headers().firstValue("Access-Control-Allow-Origin").orElse(""), stage);
 
             stage = "HeadObject completion";
@@ -111,6 +111,7 @@ class EquipmentMediaLiveTest {
                 }
             }
         }
+        System.out.println(type + " OSS upload, object validation and partial preview passed. Probe object removed.");
     }
 
     private static HttpRequest.Builder request(URI uri) {
