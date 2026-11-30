@@ -46,7 +46,7 @@ SQL
 begin;
 update equipment_catalog set entries = coalesce(
   (select jsonb_agg(e order by n) from jsonb_array_elements(entries) with ordinality t(e,n)
-   where not starts_with(e->'draft'->>'title','A1 $tag ')), '[]'::jsonb)
+   where not coalesce(starts_with(e->'draft'->>'title','A1 $tag '), false)), '[]'::jsonb)
 where id=1 and exists (select 1 from jsonb_array_elements(entries) e where starts_with(e->'draft'->>'title','A1 $tag '));
 delete from challenges where acceptance and leader_id in ('$leader','$member');
 delete from users where id in ('$leader','$member') and nickname in ('A1 QA Leader $tag','A1 QA Member $tag');
@@ -104,11 +104,8 @@ echo "::add-mask::$FITBEST_OSS_ACCESS_KEY_ID"
 echo "::add-mask::$FITBEST_OSS_ACCESS_KEY_SECRET"
 unset FITBEST_PRODUCTION_ENV DEPLOY_SSH_PRIVATE_KEY
 
-remote backup
 npm --prefix fit-best-admin ci --no-audit --no-fund
 command -v google-chrome >/dev/null
-ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=96x54:rate=8' -t 8 -c:v libx264 -crf 30 -pix_fmt yuv420p -movflags +faststart "$qa/a1.mp4"
-ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'color=c=0x6A181A:size=96x54' -frames:v 1 -threads 1 -update 1 "$qa/a1.png"
 remote wait
 cleanup_needed=1
 pg <<SQL
@@ -131,7 +128,7 @@ export FITBEST_A1_E2E_LEADER="a1-$tag-leader@example.invalid" FITBEST_A1_E2E_MEM
 export FITBEST_A1_E2E_PASSWORD="$password" FITBEST_A1_E2E_ADMIN_PHONE="$phone"
 export FITBEST_A1_E2E_BROWSER_CHANNEL=chrome FITBEST_A1_E2E_TAG="$tag"
 export FITBEST_A1_E2E_EVIDENCE="$RUNNER_TEMP/issue12-evidence"
-export FITBEST_A1_E2E_VIDEO="$qa/a1.mp4" FITBEST_A1_E2E_IMAGE="$qa/a1.png" FITBEST_A1_E2E_MEDIA_IDS="$qa/media-ids"
+export FITBEST_A1_E2E_VIDEO="$PWD/fit-best-admin/tests/fixtures/a1-issue12.mp4" FITBEST_A1_E2E_IMAGE="$PWD/fit-best-admin/tests/fixtures/a1-issue12.png" FITBEST_A1_E2E_MEDIA_IDS="$qa/media-ids"
 set +e
 node fit-best-admin/tests/a1-acceptance.mjs > "$qa/browser.log" 2>&1
 browser_status=$?
