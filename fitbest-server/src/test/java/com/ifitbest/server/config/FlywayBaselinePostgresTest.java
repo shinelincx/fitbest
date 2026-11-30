@@ -79,6 +79,48 @@ class FlywayBaselinePostgresTest {
         }
     }
 
+    @Test
+    void upgradesExistingNavigationNamesAndKeepsThePreviouslyRenderedOrder() throws Exception {
+        String schema = testSchema();
+        try {
+            prepareLegacy(schema, "19");
+            try (var connection = DriverManager.getConnection(url, user, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("set search_path to " + schema);
+                statement.executeUpdate("""
+                    update machine_navigation
+                    set config = jsonb_set(jsonb_set(jsonb_set(config,
+                        '{machineTypes,2,names,zh-CN}', '"自定义滑雪"'::jsonb),
+                        '{machineTypes,2,visible}', 'false'::jsonb),
+                        '{machineTypes,3,sortOrder}', '200'::jsonb)
+                    where id = 1
+                    """);
+                prepareLegacy(schema, "20");
+                try (var result = statement.executeQuery("""
+                    select config #>> '{machineTypes,0,names,zh-CN}',
+                           config #>> '{machineTypes,5,names,zh-CN}',
+                           config #>> '{machineTypes,5,visible}',
+                           config #>> '{machineTypes,6,code}',
+                           config #>> '{machineTypes,7,code}',
+                           config #>> '{bleRules,0,preferredProtocol}',
+                           jsonb_array_length(config->'resistanceDisabledPatterns')
+                    from machine_navigation where id = 1
+                    """)) {
+                    assertThat(result.next()).isTrue();
+                    assertThat(result.getString(1)).isNull();
+                    assertThat(result.getString(2)).isEqualTo("自定义滑雪");
+                    assertThat(result.getBoolean(3)).isFalse();
+                    assertThat(result.getString(4)).isEqualTo("upright");
+                    assertThat(result.getString(5)).isEqualTo("bike");
+                    assertThat(result.getString(6)).isEqualTo("PRIVATE");
+                    assertThat(result.getInt(7)).isEqualTo(15);
+                }
+            }
+        } finally {
+            dropFixture(schema);
+        }
+    }
+
     private void prepareLegacy(String schema, String version) {
         Flyway.configure().dataSource(url, user, password).defaultSchema(schema)
             .table("fixture_migrations").target(version).load().migrate();

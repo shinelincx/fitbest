@@ -55,6 +55,7 @@ export interface MachineNavigationConfig {
   machineTypes: NavigationItem[]
   bleRules: BluetoothRule[]
   resistanceDisabledPatterns: string[]
+  dictionaryLabels: Record<string, string>
 }
 
 export interface MachineNavigationPreview {

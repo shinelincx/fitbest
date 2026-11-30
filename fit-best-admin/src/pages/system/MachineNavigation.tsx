@@ -91,7 +91,7 @@ export default function MachineNavigation() {
 
   const busy = loading || saving || previewing
   const machines = config?.machineTypes ?? []
-  const label = (code: string) => machines.find(item => item.code === code)?.names['zh-CN'] ?? code
+  const label = (code: string) => config?.dictionaryLabels?.[code] ?? code
   const rule = editor?.kind === 'rule' ? editor.rule : undefined
 
   return (
@@ -103,8 +103,9 @@ export default function MachineNavigation() {
           <h3>App 器械导航</h3>
           <Table<NavigationItem> rowKey="code" loading={loading} size="small" pagination={false} scroll={{ x: 500 }}
             dataSource={machines} columns={[
-              { title: '机型', dataIndex: 'code', render: (code: string) => `${label(code)} · ${code}` },
-              { title: '排序', dataIndex: 'sortOrder' },
+              { title: '器械类型', dataIndex: 'code', render: (code: string) => `${label(code)} · ${code}` },
+              { title: 'App 简体中文名称', render: (_, item) => item.names['zh-CN'] ?? label(item.code) },
+              { title: '导航排序', dataIndex: 'sortOrder' },
               { title: '导航状态', dataIndex: 'visible', render: (visible: boolean) => <Tag color={visible ? 'green' : 'default'}>{visible ? '显示' : '隐藏'}</Tag> },
               { title: '操作', render: (_, item) => <Button type="link" aria-label={`编辑导航 ${label(item.code)}`}
                 disabled={busy} onClick={() => setEditor({ kind: 'item', item })}>编辑</Button> },
@@ -165,15 +166,17 @@ export default function MachineNavigation() {
         onCancel={() => { if (!saving) setEditor(undefined) }}>
         <Form<NavigationItem> name="navigationItem" layout="vertical" initialValues={editor.item} disabled={saving} scrollToFirstError={{ focus: true }}
           onFinish={values => save(() => machineNavigationApi.saveItem({ ...values, code: editor.item.code,
-            names: Object.fromEntries(Object.entries(values.names).flatMap(([lang, name]) => name?.trim() ? [[lang, name.trim()]] : [])),
+            names: Object.fromEntries(Object.entries(values.names ?? {}).flatMap(([lang, name]) => name?.trim() ? [[lang, name.trim()]] : [])),
           }))}>
           <Form.Item name="visible" label="在 App 导航中显示" valuePropName="checked" extra="隐藏入口后，已启用的蓝牙规则仍参与识别。">
             <Switch aria-label="在 App 导航中显示" />
           </Form.Item>
-          <Form.Item name="sortOrder" label="排序" rules={integerRules}><InputNumber min={0} precision={0} /></Form.Item>
+          <Form.Item name="sortOrder" label="导航排序" extra="数值越小越靠前。" rules={integerRules}>
+            <InputNumber min={0} precision={0} />
+          </Form.Item>
           {Object.entries(languages).map(([lang, language]) => (
-            <Form.Item key={lang} name={['names', lang]} label={language} rules={lang === 'zh-CN'
-              ? [{ required: true, whitespace: true, message: '请输入简体中文名称' }] : []}>
+            <Form.Item key={lang} name={['names', lang]} label={lang === 'zh-CN' ? '简体中文覆盖名称' : language}
+              extra={lang === 'zh-CN' ? `留空时继承数据字典的「${label(editor.item.code)}」。` : undefined}>
               <Input maxLength={80} />
             </Form.Item>
           ))}

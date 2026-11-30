@@ -47,7 +47,7 @@ export default function Machines() {
   } | null>(null)
   const nfcAttempt = useRef<AbortController | null>(null)
   const { devices, connectDevice, machineNavigation } = useDevices()
-  const navigationItems = (machineNavigation
+  const navigationItems = machineNavigation
     ? machineNavigation.machineTypes.flatMap(({ code, names }) => {
       const machine = MACHINES.find((item) => item.type === code)
       if (!machine) return []
@@ -55,7 +55,9 @@ export default function Machines() {
       return [{ ...machine, name: names[language] || names[language.split('-')[0]] || names['zh-CN'] || machine.name }]
     })
     : MACHINES.slice()
-  ).sort((a, b) => machineOrder(a.type) - machineOrder(b.type))
+  if (machineNavigation?.configuredOrder !== true) {
+    navigationItems.sort((a, b) => machineOrder(a.type) - machineOrder(b.type))
+  }
   const navigate = useNavigate()
   const toast = useToast()
 

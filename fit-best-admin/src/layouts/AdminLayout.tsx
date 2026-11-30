@@ -88,7 +88,11 @@ export default function AdminLayout() {
         { key: '/system/roles', label: '角色权限' },
       ],
     }] : []),
-    ...(isPlatform(admin) ? [{ key: '/system/catalog', label: '数据字典与配置' }] : []),
+    ...(isPlatform(admin) ? [
+      { key: '/system/catalog', label: '数据字典' },
+      { key: '/system/machine-navigation', label: '器械导航与蓝牙规则' },
+      { key: '/system/gym-settings', label: '门店设置' },
+    ] : []),
     ...(canAccessWebsite(admin) ? [{ key: '/system/website', label: '官网管理' }] : []),
   ]
 

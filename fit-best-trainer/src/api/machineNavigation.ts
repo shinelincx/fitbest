@@ -13,6 +13,7 @@ export interface MachineNavigation {
   machineTypes: { code: MachineType; names: Record<string, string>; sortOrder: number }[]
   bleRules: BleRule[]
   resistanceDisabledPatterns: string[]
+  configuredOrder?: boolean
 }
 
 const cacheKey = 'fitbest:machine-navigation'

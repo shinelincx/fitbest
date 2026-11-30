@@ -60,8 +60,9 @@ test('门禁管理员审批卡号并向指定门店提交授权', async ({ page 
 test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏好', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   const config: MachineNavigationConfig = {
-    machineTypes: [{ code: 'ski', names: { 'zh-CN': '滑雪机', en: 'Ski Erg' }, sortOrder: 30, visible: true }],
+    machineTypes: [{ code: 'ski', names: { 'zh-CN': '雪上训练', en: 'Ski Erg' }, sortOrder: 30, visible: true }],
     bleRules: [], resistanceDisabledPatterns: [],
+    dictionaryLabels: { ski: '滑雪机' },
   }
   await page.route('**/admin/system/dictionary/machine-types', route => route.fulfill({ json: [] }))
   await page.route('**/admin/system/dictionary/regions', route => route.fulfill({ json: [] }))
@@ -80,16 +81,29 @@ test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏�
   }))
 
   await page.goto('/fit-best/system/catalog')
+  await expect(page.getByRole('heading', { name: '数据字典', exact: true })).toBeVisible()
+  await expect(page.getByText('省市区字典', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'App 器械导航' })).toHaveCount(0)
+  await expect(page.getByLabel('新建门店默认时区')).toHaveCount(0)
+  await page.getByRole('menuitem', { name: '器械导航与蓝牙规则' }).click()
+  await expect(page).toHaveURL(/\/system\/machine-navigation$/)
+  await expect(page.getByText('省市区字典', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '禁用阻力调节' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: '雪上训练', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '编辑导航 滑雪机' }).click()
+  await page.getByLabel('简体中文覆盖名称').clear()
   await page.getByLabel('英语').fill('Ski trainer')
+  await page.getByLabel('导航排序').fill('5')
   const navigationSaved = page.waitForRequest('**/admin/system/machine-navigation/items/ski')
   await page.getByRole('button', { name: '保存导航' }).click()
-  expect((await navigationSaved).postDataJSON()).toMatchObject({ names: { 'zh-CN': '滑雪机', en: 'Ski trainer' }, visible: true })
+  expect((await navigationSaved).postDataJSON()).toEqual({ names: { en: 'Ski trainer' }, sortOrder: 5, visible: true })
+  await expect(page.getByRole('cell', { name: '滑雪机', exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: '新增规则' }).click()
   const dialog = page.getByRole('dialog', { name: '新增蓝牙规则' })
-  await dialog.getByLabel('器械类型').click()
-  await page.getByText('滑雪机', { exact: true }).click()
+  const machineType = dialog.getByRole('combobox', { name: '器械类型' })
+  await machineType.click()
+  await machineType.press('Enter')
   await dialog.getByLabel('广播名规则').fill(' Kpower-00028\n\nkPOWER-test ')
   await dialog.getByLabel('优先级').fill('20')
   const ruleSaved = page.waitForRequest('**/admin/system/machine-navigation/ble-rules')
@@ -101,6 +115,29 @@ test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏�
   await page.getByLabel('设备广播名').fill('kPOWER-00028')
   await page.getByRole('button', { name: '检查已保存规则' }).click()
   await expect(page.getByText('滑雪机 · FTMS · 优先级 20（生效）')).toBeVisible()
+
+  await page.getByRole('menuitem', { name: '门店设置' }).click()
+  await expect(page).toHaveURL(/\/system\/gym-settings$/)
+  await expect(page.getByRole('heading', { name: 'App 器械导航' })).toHaveCount(0)
+  const timezone = page.getByLabel('新建门店默认时区')
+  await expect(timezone).toHaveValue('Asia/Shanghai')
+  await page.route('**/admin/system/settings', route => route.fulfill({ json: route.request().postDataJSON() }))
+  await timezone.fill('Asia/Tokyo')
+  const settingsSaved = page.waitForRequest('**/admin/system/settings')
+  await page.getByRole('button', { name: '保存设置' }).click()
+  expect((await settingsSaved).postDataJSON()).toEqual({ defaultGymTimezone: 'Asia/Tokyo' })
+  await expect(page.getByText('门店设置已保存')).toBeVisible()
+})
+
+test('非平台管理员无法直达数据字典、器械配置或门店设置', async ({ page }) => {
+  await useFixtureAccount(page, { ...platformAdmin, role: 'org_admin' })
+  for (const path of ['catalog', 'machine-navigation', 'gym-settings']) {
+    await page.goto('/fit-best/system/' + path)
+    await expect(page.getByText('无权访问此页面')).toBeVisible()
+  }
+  for (const name of ['数据字典', '器械导航与蓝牙规则', '门店设置']) {
+    await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
+  }
 })
 
 test('账号创建表单提交组织、门店与菜单权限并展示一次性设密链接', async ({ page }) => {

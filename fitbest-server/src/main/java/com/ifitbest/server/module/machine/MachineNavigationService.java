@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.infra.persistence.MachineType;
+import com.ifitbest.server.module.admin.CatalogService;
 import com.ifitbest.server.module.admin.SystemAdminService;
 import com.ifitbest.server.module.admin.SystemAudit;
 import jakarta.validation.constraints.NotBlank;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,12 +35,15 @@ public class MachineNavigationService {
     private final ObjectMapper json;
     private final SystemAdminService accounts;
     private final SystemAudit audit;
+    private final CatalogService catalog;
 
-    public MachineNavigationService(JdbcTemplate jdbc, ObjectMapper json, SystemAdminService accounts, SystemAudit audit) {
+    public MachineNavigationService(JdbcTemplate jdbc, ObjectMapper json, SystemAdminService accounts, SystemAudit audit,
+                                    CatalogService catalog) {
         this.jdbc = jdbc;
         this.json = json;
         this.accounts = accounts;
         this.audit = audit;
+        this.catalog = catalog;
     }
 
     public enum Match { exact, prefix, contains }
@@ -48,15 +53,17 @@ public class MachineNavigationService {
     public record Rule(UUID id, MachineType machineType, Match match, List<String> patterns,
                        Protocol preferredProtocol, int priority, boolean enabled) {}
     public record Config(List<Item> machineTypes, List<Rule> bleRules, List<String> resistanceDisabledPatterns) {}
+    public record AdminConfig(List<Item> machineTypes, List<Rule> bleRules, List<String> resistanceDisabledPatterns,
+                              Map<String, String> dictionaryLabels) {}
     public record PublicItem(MachineType code, Map<String, String> names, int sortOrder) {}
     public record PublicRule(MachineType machineType, Match match, List<String> patterns,
                              Protocol preferredProtocol, int priority) {}
     public record PublicConfig(List<PublicItem> machineTypes, List<PublicRule> bleRules,
-                               List<String> resistanceDisabledPatterns) {}
+                               List<String> resistanceDisabledPatterns, boolean configuredOrder) {}
     public record Preview(List<Rule> matchedRules, boolean resistanceDisabled) {}
 
     public record ItemInput(
-        @NotNull @Size(min = 1, max = 7) Map<String, @NotBlank @Size(max = 80) String> names,
+        @NotNull @Size(max = 7) Map<String, @NotBlank @Size(max = 80) String> names,
         @NotNull @PositiveOrZero Integer sortOrder, @NotNull Boolean visible) {}
     public record RuleInput(@NotNull MachineType machineType, @NotNull Match match,
         @NotNull @Size(min = 1, max = 100) List<@NotBlank @Size(max = 128) String> patterns,
@@ -65,15 +72,31 @@ public class MachineNavigationService {
 
     public PublicConfig publicConfig() {
         Config config = read(SELECT);
+        var labels = dictionaryLabels();
         return new PublicConfig(config.machineTypes().stream().filter(Item::visible).sorted(ITEM_ORDER)
-            .map(item -> new PublicItem(item.code(), item.names(), item.sortOrder())).toList(),
+            .map(item -> {
+                var names = new LinkedHashMap<>(item.names());
+                String code = item.code().name();
+                names.putIfAbsent("zh-CN", labels.getOrDefault(code, code));
+                return new PublicItem(item.code(), names, item.sortOrder());
+            }).toList(),
             enabledRules(config).stream().map(rule -> new PublicRule(rule.machineType(), rule.match(),
-                rule.patterns(), rule.preferredProtocol(), rule.priority())).toList(), config.resistanceDisabledPatterns());
+                rule.patterns(), rule.preferredProtocol(), rule.priority())).toList(),
+            config.resistanceDisabledPatterns(), true);
     }
 
-    public Config adminConfig(AdminPayload payload) {
+    public AdminConfig adminConfig(AdminPayload payload) {
         SystemAdminService.requirePlatform(accounts.current(payload));
-        return sorted(read(SELECT));
+        return withDictionaryLabels(sorted(read(SELECT)));
+    }
+
+    private AdminConfig withDictionaryLabels(Config config) {
+        return new AdminConfig(config.machineTypes(), config.bleRules(), config.resistanceDisabledPatterns(), dictionaryLabels());
+    }
+
+    private Map<String, String> dictionaryLabels() {
+        return catalog.machineTypes().stream()
+            .collect(Collectors.toMap(CatalogService.MachineTypeItem::code, CatalogService.MachineTypeItem::label));
     }
 
     public Preview preview(AdminPayload payload, String name) {
@@ -86,15 +109,14 @@ public class MachineNavigationService {
     }
 
     @Transactional
-    public Config saveItem(AdminPayload payload, MachineType code, ItemInput input) {
+    public AdminConfig saveItem(AdminPayload payload, MachineType code, ItemInput input) {
         var actor = accounts.current(payload);
         SystemAdminService.requirePlatform(actor);
         Config config = read(SELECT + " for update");
         Item previous = config.machineTypes().stream().filter(item -> item.code() == code).findFirst()
             .orElseThrow(() -> BizException.notFound("未找到导航机型"));
-        if (!input.names().containsKey("zh-CN") || !List.of("zh-CN", "en", "ja", "ko", "es", "de", "fr")
-                .containsAll(input.names().keySet())) {
-            throw BizException.badRequest("请填写简体中文名称并使用 App 支持的语言码");
+        if (!List.of("zh-CN", "en", "ja", "ko", "es", "de", "fr").containsAll(input.names().keySet())) {
+            throw BizException.badRequest("请使用 App 支持的语言码");
         }
         Map<String, String> names = new LinkedHashMap<>();
         input.names().forEach((language, name) -> names.put(language, name.strip()));
@@ -103,11 +125,11 @@ public class MachineNavigationService {
         Config updated = store(new Config(items, config.bleRules(), config.resistanceDisabledPatterns()));
         audit.record(actor, null, null, "machine_navigation.item.update", "machine_navigation_item", code.name(),
             Map.of("before", previous, "after", item));
-        return updated;
+        return withDictionaryLabels(updated);
     }
 
     @Transactional
-    public Config saveRule(AdminPayload payload, UUID id, RuleInput input) {
+    public AdminConfig saveRule(AdminPayload payload, UUID id, RuleInput input) {
         var actor = accounts.current(payload);
         SystemAdminService.requirePlatform(actor);
         Config config = read(SELECT + " for update");
@@ -129,11 +151,11 @@ public class MachineNavigationService {
             previous == null ? "machine_navigation.rule.create" : "machine_navigation.rule.update",
             "machine_navigation_rule", ruleId.toString(), previous == null ? Map.of("after", rule)
                 : Map.of("before", previous, "after", rule));
-        return updated;
+        return withDictionaryLabels(updated);
     }
 
     @Transactional
-    public Config saveResistance(AdminPayload payload, ResistanceInput input) {
+    public AdminConfig saveResistance(AdminPayload payload, ResistanceInput input) {
         var actor = accounts.current(payload);
         SystemAdminService.requirePlatform(actor);
         Config config = read(SELECT + " for update");
@@ -141,7 +163,7 @@ public class MachineNavigationService {
         Config updated = store(new Config(config.machineTypes(), config.bleRules(), patterns));
         audit.record(actor, null, null, "machine_navigation.resistance.update", "machine_navigation", "1",
             Map.of("before", config.resistanceDisabledPatterns(), "after", patterns));
-        return updated;
+        return withDictionaryLabels(updated);
     }
 
     private Config read(String sql) {

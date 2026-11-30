@@ -53,7 +53,11 @@ class MachineNavigationPostgresTest {
             assertThat(initial.getHeaders().getCacheControl()).isEqualTo("no-cache");
             var body = initial.getBody();
             assertThat(body.path("machineTypes").size()).isEqualTo(8);
+            assertThat(body.path("configuredOrder").asBoolean()).isTrue();
+            assertThat(body.path("machineTypes").findValuesAsText("code"))
+                .containsExactly("treadmill", "spin", "rower", "elliptical", "stair", "ski", "bike", "upright");
             assertThat(body.at("/machineTypes/0/names/en").asText()).isEqualTo("Treadmill");
+            assertThat(body.at("/machineTypes/6/names/zh-CN").asText()).isEqualTo("风阻单车");
             assertThat(body.at("/bleRules/0/patterns/0").asText()).isEqualTo("YJ01-S7Pro-000007");
             assertThat(body.at("/bleRules/0/preferredProtocol").asText()).isEqualTo("PRIVATE");
             assertThat(body.at("/bleRules/1/machineType").asText()).isEqualTo("ski");
@@ -101,10 +105,10 @@ class MachineNavigationPostgresTest {
             assertThat(request(HttpMethod.PUT, rules + "/" + prefixId, platform, disabled).getStatusCode().value())
                 .isEqualTo(200);
             assertThat(request(HttpMethod.PUT, ADMIN + "/items/ski", platform,
-                Map.of("names", Map.of("en", "Ski"), "sortOrder", 0, "visible", false)).getStatusCode().value())
+                Map.of("names", Map.of("unsupported", "Ski"), "sortOrder", 0, "visible", false)).getStatusCode().value())
                 .isEqualTo(400);
             assertThat(request(HttpMethod.PUT, ADMIN + "/items/ski", platform,
-                Map.of("names", Map.of("zh-CN", "滑雪机"), "sortOrder", 0, "visible", false)).getStatusCode().value())
+                Map.of("names", Map.of(), "sortOrder", 0, "visible", false)).getStatusCode().value())
                 .isEqualTo(200);
 
             var refreshed = http.getForEntity(PUBLIC, JsonNode.class).getBody();
@@ -118,6 +122,44 @@ class MachineNavigationPostgresTest {
             db.update("update machine_navigation set config = cast(? as jsonb) where id = 1", original);
             db.update("delete from audit_logs where admin_id = ?", platformId);
             db.update("delete from admin_users where id in (?, ?)", platformId, orgAdminId);
+            db.update("delete from orgs where id = ?", org);
+        }
+    }
+
+    @Test
+    void navigationUsesTheLiveDictionaryUnlessItHasAChineseOverride() {
+        String original = db.queryForObject("select config::text from machine_navigation where id = 1", String.class);
+        String originalLabel = db.queryForObject("select label from machine_type_dictionary where code = 'ski'", String.class);
+        UUID org = UUID.randomUUID();
+        UUID platformId = UUID.randomUUID();
+        db.update("insert into orgs (id, name, code) values (?, 'Navigation label test', ?)", org, org.toString());
+        try {
+            String platform = admin(org, platformId, "super");
+            var config = request(HttpMethod.GET, ADMIN, platform, null).getBody();
+            assertThat(config.at("/dictionaryLabels/ski").asText()).isEqualTo(originalLabel);
+            assertThat(config.at("/machineTypes/5/names/zh-CN").isMissingNode()).isTrue();
+
+            db.update("update machine_type_dictionary set label = '标准滑雪机' where code = 'ski'");
+            assertThat(http.getForEntity(PUBLIC, JsonNode.class).getBody().at("/machineTypes/5/names/zh-CN").asText())
+                .isEqualTo("标准滑雪机");
+
+            String item = ADMIN + "/items/ski";
+            assertThat(request(HttpMethod.PUT, item, platform,
+                Map.of("names", Map.of("zh-CN", "雪上训练"), "sortOrder", 5, "visible", true)).getStatusCode().value())
+                .isEqualTo(200);
+            var overridden = http.getForEntity(PUBLIC, JsonNode.class).getBody().at("/machineTypes/0");
+            assertThat(overridden.path("code").asText()).isEqualTo("ski");
+            assertThat(overridden.at("/names/zh-CN").asText()).isEqualTo("雪上训练");
+
+            assertThat(request(HttpMethod.PUT, item, platform,
+                Map.of("names", Map.of(), "sortOrder", 5, "visible", true)).getStatusCode().value()).isEqualTo(200);
+            assertThat(http.getForEntity(PUBLIC, JsonNode.class).getBody().at("/machineTypes/0/names/zh-CN").asText())
+                .isEqualTo("标准滑雪机");
+        } finally {
+            db.update("update machine_navigation set config = cast(? as jsonb) where id = 1", original);
+            db.update("update machine_type_dictionary set label = ? where code = 'ski'", originalLabel);
+            db.update("delete from audit_logs where admin_id = ?", platformId);
+            db.update("delete from admin_users where id = ?", platformId);
             db.update("delete from orgs where id = ?", org);
         }
     }

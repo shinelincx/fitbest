@@ -26,6 +26,8 @@ const Accounts = lazy(() => import('@/pages/system/Accounts'))
 const Organizations = lazy(() => import('@/pages/system/Organizations'))
 const Roles = lazy(() => import('@/pages/system/Roles'))
 const Catalog = lazy(() => import('@/pages/system/Catalog'))
+const MachineNavigation = lazy(() => import('@/pages/system/MachineNavigation'))
+const GymSettings = lazy(() => import('@/pages/system/GymSettings'))
 const Password = lazy(() => import('@/pages/system/Password'))
 const Website = lazy(() => import('@/pages/system/Website'))
 
@@ -83,6 +85,8 @@ export const router = createBrowserRouter(
           { path: 'system/organizations', element: <Restricted allowed={canManageAccounts}><Organizations /></Restricted> },
           { path: 'system/roles', element: <Restricted allowed={canManageAccounts}><Roles /></Restricted> },
           { path: 'system/catalog', element: <Restricted allowed={isPlatform}><Catalog /></Restricted> },
+          { path: 'system/machine-navigation', element: <Restricted allowed={isPlatform}><MachineNavigation /></Restricted> },
+          { path: 'system/gym-settings', element: <Restricted allowed={isPlatform}><GymSettings /></Restricted> },
           { path: 'system/website', element: <Restricted allowed={canAccessWebsite}><Website /></Restricted> },
         ],
       },

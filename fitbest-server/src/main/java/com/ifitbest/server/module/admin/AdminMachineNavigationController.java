@@ -5,7 +5,7 @@ import com.ifitbest.server.common.auth.CurrentAdmin;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
 import com.ifitbest.server.infra.persistence.MachineType;
 import com.ifitbest.server.module.machine.MachineNavigationService;
-import com.ifitbest.server.module.machine.MachineNavigationService.Config;
+import com.ifitbest.server.module.machine.MachineNavigationService.AdminConfig;
 import com.ifitbest.server.module.machine.MachineNavigationService.ItemInput;
 import com.ifitbest.server.module.machine.MachineNavigationService.Preview;
 import com.ifitbest.server.module.machine.MachineNavigationService.ResistanceInput;
@@ -34,7 +34,7 @@ public class AdminMachineNavigationController {
     }
 
     @GetMapping
-    public Config list(@CurrentAdmin AdminPayload actor) {
+    public AdminConfig list(@CurrentAdmin AdminPayload actor) {
         return navigation.adminConfig(actor);
     }
 
@@ -44,23 +44,23 @@ public class AdminMachineNavigationController {
     }
 
     @PutMapping("/items/{code}")
-    public Config item(@CurrentAdmin AdminPayload actor, @PathVariable MachineType code,
+    public AdminConfig item(@CurrentAdmin AdminPayload actor, @PathVariable MachineType code,
                        @Valid @RequestBody ItemInput input) {
         return navigation.saveItem(actor, code, input);
     }
 
     @PostMapping("/ble-rules")
-    public Config createRule(@CurrentAdmin AdminPayload actor, @Valid @RequestBody RuleInput input) {
+    public AdminConfig createRule(@CurrentAdmin AdminPayload actor, @Valid @RequestBody RuleInput input) {
         return navigation.saveRule(actor, null, input);
     }
 
     @PutMapping("/ble-rules/{id}")
-    public Config updateRule(@CurrentAdmin AdminPayload actor, @PathVariable UUID id, @Valid @RequestBody RuleInput input) {
+    public AdminConfig updateRule(@CurrentAdmin AdminPayload actor, @PathVariable UUID id, @Valid @RequestBody RuleInput input) {
         return navigation.saveRule(actor, id, input);
     }
 
     @PutMapping("/resistance-disabled-patterns")
-    public Config resistance(@CurrentAdmin AdminPayload actor, @Valid @RequestBody ResistanceInput input) {
+    public AdminConfig resistance(@CurrentAdmin AdminPayload actor, @Valid @RequestBody ResistanceInput input) {
         return navigation.saveResistance(actor, input);
     }
 }
