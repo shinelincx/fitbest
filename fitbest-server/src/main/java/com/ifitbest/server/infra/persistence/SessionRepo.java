@@ -27,22 +27,28 @@ public interface SessionRepo extends JpaRepository<Session, UUID>, JpaSpecificat
     boolean isDeletedKey(UUID userId, String key);
 
     @Modifying
-    @Query(value = "delete from deleted_session_keys where user_id = :userId and client_key = :key", nativeQuery = true)
-    void allowRestoringKey(UUID userId, String key);
-
-    @Modifying
     @Query(value = """
-        insert into deleted_session_keys (user_id, client_key) values (:userId, :key)
-        on conflict do nothing
+        delete from deleted_session_keys where user_id = :userId and client_key = :key and not a1_acceptance
         """, nativeQuery = true)
-    void rememberDeletedKey(UUID userId, String key);
+    int allowRestoringKey(UUID userId, String key);
 
     @Modifying
     @Query(value = """
-        insert into deleted_session_keys (user_id, client_key)
-        select user_id, idempotency_key from sessions where user_id = :userId and idempotency_key is not null
-        and cast(machine_type as text) in (:types)
-        on conflict do nothing
+        insert into deleted_session_keys (user_id, client_key, a1_acceptance)
+        values (:userId, :key, :acceptance)
+        on conflict (user_id, client_key) do update set a1_acceptance = true where excluded.a1_acceptance
+        """, nativeQuery = true)
+    void rememberDeletedKey(UUID userId, String key, boolean acceptance);
+
+    @Modifying
+    @Query(value = """
+        insert into deleted_session_keys (user_id, client_key, a1_acceptance)
+        select s.user_id, ref.client_key, bool_or(s.a1_acceptance)
+        from sessions s
+        cross join lateral (values (s.idempotency_key), (case when s.a1_acceptance then cast(s.id as text) end)) ref(client_key)
+        where s.user_id = :userId and ref.client_key is not null and cast(s.machine_type as text) in (:types)
+        group by s.user_id, ref.client_key
+        on conflict (user_id, client_key) do update set a1_acceptance = true where excluded.a1_acceptance
         """, nativeQuery = true)
     void rememberDeletedCloudKeys(UUID userId, List<String> types);
 

@@ -592,7 +592,8 @@ public class AdminService {
                                         String page, String pageSize) {
         int[] paging = pageParams(page, pageSize);
         List<UUID> gymScope = scopeGymIds(admin);
-        Set<UUID> userScope = scopeUserIds(admin);
+        // 验收记录显式按记录所属门店查询，普通用户范围排除了验收训练。
+        Set<UUID> userScope = a1Acceptance ? null : scopeUserIds(admin);
 
         final Set<UUID> userIdFilter;
         if (normalizeApp(app) != null) {

@@ -299,6 +299,7 @@ export function parseSessionBackup(list: unknown[]): MachineSession[] {
   const byId = new Map<string, MachineSession>()
   for (const raw of list) {
     const s = raw as Partial<MachineSession> | null
+    if (s?.a1Acceptance === true) continue
     if (!s || typeof s.id !== 'string' || !s.id.trim() || s.id.length > 200
       || typeof s.date !== 'string' || !Number.isFinite(Date.parse(s.date))
       || !s.machine || !Object.hasOwn(MACHINE_MAP, s.machine)

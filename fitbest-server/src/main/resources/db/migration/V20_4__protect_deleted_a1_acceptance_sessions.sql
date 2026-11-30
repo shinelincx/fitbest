@@ -1,0 +1,1 @@
+ALTER TABLE deleted_session_keys ADD COLUMN a1_acceptance BOOLEAN NOT NULL DEFAULT FALSE;

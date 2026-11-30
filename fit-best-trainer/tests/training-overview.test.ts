@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { summarizeTraining } from '../src/utils/trainingOverview'
-import type { StrengthSession } from '../src/types'
+import type { MachineSession, StrengthSession } from '../src/types'
 import type { ActivityEntry } from '../src/utils/activity'
 import { loginReturn } from '../src/utils/loginReturn'
 
@@ -21,7 +21,14 @@ it('统一周界、训练分类、去重与秒数合计', () => {
     { id: 'race', app: 'btwe', uid: 'test', date: now.toISOString(), durationSec: 902, distanceM: 900 },
     { id: 'previous-week', app: 'btwe', uid: 'test', date: sunday, durationSec: 90, distanceM: 50 },
   ]
-  const result = summarizeTraining([], [strength], races, now)
+  const acceptance: MachineSession = {
+    id: 'a1', machine: 'treadmill', mode: 'free', date: now.toISOString(),
+    durationSec: 60, distanceM: 100, avgSpeed: 6, avgHr: 0, calories: 5,
+    cadence: 0, power: 0, completed: true, a1Acceptance: true,
+  }
+  const result = summarizeTraining([acceptance], [strength], races, now)
+  expect(result.all.some((item) => item.id === acceptance.id)).toBe(true)
+  expect(result.counted.some((item) => item.id === acceptance.id)).toBe(false)
   expect(result.weekly).toMatchObject({ count: 3, durationSec: 2699, distanceM: 2000 })
   expect(Math.round(result.weekly.durationSec / 60)).toBe(45)
   expect(result.dayCounts).toEqual([2, 0, 1, 0, 0, 0, 0])

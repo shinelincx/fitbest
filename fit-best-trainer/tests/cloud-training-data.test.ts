@@ -105,3 +105,9 @@ it('导入验证备份记录，同一份备份重试使用同一恢复键', asyn
   }
   expect(api.readAllSessions()).toHaveLength(1)
 })
+
+it('普通训练备份跳过明确标记为 A1 验收的记录', async () => {
+  const api = await import('../src/api')
+  const acceptance = { ...workout, id: 'a1-acceptance', a1Acceptance: true }
+  expect(api.parseSessionBackup([acceptance, workout]).map((item) => item.id)).toEqual([workout.id])
+})

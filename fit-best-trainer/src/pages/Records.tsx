@@ -263,12 +263,14 @@ function renderCardio(
             )}
           </p>
           <p className="mt-0.5 text-xs text-text-sub">
-            {formatDate(s.date)} · {formatDuration(s.durationSec)} · {targetLabel}
+            {formatDate(s.date)} · {s.a1Acceptance ? t('{{count}} 秒', { count: s.durationSec }) : formatDuration(s.durationSec)} · {targetLabel}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <div className="text-right">
-            <p className="font-mono text-sm font-bold tabular-nums">{(s.distanceM / 1000).toFixed(2)} km</p>
+            <p className="font-mono text-sm font-bold tabular-nums">
+              {s.a1Acceptance ? s.distanceM + ' m' : (s.distanceM / 1000).toFixed(2) + ' km'}
+            </p>
             <p className="text-[13px] text-text-sub">{s.calories} kcal</p>
           </div>
           <ChevronDown size={15} className={`text-text-sub transition-transform ${open ? 'rotate-180' : ''}`} />

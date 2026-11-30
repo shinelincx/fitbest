@@ -62,10 +62,11 @@ export default function Profile() {
   const [weeklyOpen, setWeeklyOpen] = useState(false)
   const { user, sessionExpired } = useAuth()
   const overview = useTrainingOverview(user?.id ?? null, sessionExpired)
-  const { sessions, lifetime: summary, weekly } = overview
+  const { counted, lifetime: summary, weekly } = overview
+  const sessions = counted.filter((item) => item.app === 'cardio')
   const cardioWeek = overview.week.some((item) => item.app === 'cardio')
   const weekMinutes = Math.round(weekly.durationSec / 60)
-  const streak = trainingStreak(overview.all, overview.time)
+  const streak = trainingStreak(counted, overview.time)
   const bests = personalBests(sessions).slice(0, 4)
   const goalSessions = user?.goalSessions ?? 0
   const goalMinutes = user?.goalMinutes ?? 0

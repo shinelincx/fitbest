@@ -42,6 +42,7 @@ export function summarizeTraining(
   }
   return {
     all: sorted,
+    counted,
     lifetime: total(counted),
     weekly: total(week),
     week,

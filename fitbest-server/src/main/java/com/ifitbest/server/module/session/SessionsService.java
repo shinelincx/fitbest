@@ -137,9 +137,9 @@ public class SessionsService {
                 }
                 return userView(existing);
             }
-            if (sessions.isDeletedKey(userId, idempotencyKey)) {
-                if (!restore) throw new BizException(410, "训练记录已删除");
-                sessions.allowRestoringKey(userId, idempotencyKey);
+            if (sessions.isDeletedKey(userId, idempotencyKey)
+                && (!restore || sessions.allowRestoringKey(userId, idempotencyKey) == 0)) {
+                throw new BizException(410, "训练记录已删除");
             }
         }
 
@@ -191,14 +191,19 @@ public class SessionsService {
     public void delete(UUID userId, String reference) {
         lockUser(userId);
         List<Session> matched = findOwnedReference(userId, reference);
-        if (!matched.isEmpty()) {
-            Session session = matched.get(0);
-            String key = session.getIdempotencyKey();
-            if (key != null && !key.equals(reference)) sessions.rememberDeletedKey(userId, key);
-            sessions.delete(session);
+        if (matched.isEmpty()) {
+            // 本机待同步记录可能尚未落库。抑制迟到的重试。
+            sessions.rememberDeletedKey(userId, reference, false);
+            return;
         }
-        // 本机待同步记录可能尚未落库。抑制迟到的重试。
-        sessions.rememberDeletedKey(userId, reference);
+        Session session = matched.get(0);
+        boolean acceptance = session.isA1Acceptance();
+        String key = session.getIdempotencyKey();
+        String id = session.getId().toString();
+        sessions.rememberDeletedKey(userId, reference, acceptance);
+        if (key != null && !key.equals(reference)) sessions.rememberDeletedKey(userId, key, acceptance);
+        if (acceptance && !id.equals(reference) && !id.equals(key)) sessions.rememberDeletedKey(userId, id, true);
+        sessions.delete(session);
     }
 
     private List<Session> findOwnedReference(UUID userId, String reference) {
@@ -216,7 +221,7 @@ public class SessionsService {
         lockUser(userId);
         List<MachineType> types = machineTypes == null ? List.of(MachineType.values()) : machineTypes;
         sessions.rememberDeletedCloudKeys(userId, types.stream().map(MachineType::name).toList());
-        for (String id : pendingIds) sessions.rememberDeletedKey(userId, id);
+        for (String id : pendingIds) sessions.rememberDeletedKey(userId, id, false);
         return sessions.deleteAllForUser(userId, types);
     }
 

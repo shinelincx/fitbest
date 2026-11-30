@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.ifitbest.server.common.auth.JwtCodec;
 import com.ifitbest.server.module.auth.TokenService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,9 +52,12 @@ class A1ChallengePostgresTest {
     @Autowired JdbcTemplate db;
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
+    @Autowired JwtCodec jwt;
     private final UUID org = UUID.randomUUID();
     private final UUID model = UUID.randomUUID();
     private final UUID machine = UUID.randomUUID();
+    private final UUID gym = UUID.randomUUID();
+    private final UUID otherGym = UUID.randomUUID();
     private String leader, member, outsider;
 
     @BeforeEach
@@ -66,14 +70,21 @@ class A1ChallengePostgresTest {
         outsider = bearer(OUTSIDER);
         db.update("insert into orgs (id,name,code) values (?, 'Issue 12 QA', ?)", org, org.toString());
         db.update("insert into machine_models (id,org_id,type,model) values (?,?,'treadmill','Treadmill A1')", model, org);
-        db.update("insert into machines (id,org_id,model_id,serial_no) values (?,?,?,'FB-TM-001')", machine, org, model);
+        for (UUID gymId : List.of(gym, otherGym)) {
+            db.update("insert into gyms (id,org_id,name,code) values (?,?,'Issue 12 QA',?)", gymId, org, gymId.toString());
+        }
+        db.update("insert into machines (id,org_id,gym_id,model_id,serial_no) values (?,?,?,?,'FB-TM-001')",
+            machine, org, gym, model);
     }
 
     @AfterEach
     void cleanUp() {
+        db.update("delete from sessions where user_id in (?, ?, ?)", LEADER, MEMBER, OUTSIDER);
         db.update("delete from users where id in (?, ?, ?)", LEADER, MEMBER, OUTSIDER);
         db.update("delete from machines where id=?", machine);
         db.update("delete from machine_models where id=?", model);
+        db.update("delete from admin_users where org_id=?", org);
+        db.update("delete from gyms where org_id=?", org);
         db.update("delete from orgs where id=?", org);
     }
 
@@ -110,13 +121,13 @@ class A1ChallengePostgresTest {
         assertThat(saved.path("machineId").asText()).isEqualTo(machine.toString());
         assertThat(saved.path("a1Acceptance").asBoolean()).isTrue();
         assertThat(saved.path("source").asText()).isEqualTo("sim");
-        assertThat(db.queryForObject("select count(*) from sessions where idempotency_key=?", Integer.class, key.toString())).isEqualTo(1);
         assertThat(ok(get(base, member)).path("standings").get(0).path("score").asInt()).isEqualTo(100);
         assertThat(ok(get(base + "/members/" + LEADER + "/workouts", member)).path("items").size()).isEqualTo(1);
         assertThat(ok(get(CHALLENGES + "/" + formalId, leader)).path("standings").get(0).path("score").asInt()).isZero();
         assertThat(ok(get(CHALLENGES + "?tab=mine", leader)).path("items").size()).isEqualTo(1);
         assertThat(get(base, outsider).getStatusCode().value()).isEqualTo(404);
         JsonNode history = ok(get(ROOT + "/sessions?range=all", leader));
+        assertThat(history.path("items").size()).isEqualTo(1);
         assertThat(history.path("items").get(0).path("id")).isEqualTo(saved.path("id"));
         assertThat(ok(get(ROOT + "/sessions?range=all", member)).path("items").size()).isZero();
 
@@ -147,6 +158,53 @@ class A1ChallengePostgresTest {
         assertThat(get(base, member).getStatusCode().value()).isEqualTo(404);
         ok(exchange(HttpMethod.DELETE, base, null, leader));
         assertThat(get(base, leader).getStatusCode().value()).isEqualTo(404);
+    }
+
+    @Test
+    void ordinaryBackupCannotRestoreDeletedAcceptanceByEitherReference() {
+        Instant end = Instant.now().minusSeconds(5);
+        UUID single = UUID.randomUUID();
+        UUID bulk = UUID.randomUUID();
+        JsonNode saved = ok(post(SAVE, workout(single, end), leader));
+        JsonNode cleared = ok(post(SAVE, workout(bulk, end), leader));
+        ok(exchange(HttpMethod.DELETE, ROOT + "/sessions?ref=" + saved.path("id").asText(), null, leader));
+        ok(exchange(HttpMethod.DELETE, ROOT + "/sessions/all", null, leader));
+
+        for (String key : List.of(single.toString(), saved.path("id").asText(), bulk.toString(), cleared.path("id").asText())) {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBearerAuth(leader);
+            headers.set("Idempotency-Key", key);
+            var backup = Map.of("machineType", "treadmill", "durationSec", 60, "distanceM", 100, "calories", 5);
+            var response = http.postForEntity(ROOT + "/sessions/restore", new HttpEntity<>(backup, headers), JsonNode.class);
+            assertThat(response.getStatusCode().value()).as("backup restore of %s", key).isEqualTo(410);
+        }
+        assertThat(ok(get(ROOT + "/sessions?range=all", leader)).path("items").size()).isZero();
+    }
+
+    @Test
+    void gymOperatorsSeeOnlyAcceptanceRecordsFromTheirOwnGym() {
+        JsonNode saved = ok(post(SAVE, workout(UUID.randomUUID(), Instant.now().minusSeconds(5)), leader));
+        String sessions = ROOT + "/admin/sessions?userId=" + LEADER;
+        String ownAdmin = gymAdmin(gym);
+        assertThat(ok(get(sessions, ownAdmin)).path("items").size()).isZero();
+        JsonNode lookup = ok(get(sessions + "&a1Acceptance=true&machineId=" + machine, ownAdmin)).path("items");
+        assertThat(lookup.size()).isEqualTo(1);
+        assertThat(lookup.get(0).path("id")).isEqualTo(saved.path("id"));
+        assertThat(ok(get(sessions + "&a1Acceptance=true", gymAdmin(otherGym))).path("items").size()).isZero();
+    }
+
+    private static Map<String, Object> workout(UUID trainingId, Instant end) {
+        return Map.of("trainingId", trainingId, "startedAt", end.minusSeconds(90).toString(),
+            "endedAt", end.toString(), "durationSec", 60, "distanceM", 100, "calories", 5);
+    }
+
+    private String gymAdmin(UUID gymId) {
+        UUID id = UUID.randomUUID();
+        db.update("""
+            insert into admin_users (id,org_id,gym_id,name,phone,password_hash,role)
+            values (?,?,?,'Issue 12 QA',?,'fixture','gym_admin')
+            """, id, org, gymId, id.toString());
+        return jwt.signAdmin(new JwtCodec.AdminPayload(id.toString(), "gym_admin", org.toString(), gymId.toString()));
     }
 
     private String bearer(UUID user) {

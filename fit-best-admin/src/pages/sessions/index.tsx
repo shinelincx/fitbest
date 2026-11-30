@@ -68,18 +68,19 @@ export default function Sessions() {
   const handleExport = async () => {
     setExporting(true)
     try {
+      const acceptance = applied.a1Acceptance
       await exportCsvPages(
         message,
         '训练记录',
-        ['用户', '器械类型', '器械型号', '序列号', '时长(分钟)', '距离(km)', '千卡', '平均心率', '采集方式', '客户端来源', '开始时间'],
+        ['用户', '器械类型', '器械型号', '序列号', acceptance ? '时长(秒)' : '时长(分钟)', acceptance ? '距离(m)' : '距离(km)', '千卡', '平均心率', '采集方式', '客户端来源', '开始时间'],
         (page, pageSize) => adminApi.sessions({ ...paramsOf(applied), page, pageSize }),
         (row) => [
           row.userNickname,
           machineTypeLabels[row.machineType] || row.machineType,
           row.machineModel,
           row.machineSerialNo,
-          Math.round(row.durationSec / 60),
-          (row.distanceM / 1000).toFixed(2),
+          acceptance ? row.durationSec : Math.round(row.durationSec / 60),
+          acceptance ? row.distanceM : (row.distanceM / 1000).toFixed(2),
           row.calories,
           row.avgHr,
           row.a1Acceptance ? 'A1 模拟验收' : SOURCE_LABELS[row.source] ?? row.source,
@@ -121,14 +122,14 @@ export default function Sessions() {
       dataIndex: 'durationSec',
       key: 'durationSec',
       width: 100,
-      render: (s: number) => `${Math.round(s / 60)} 分钟`,
+      render: (seconds: number, row) => row.a1Acceptance ? seconds + ' 秒' : Math.round(seconds / 60) + ' 分钟',
     },
     {
       title: '距离',
       dataIndex: 'distanceM',
       key: 'distanceM',
       width: 120,
-      render: (m: number) => (m / 1000).toFixed(2) + ' km',
+      render: (meters: number, row) => row.a1Acceptance ? meters + ' m' : (meters / 1000).toFixed(2) + ' km',
     },
     { title: '千卡', dataIndex: 'calories', key: 'calories', width: 80 },
     {
