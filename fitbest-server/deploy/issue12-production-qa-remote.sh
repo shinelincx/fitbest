@@ -25,9 +25,9 @@ case "$mode" in
   wait)
     for attempt in $(seq 1 64); do
       if [[ $(image 2>/dev/null) == "$release_image" && $(docker inspect "$server_container" --format '{{.State.Health.Status}}') == healthy ]]; then
-        migration=$(docker exec "$postgres_container" psql -X -At -U fitbest -d fitbest -c "select count(*) from flyway_schema_history where version='20.3' and success")
+        migration=$(docker exec "$postgres_container" psql -X -At -U fitbest -d fitbest -c "select count(*) from flyway_schema_history where version='20.4' and success")
         if [[ $migration == 1 ]]; then
-          echo "Release sha-$expected is active; V20.3 is installed."
+          echo "Release sha-$expected is active; V20.4 is installed."
           exit 0
         fi
       fi

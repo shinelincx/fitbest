@@ -229,8 +229,8 @@ try {
   assert.equal(weekly.totals.sessions, 0)
 
   await leader.page.goto('/fitbest/#/records')
-  const mobileCard = leader.page.getByRole('button').filter({ hasText: 'A1 模拟验收' }).filter({ hasText: '0.10 km' }).first()
-  await expect(mobileCard).toBeVisible()
+  const mobileCard = leader.page.getByRole('button').filter({ hasText: 'A1 模拟验收' }).filter({ hasText: '100 m' }).first()
+  await expect(mobileCard).toContainText('60 秒')
   await mobileCard.click()
   await expect(leader.page.getByText(/FB-TM-001 · 结束时间/)).toBeVisible()
   await screenshot(leader.page, '03-mobile-record.png')
@@ -246,8 +246,9 @@ try {
   await ops.getByRole('button', { name: /查\s*询/ }).click()
   const adminRows = await ok(await query)
   assert.equal(adminRows.items.filter(row => row.id === original.id).length, 1)
-  const adminRow = ops.getByRole('row').filter({ hasText: 'FB-TM-001' }).filter({ hasText: '0.10 km' }).first()
+  const adminRow = ops.getByRole('row').filter({ hasText: 'FB-TM-001' }).filter({ hasText: '100 m' }).first()
   await expect(adminRow.getByText('A1 模拟验收', { exact: true })).toBeVisible()
+  await expect(adminRow.getByText('60 秒', { exact: true })).toBeVisible()
   await screenshot(ops, '04-ops-record.png')
 
   console.log('A1: same saved ID in instrument response, mobile history and admin browser query')
@@ -261,6 +262,11 @@ try {
     headers: userHeaders(leader.tokens), data: workoutPayload,
   })
   assert.equal(rejected.status(), 410)
+  const restored = await leader.cx.request.post('/api/v1/sessions/restore', {
+    headers: { ...userHeaders(leader.tokens), 'Idempotency-Key': workoutPayload.trainingId },
+    data: { machineType: 'treadmill', durationSec: 60, distanceM: 100, calories: 5 },
+  })
+  assert.equal(restored.status(), 410)
 
   await button('我创建的').click()
   await button(countTitle).click()
@@ -273,7 +279,8 @@ try {
   await expect(button(countTitle)).toBeHidden()
   assert(instrumentToken, 'Instrument upload used a login session')
   console.log(JSON.stringify({ sessionId: original.id, trainingId: workoutPayload.trainingId, device: 'FB-TM-001',
-    activeSeconds: 60, distanceMeters: 100, countScore: 1, replaySameId: true, deletedReplay: rejected.status() }))
+    activeSeconds: 60, distanceMeters: 100, countScore: 1, replaySameId: true,
+    deletedReplay: rejected.status(), deletedBackupRestore: restored.status() }))
 } finally {
   await browser.close()
 }
