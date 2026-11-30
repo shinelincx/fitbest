@@ -1,6 +1,6 @@
 ---
 type: topic
-updated: 2026-11-18
+updated: 2026-11-30
 sources:
   - "[[raw/S01-系统设计方案]]"
   - "[[raw/S02-服务端与契约]]"
@@ -43,3 +43,44 @@ Java Controller 使用 `/api/v1`，分享落地页由 `/s/{code}` 提供。发�
 - 已登录账号通过 `POST /me/identities/email` 绑定邮箱，只提交新邮箱及发送到该邮箱的 `bind` 验证码。`PUT /me/password` 首次设密只提交新密码，已有密码时仍须提交原密码。两个端点都校验当前账号会话。此规则更新了三模块评审中的首次设置流程。[[wiki/主题/用户端功能测试用例#账号首次设置与端侧资料输入调整]]
 - `PUT /me/identities/phone` 更换手机号，保留原账号和所属训练数据。找回流程在短信或邮箱登录请求传 `existingOnly: true`，验证码正确且联系方式已绑定账号时才登录。`PUT /me/password/recovery` 验证已有渠道并重设密码，撤销旧刷新会话。此前签发的访问令牌依自身有效期到期，当前浏览器会立即退出并要求重新登录。[[wiki/主题/用户端三模块评审与优化#实施后的业务口径]]
 - 注销后账号停用，访问凭证与刷新凭证失效。云端训练记录保留，账号无法继续读取。本机记录、备份和分享按原存储位置处理。会话自然失效时保留本机记录归属和待同步队列，重新登录后按账号补传。[[wiki/主题/用户端三模块评审与优化#实施记录]]
+
+## 安卓 WebView 登录 H5 草案
+
+2026-11-30 提出先交付自有 HTTPS 登录 H5，再由安卓应用嵌入，样式后续调整。安全评估建议首版仅接自有账号入口，WebView 只加载明确允许的 HTTPS 来源，正常校验证书，禁用通用原生桥接。登录仅服务 H5 时，会话由服务端通过 Secure、HttpOnly Cookie 管理并配套 CSRF 防护。当前 Web 代码使用令牌与本地存储，需要单独核对新入口的会话方案。若宿主也需要登录态，待确认后设计一次性短时授权码交换。第三方 OAuth 使用系统浏览器或 Custom Tabs。草案尚未实现，待确认登录态是否需要回到原生及发布域名。[Android WebView 安全指引](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges) · [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html)
+
+**首版联调入口。** 复用已部署的 [FitBest 手机站登录页](https://cloud.thinkfiter.com/fitbest/#/login)，2026-11-30 核对站点 HTTPS 返回 200，源码使用 HashRouter 和现有登录路由。用于 WebView 页面内登录，不包含宿主会话交接。真实账号在目标安卓 WebView 内的登录待验收。
+
+## 线上接口文档
+
+[FitBest Swagger UI](https://cloud.thinkfiter.com/swagger-ui/index.html#/) 是线上接口文档入口。2026-11-30 验证页面返回 HTTP 200。需要导入接口定义时可参考设备扫码登录契约中记录的 [OpenAPI JSON](https://cloud.thinkfiter.com/v3/api-docs)。
+
+## 第三方设备扫码登录 H5
+
+2026-11-30 实施范围为新增独立设备出码页，复用 A1 已有扫码协议。服务端在现有站点部署同源页面，第三方用设备序列号打开页面。首版会话留在页面内，第三方原生会话交接另行确定。验收检查序列号验证、出码、有效期、取消、授权领取和退出。
+
+已新增独立页面 `rowing-console-simulator/device-login.html` 并接入静态站点构建清单。预定地址为 `/console/device-login.html?device=FB-TM-001`。线上同源器械查询返回 200，浏览器使用模拟 API 验证缺序列号、出码、取消、轮询领取、昵称展示和退出。全站本地构建在 HYROX 缺少 TypeScript 依赖处停止，设备扫码模块已单独打包验证。公网新页面和第三方 WebView 尚未上线验收。
+
+**范围更新。** 第三方通用 H5 无需序列号或器械资料，使用 `deviceName` 出码。部署地址改为 `/console/device-login.html`。本机预览用线上 API 验证出码返回 200、二维码显示和取消操作，全程未请求器械资料。真实扫码领取仍待目标端联调。
+
+**更正接入方向。** 用户确认第三方需要的是手机侧 H5，用户先登录 FitBest，再扫描第三方设备屏幕上的登录码并确认授权。此前独立出码页方案已撤回。新增 Web 路由 `/#/login/scan`，复用手机号、邮箱等现有登录和设备扫码授权，登录后回到扫码入口，不查询器械资料。生产构建成功，本机浏览器加载登录页通过。目标 WebView 相机、真实账号登录和设备领取待验收。
+
+**本机验证码联调限制。** 本机预览来源 `http://127.0.0.1:4177` 经代理请求生产短信接口，返回 403 `Invalid CORS request`。用同一空请求体、生产站来源复核返回 400，已进入接口处理。未发送真实验证码。生产同源发布后复测，或由服务端在联调环境配置明确的本机来源白名单。
+
+### 服务端上线交付
+
+**当前设计。** 手机侧 H5 只有一个入口，未登录时展示登录表单，已登录时展示扫码按钮。相机和授权确认是弹层。H5 扫描第三方设备屏幕已有的登录码，验码并确认授权，不出码、不查询器械资料。此前独立出码页属于已撤回方向。
+
+**安卓宿主回调。** 在打开 H5 之前注册 `FitBestLogin` 消息监听，只接收部署 HTTPS 来源的主框架消息。H5 调用 `window.FitBestLogin.postMessage(JSON.stringify(payload))`。字段如下，回调用于界面和流程通知。第三方若需登录会话，仍由出码端通过 `poll` 领取。
+
+| `type` | 回调字段 | 触发时机 |
+| --- | --- | --- |
+| `fitbest.login.succeeded` | `version: 1`、`user: { id, nickname }` | H5 已建立或恢复登录态 |
+| `fitbest.device-login.authorized` | `version: 1`、`user: { id, nickname }`、`scanId` | 手机确认授权且服务端返回成功 |
+
+**服务端待交付。**
+
+- 发布包含 `/login/scan` 的 FitBest 手机 Web 构建，提供第三方 Android WebView 可打开的正式 HTTPS URL。建议 `https://cloud.thinkfiter.com/fitbest/#/login/scan`，以实际部署返回为准。
+- 保证页面与既有验证码、登录、设备登录 `inspect`、`confirm` 接口同源可用，设备侧保持既有 `start`、`poll` 及取消契约。当前交付未要求新增接口。避免上线后继续使用本地预览来源，否则验证码请求可能被生产 CORS 拒绝。[设备扫码登录接口](../../../device-scan-login-api.md)
+- 回传正式链接和联调结果。验收至少覆盖直达和刷新、实际收码登录、WebView 相机权限、扫码预览和授权、宿主收到两条回调、出码端轮询领取会话，以及过期二维码的提示。
+
+**状态。** H5 和回调代码已在工作区，PWA 构建通过。本地验证过路由入口，真实验证码、安卓宿主接收和正式链接待验收。

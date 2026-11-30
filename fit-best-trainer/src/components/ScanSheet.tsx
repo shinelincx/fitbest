@@ -16,9 +16,11 @@ import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode'
 export default function ScanSheet({
   onClose,
   onScanned,
+  loginOnly = false,
 }: {
   onClose: () => void
   onScanned: (raw: string) => void
+  loginOnly?: boolean
 }) {
   const { t } = useTranslation()
   const cameraId = useId()
@@ -157,7 +159,8 @@ export default function ScanSheet({
           </div>
         )}
 
-        {(cameraOk === false || picking) && (
+        {loginOnly && cameraOk === false && <p role="status" className="mt-4 text-sm text-text-sub">{t('无法启动扫码，请检查相机权限')}</p>}
+        {!loginOnly && (cameraOk === false || picking) && (
           <div className="mt-4">
             <p className="mb-2 text-[13px] text-text-sub">
               {t(cameraOk === false ? '无法启动扫码，请检查相机权限或手动选择器械' : '手动选择器械')}
@@ -178,7 +181,7 @@ export default function ScanSheet({
           </div>
         )}
 
-        {cameraOk === true && (
+        {!loginOnly && cameraOk === true && (
           <button
             type="button"
             onClick={() => setPicking(true)}

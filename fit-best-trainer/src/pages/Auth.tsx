@@ -19,11 +19,11 @@ function useCountdown() {
   return [left, setLeft] as const
 }
 
-export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
+export default function AuthPage({ mode, scanLogin = false }: { mode: 'login' | 'register'; scanLogin?: boolean }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const location = useLocation()
-  const returnTo = loginReturn(location.state?.returnTo)
+  const returnTo = scanLogin ? '/login/scan' : loginReturn(location.state?.returnTo)
   const recovery = location.state?.recovery === true
   const toast = useToast()
   const {
@@ -498,11 +498,11 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         )}
       </form>
 
-      <p className="reveal reveal-3 mt-5 pb-2 text-center">
+      {!scanLogin && <p className="reveal reveal-3 mt-5 pb-2 text-center">
         <Link to="/" className="text-[14px] text-text-sub underline underline-offset-2">
           {t('先逛逛，稍后登录')}
         </Link>
-      </p>
+      </p>}
     </div>
   )
 }
