@@ -75,3 +75,7 @@
 - 已登录的海康控制台显示当前 Fitbest 配置使用的 `best` 位于「内部自建应用」，当前账号 SaaS 列表为空。两端应用 Key 后四位一致。现网仍按 SaaS 换取目标团队令牌，这一应用类型错配解释了该路径上的 `400024`。 [海康控制台](https://open.hikiot.com/workbench) · [海康公共错误码](https://open.hikiot.com/documents/detail/11?docId=1823649026990485552)
 - 在海康调试台使用已有凭据，部门详情接口留空 `departNo`，返回 HTTP 200、业务 `code=0`、`level=0` 和实际 `departNo`。只读取部门，未操作门锁或改变海康权限。成员查询在浏览器自动化连接中断前未完成。 [查询部门详情](https://open.hikiot.com/documents/detail/11?docId=1852175355436359754) · [查询部门下成员](https://open.hikiot.com/documents/detail/11?docId=1852175434050195640)
 - 12:41 UTC 复测团队归属成功。在海康调试台使用 `best` 的已有令牌，按 Fitbest 配置的部门查询一条成员记录，返回 HTTP 200 和业务 `code=0`。响应的 `teamNo` 与 Fitbest 已保存的授权团队编号相同。验收仅保留状态及匹配结果。 [查询部门下成员](https://open.hikiot.com/documents/detail/11?docId=1852175434050195640)
+
+## 2026-12-01 · 生产团队用户凭据复验
+
+- 13:08 UTC，曾停用的 `FITBEST` 团队使用原编号提交启用。Fitbest 提示海康接口错误 `400019`，页面仍显示已停用。官方错误码将 `400019` 定义为 `UserAccessToken` 无效。随后在海康调试台用 `best` 已有的请求头按原部门查询一条成员记录，返回 `code=0` 和与 Fitbest 相同的 `teamNo`。留存状态和匹配结果。 [海康公共错误码](https://open.hikiot.com/documents/detail/11?docId=1823649026990485552) · [查询部门下成员](https://open.hikiot.com/documents/detail/11?docId=1852175434050195640)
