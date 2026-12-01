@@ -18,6 +18,11 @@ const statusLabels: Record<string, string> = {
   queued: '等待下发', syncing: '下发中', active: '已生效', partial: '部分凭证已生效',
   failed: '下发失败', revoking: '待撤销', revoked: '已撤销',
 }
+const qualityLabels: Record<string, string> = {
+  NO_FACE: '请让面部完整进入画面', MULTIPLE_FACES: '请确保画面内只有一人',
+  FACE_FRAMING: '请靠近相机并把面部放在画面中央', LIGHTING: '请调整光线，避免逆光或过亮',
+  BLUR: '请保持手机稳定并重新对焦', POSE: '请正视相机，保持头部端正',
+}
 const button = 'min-h-11 rounded-md border border-border px-4 py-2 text-sm font-medium disabled:opacity-50'
 const panel = 'space-y-3 rounded-lg border border-border bg-surface p-4'
 
@@ -31,6 +36,8 @@ export default function DoorAccess() {
   const [busy, setBusy] = useState(false)
   const [cardNo, setCardNo] = useState('')
   const [consent, setConsent] = useState(false)
+  const [candidate, setCandidate] = useState<{ userId: string; photo: Blob }>()
+  const checkedPhoto = candidate?.userId === userId ? candidate?.photo : undefined
   const [stream, setStream] = useState<MediaStream>()
   const [cameraBusy, setCameraBusy] = useState(false)
   const [cameraReady, setCameraReady] = useState(false)
@@ -100,11 +107,25 @@ export default function DoorAccess() {
     canvas.toBlob(photo => {
       if (!photo) { setError(t('无法拍摄照片')); return }
       const body = new FormData()
-      body.set('kind', 'face')
-      body.set('consent', 'true')
       body.set('photo', photo, 'face.jpg')
-      void action(() => request('/me/door-access/requests', { method: 'POST', userId, body }))
+      void action(async () => {
+        const check = await request<{ passed: boolean; reasons: string[] }>('/me/door-access/face-quality', { method: 'POST', userId, body })
+        if (!check.passed) throw new Error(check.reasons.map(reason => t(qualityLabels[reason] || '请重新拍摄人脸照片')).join('。'))
+        if (userId) setCandidate({ userId, photo })
+      })
     }, 'image/jpeg', 0.9)
+  }
+
+  function submitFace() {
+    if (!checkedPhoto || !consent) return
+    const body = new FormData()
+    body.set('kind', 'face')
+    body.set('consent', 'true')
+    body.set('photo', checkedPhoto, 'face.jpg')
+    void action(async () => {
+      await request('/me/door-access/requests', { method: 'POST', userId, body })
+      setCandidate(undefined)
+    })
   }
 
   function submitCard(event: FormEvent) {
@@ -151,15 +172,24 @@ export default function DoorAccess() {
           {!facePending && <>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" checked={consent} disabled={Boolean(stream)}
-                onChange={event => setConsent(event.target.checked)} />
+                onChange={event => { setConsent(event.target.checked); setCandidate(undefined) }} />
               {t('我单独同意 Fitbest 为门店通行处理本人人脸照片并向海康互联传输。')}
             </label>
             {stream ? <>
               <video ref={video} autoPlay muted playsInline className="max-h-72 w-full rounded-md bg-black"
                 onLoadedData={() => setCameraReady(true)} aria-label={t('实时相机预览')} />
               <div className="flex gap-2">
-                <button className={button} onClick={capture} disabled={!cameraReady || busy}>{t('拍摄并提交')}</button>
+                <button className={button} onClick={capture} disabled={!cameraReady || busy}>{t('拍摄并检查')}</button>
                 <button className={button} onClick={() => setStream(undefined)}>{t('关闭相机')}</button>
+              </div>
+            </> : checkedPhoto ? <>
+              <p role="status" className="text-sm">{t('照片质量检查通过')}</p>
+              <div className="flex gap-2">
+                <button className={button} disabled={busy} onClick={submitFace}>{t('提交人脸申请')}</button>
+                <button className={button} disabled={busy || cameraBusy} onClick={() => {
+                  setCandidate(undefined)
+                  void startCamera()
+                }}>{t('重新拍摄')}</button>
               </div>
             </> : <button className={button} onClick={() => void startCamera()} disabled={!consent || busy || cameraBusy}>
               {t('打开相机')}

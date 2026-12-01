@@ -115,7 +115,7 @@ class DoorAccessPhotos {
         if (secret.length() < 32) throw new BizException(503, "门禁照片服务尚未配置");
     }
 
-    private static byte[] normalize(byte[] bytes) {
+    static byte[] normalize(byte[] bytes) {
         if (bytes.length == 0 || bytes.length > MAX_CAMERA_BYTES) throw BizException.badRequest("请选择 5MB 以内的人脸照片");
         try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             var readers = ImageIO.getImageReaders(stream);

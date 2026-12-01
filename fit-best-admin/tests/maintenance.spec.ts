@@ -208,6 +208,53 @@ test('门禁管理员审批卡号并向指定门店提交授权', async ({ page 
   await expect(page.getByRole('button', { name: '撤销本店授权' })).toBeVisible()
 })
 
+test('门禁门点直接控门并可查询海康通行记录', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  const device = { id: 'device-1', gym_id: 'gym-1', gym_name: '试点门店', name: '训练区设备',
+    serial: 'TEST-1', enabled: true, managed: true, team_active: true }
+  const point = { id: 'point-2', door_no: 2, channel_no: 1, name: '训练区入口', enabled: true }
+  const commands: string[] = []
+  await page.route('**/admin/door-access/**', route => {
+    const url = new URL(route.request().url())
+    const endpoint = url.pathname.split('/door-access/')[1]
+    if (endpoint === 'operations/devices') return route.fulfill({ json: [device] })
+    if (endpoint === 'operations/permissions') return route.fulfill({ json: { canControl: true } })
+    if (endpoint === 'operations/devices/device-1/points') return route.fulfill({ json: [point] })
+    if (endpoint === 'operations/devices/device-1/points/point-2/control') {
+      commands.push(route.request().postDataJSON().command)
+      return route.fulfill({ json: { status: 'accepted', reference: 'TRACE-TEST' } })
+    }
+    if (endpoint === 'operations/passages') {
+      expect(url.searchParams.get('deviceId')).toBe(device.id)
+      expect(url.searchParams.get('pointId')).toBe(point.id)
+      return route.fulfill({ json: { count: 1, items: [
+        { id: 'passage-1', time: '2026-12-01 09:30:00', point: point.name, person: '••••1234', method: '刷卡', result: '认证成功' },
+      ] } })
+    }
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/fit-best/door-access?view=devices')
+  await page.getByRole('button', { name: '查看门点' }).click()
+  for (const label of ['开门', '关门（恢复受控）', '常开', '常关']) {
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await expect(page.getByText(/海康已接收 · TRACE-TEST/)).toBeVisible()
+  }
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(commands).toEqual(['open', 'close', 'alwaysOpen', 'alwaysClose'])
+
+  await page.getByRole('button', { name: '门禁日志', exact: true }).click()
+  await page.getByRole('combobox', { name: '日志设备' }).click()
+  await page.getByText('试点门店 · 训练区设备', { exact: true }).click()
+  await page.getByRole('combobox', { name: '日志门点' }).click()
+  await page.getByText('训练区入口', { exact: true }).click()
+  await page.getByLabel('开始时间').fill('2026-12-01T00:00')
+  await page.getByLabel('结束时间').fill('2026-12-01T12:00')
+  await page.getByRole('button', { name: '查询日志' }).click()
+  await expect(page.getByRole('row').filter({ hasText: '••••1234' })).toContainText('刷卡')
+})
+
+
 test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏好', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   const config: MachineNavigationConfig = {

@@ -31,8 +31,10 @@ public class DoorAccessService {
         """;
     static final String GRANT = """
         SELECT g.id, g.gym_id, s.name AS gym_name, s.org_id, u.nickname, g.allowed, g.state,
+               g.device_id, d.name AS device_name,
                g.expires_at, g.face_state, g.card_state, g.failure
         FROM door_access_grants g JOIN gyms s ON s.id = g.gym_id JOIN users u ON u.id=g.user_id
+        LEFT JOIN door_access_devices d ON d.id=g.device_id
         """;
     static final String RESET = """
         revision = g.revision + 1, failure = NULL, attempts = 0, next_attempt = now()
@@ -141,10 +143,17 @@ public class DoorAccessService {
         UUID user = findUser(phone);
         var row = first("SELECT nickname FROM users WHERE id = ?", user);
         UUID org = (UUID) gym.get("org_id");
+        var credentials = first("""
+            SELECT m.face_id IS NOT NULL AS face_bound,
+                CASE WHEN r.card_no IS NOT NULL THEN '••••' || right(r.card_no,4) END AS card_hint
+            FROM door_access_members m LEFT JOIN door_access_requests r ON r.id=m.card_id
+            WHERE m.org_id=? AND m.user_id=?
+            """, org, user);
         record(admin, org, gymId, "door.lookup", user, Map.of());
         return Map.of("userId", user, "nickname", row.get("nickname"), "phoneHint",
             phone.substring(0, 3) + "****" + phone.substring(7),
-            "requests", requests(user, org, false), "grants", grants(admin, user));
+            "requests", requests(user, org, false), "grants", grants(admin, user),
+            "credentials", credentials == null ? Map.of("face_bound", false) : credentials);
     }
 
     private List<Map<String, Object>> requests(UUID user, UUID org, boolean mine) {
@@ -165,6 +174,11 @@ public class DoorAccessService {
             .map(row -> {
                 var result = new LinkedHashMap<>(row);
                 result.put("configured", cloud.configured((UUID) row.get("id"), (UUID) row.get("org_id")));
+                result.put("devices", db.queryForList("""
+                    SELECT d.id,d.name FROM door_access_devices d
+                    JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+                    WHERE d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed ORDER BY d.name
+                    """, row.get("id"), row.get("org_id")));
                 return (Map<String, Object>) result;
             }).toList();
     }
@@ -179,15 +193,41 @@ public class DoorAccessService {
     }
 
     @Transactional
-    public void authorize(JwtCodec.AdminPayload admin, UUID user, List<UUID> gymIds,
+    public void authorize(JwtCodec.AdminPayload admin, UUID user, List<UUID> gymIds, List<UUID> deviceIds,
                           UUID faceId, UUID cardId, LocalDate endDate) {
         requireOperator(admin);
         lockUser(user);
         if (phone(user) == null) throw badRequest("该账号尚未绑定已验证手机号");
-        if (gymIds == null || gymIds.isEmpty() || gymIds.size() > 30 || gymIds.stream().anyMatch(Objects::isNull)) {
+        boolean explicitDevices = deviceIds != null && !deviceIds.isEmpty();
+        if (explicitDevices && (deviceIds.size() > 30 || deviceIds.stream().anyMatch(Objects::isNull))) {
+            throw badRequest("请选择有效的门禁设备");
+        }
+        if (!explicitDevices && (gymIds == null || gymIds.isEmpty() || gymIds.size() > 30 || gymIds.stream().anyMatch(Objects::isNull))) {
             throw badRequest("请选择授权门店");
         }
-        var selected = gymIds.stream().distinct().map(id -> gym(admin, id)).toList();
+        List<Map<String, Object>> selected;
+        if (explicitDevices) {
+            selected = deviceIds.stream().distinct().map(id -> {
+                var device = first("SELECT id,gym_id,serial FROM door_access_devices WHERE id=? AND enabled AND managed", id);
+                if (device == null) throw notFound("设备不存在或未启用");
+                var target = gym(admin, (UUID) device.get("gym_id"));
+                try {
+                    cloud.site((UUID) target.get("id"), (UUID) target.get("org_id"), id, device.get("serial").toString());
+                } catch (IllegalStateException e) {
+                    throw conflict("设备尚未关联有权限的海康团队");
+                }
+                target.put("device_id", id);
+                target.put("serial", device.get("serial"));
+                return target;
+            }).toList();
+        } else {
+            selected = gymIds.stream().distinct().map(id -> gym(admin, id)).toList();
+            for (var gym : selected) {
+                if (first("SELECT id FROM door_access_devices WHERE gym_id=? AND enabled AND managed LIMIT 1", gym.get("id")) != null) {
+                    throw badRequest("请选择具体门禁设备");
+                }
+            }
+        }
         UUID org = (UUID) selected.get(0).get("org_id");
         if (selected.stream().anyMatch(g -> !org.equals(g.get("org_id")))) throw badRequest("请按组织分别授权");
         if (selected.stream().anyMatch(g -> !"active".equals(g.get("status")) || !cloud.configured((UUID) g.get("id"), org))) {
@@ -204,10 +244,15 @@ public class DoorAccessService {
         if (faceRequest == null && cardRequest == null) throw badRequest("请至少选择一项已审核凭证");
         if (!Objects.equals(oldFace, face) || !Objects.equals(oldCard, card)) {
             var existing = db.queryForList("""
-                SELECT g.gym_id FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
+                SELECT g.gym_id,g.device_id,g.remote_device FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
                 WHERE g.user_id=? AND s.org_id=? AND g.allowed
-                """, UUID.class, user, org);
-            if (!gymIds.containsAll(existing)) throw conflict("凭证变更需明确选择同组织内所有已授权门店");
+                """, user, org);
+            if (existing.stream().anyMatch(row -> selected.stream().noneMatch(target ->
+                row.get("gym_id").equals(target.get("id")) &&
+                (Objects.equals(row.get("device_id"), target.get("device_id"))
+                 || (row.get("device_id") == null && Objects.equals(row.get("remote_device"), target.get("serial"))))))) {
+                throw conflict("凭证变更需明确选择同组织内所有已授权设备");
+            }
             if (existing.size() > 1) requireOrgOperator(admin, org);
             if (faceRequest != null && !Objects.equals(face, oldFace) && !Boolean.TRUE.equals(faceRequest.get("has_photo"))) {
                 throw conflict("人脸原图已清理，请重新采集");
@@ -220,17 +265,23 @@ public class DoorAccessService {
         db.update("UPDATE door_access_members SET face_id=?,card_id=? WHERE org_id=? AND user_id=?", face, card, org, user);
         for (var gym : selected) {
             UUID gymId = (UUID) gym.get("id");
+            UUID deviceId = (UUID) gym.get("device_id");
+            if (deviceId != null) db.update("""
+                UPDATE door_access_grants old SET device_id=? WHERE old.user_id=? AND old.gym_id=?
+                    AND old.device_id IS NULL AND old.remote_device=?
+                    AND NOT EXISTS (SELECT 1 FROM door_access_grants g WHERE g.user_id=old.user_id AND g.gym_id=old.gym_id AND g.device_id=?)
+                """, deviceId, user, gymId, gym.get("serial"), deviceId);
             var expiresAt = endDate == null ? null : endDate.plusDays(1)
                 .atStartOfDay(ZoneId.of(gym.get("timezone").toString())).toOffsetDateTime();
             if (expiresAt != null && !expiresAt.isAfter(OffsetDateTime.now())) throw badRequest("结束日期不能早于今天");
             db.update("""
-                INSERT INTO door_access_grants AS g(id,user_id,gym_id,allowed,expires_at,face_state,card_state)
-                VALUES (?,?,?,true,?,?,?)
-                ON CONFLICT (user_id,gym_id) DO UPDATE SET allowed=true, expires_at=excluded.expires_at,
+                INSERT INTO door_access_grants AS g(id,user_id,gym_id,device_id,allowed,expires_at,face_state,card_state)
+                VALUES (?,?,?,?,true,?,?,?)
+                ON CONFLICT ON CONSTRAINT door_access_grant_target DO UPDATE SET allowed=true, expires_at=excluded.expires_at,
                     state='queued', face_state=excluded.face_state, card_state=excluded.card_state,
-                """ + RESET, UUID.randomUUID(), user, gymId, expiresAt,
+                """ + RESET, UUID.randomUUID(), user, gymId, deviceId, expiresAt,
                 face == null ? null : "queued", card == null ? null : "queued");
-            record(admin, org, gymId, "door.authorize", user, Map.of());
+            record(admin, org, gymId, "door.authorize", user, deviceId == null ? Map.of() : Map.of("deviceId", deviceId));
         }
     }
 
@@ -268,7 +319,7 @@ public class DoorAccessService {
         var member = first("SELECT remote_person FROM door_access_members WHERE org_id=? AND user_id=? FOR UPDATE", org, user);
         if (member.get("remote_person") != null) throw conflict("当前账号已关联海康人员");
         try {
-            var site = cloud.site(gymId, org);
+            var site = cloud.organizationSite(gymId, org);
             db.update("UPDATE door_access_members SET remote_team=?,remote_person=? WHERE org_id=? AND user_id=?",
                 site.authTeamNo(), cloud.confirmPerson(site, phone, person), org, user);
         } catch (DoorAccessCloud.Failure | IllegalStateException e) {

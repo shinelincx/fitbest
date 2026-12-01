@@ -41,17 +41,28 @@ public class DoorAccessController {
     private final DoorAccessService access;
     private final DoorAccessPhotos photos;
     private final StringRedisTemplate redis;
+    private final DoorFaceQuality quality;
 
-    DoorAccessController(DoorAccessService access, DoorAccessPhotos photos, StringRedisTemplate redis) {
+    DoorAccessController(DoorAccessService access, DoorAccessPhotos photos, StringRedisTemplate redis, DoorFaceQuality quality) {
         this.access = access;
         this.photos = photos;
         this.redis = redis;
+        this.quality = quality;
     }
 
     @Authed
     @GetMapping("/me/door-access")
     public ResponseEntity<Map<String, Object>> mine(@CurrentUser UUID user) {
         return privateResponse(access.mine(user));
+    }
+
+    @Authed
+    @PostMapping(value = "/me/door-access/face-quality", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<DoorFaceQuality.Result> faceQuality(@CurrentUser UUID user, @RequestParam MultipartFile photo) throws IOException {
+        if (access.phone(user) == null) throw BizException.badRequest("请先绑定已验证手机号");
+        Long count = redis.execute(LOOKUP_LIMIT, List.of("fitbest:door:quality:" + user));
+        if (count == null || count > 10) throw new BizException(429, "检查过于频繁，请稍后再试");
+        return privateResponse(quality.assess(photo.getBytes()));
     }
 
     @Authed
@@ -135,12 +146,12 @@ public class DoorAccessController {
         return privateResponse(access.grants(admin, null));
     }
 
-    public record Authorization(UUID userId, List<UUID> gymIds, UUID faceId, UUID cardId, LocalDate endDate) {}
+    public record Authorization(UUID userId, List<UUID> gymIds, List<UUID> deviceIds, UUID faceId, UUID cardId, LocalDate endDate) {}
 
     @AuthedAdmin
     @PostMapping("/admin/door-access/grants")
     public void authorize(@CurrentAdmin AdminPayload admin, @RequestBody Authorization input) {
-        access.authorize(admin, input.userId(), input.gymIds(), input.faceId(), input.cardId(), input.endDate());
+        access.authorize(admin, input.userId(), input.gymIds(), input.deviceIds(), input.faceId(), input.cardId(), input.endDate());
     }
 
     @AuthedAdmin

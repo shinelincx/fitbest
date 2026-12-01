@@ -71,6 +71,7 @@ class DoorAccessPostgresTest {
         properties.add("FITBEST_HIKIOT_ENCRYPTED", () -> "true");
         properties.add("FITBEST_HIKIOT_APP_KEY", () -> "test-key");
         properties.add("FITBEST_HIKIOT_APP_SECRET", () -> Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()));
+        properties.add("FITBEST_HIKIOT_CONFIG_KEY", () -> Base64.getEncoder().encodeToString(new byte[32]));
         properties.add("FITBEST_HIKIOT_DEVELOPER_TOKEN", () -> "test-developer");
         properties.add("FITBEST_DOOR_ACCESS_PUBLIC_ORIGIN", () -> "https://door.example");
         properties.add("FITBEST_DOOR_ACCESS_PHOTO_KEY", () -> "local-test-key-not-for-production-00");
@@ -94,6 +95,9 @@ class DoorAccessPostgresTest {
         UUID user = UUID.randomUUID();
         UUID superAdmin = UUID.randomUUID();
         UUID otherAdmin = UUID.randomUUID();
+        UUID localAdmin = UUID.randomUUID();
+        UUID externalOrg = UUID.randomUUID();
+        UUID externalAdmin = UUID.randomUUID();
         try {
             db.update("INSERT INTO orgs(id,name,code) VALUES (?, '门禁测试', ?)", ORG, ORG.toString());
             db.update("INSERT INTO gyms(id,org_id,name,code) VALUES (?,?,'试点门店',?),(?,?,'其他门店',?)",
@@ -107,6 +111,17 @@ class DoorAccessPostgresTest {
                 UUID.randomUUID(), user, PHONE);
             var bytes = new ByteArrayOutputStream();
             ImageIO.write(new BufferedImage(128, 128, BufferedImage.TYPE_INT_RGB), "png", bytes);
+            var photo = new LinkedMultiValueMap<String, Object>();
+            photo.add("photo", new ByteArrayResource(bytes.toByteArray()) {
+                @Override public String getFilename() { return "empty-face.png"; }
+            });
+            var qualityHeaders = headers(token);
+            qualityHeaders.setContentType(MediaType.MULTIPART_FORM_DATA);
+            var quality = http.exchange("/api/v1/me/door-access/face-quality", HttpMethod.POST,
+                new HttpEntity<>(photo, qualityHeaders), String.class);
+            assertThat(quality.getStatusCode().value()).as("质量预检的响应体 %s", quality.getBody()).isEqualTo(200);
+            assertThat(quality.getBody()).contains("NO_FACE");
+            assertThat(db.queryForObject("SELECT count(*) FROM door_access_requests WHERE user_id=?", Integer.class, user)).isZero();
             assertThat(submit(token, "face", null, bytes.toByteArray(), false).getStatusCode().value()).isEqualTo(400);
             String face = receipt(submit(token, "face", null, bytes.toByteArray(), true));
             String card = receipt(submit(token, "card", "001234", null, false));
@@ -175,18 +190,95 @@ class DoorAccessPostgresTest {
             step(user);
             assertThat(state(user)).isEqualTo("revoked");
             assertThat(FAKE.credentials.values()).isEmpty();
+            String local = admin(localAdmin, "gym_admin", GYM, "13900000890");
+            db.update("INSERT INTO orgs(id,name,code) VALUES (?, '外部组织测试', ?)", externalOrg, externalOrg.toString());
+            String external = admin(externalAdmin, externalOrg, "org_admin", null, "13900000892");
+            verifyOperations(platform, local, other, external, localAdmin, grant);
         } finally {
             db.update("DELETE FROM door_access_grants WHERE user_id=?", user);
+            db.update("DELETE FROM door_access_activity WHERE org_id=?", ORG);
+            db.update("DELETE FROM door_access_points WHERE device_id IN (SELECT id FROM door_access_devices WHERE org_id=?)", ORG);
+            db.update("DELETE FROM door_access_devices WHERE org_id=?", ORG);
+            db.update("DELETE FROM door_access_teams WHERE org_id=?", ORG);
+            db.update("DELETE FROM door_access_application WHERE id=1");
+            db.update("DELETE FROM door_access_operators WHERE admin_id=?", localAdmin);
             db.update("DELETE FROM door_access_card_claims WHERE user_id=?", user);
             db.update("DELETE FROM door_access_members WHERE user_id=?", user);
             db.update("DELETE FROM door_access_requests WHERE user_id=?", user);
             db.update("DELETE FROM user_credentials WHERE user_id=?", user);
             db.update("DELETE FROM user_identities WHERE user_id=?", user);
-            db.update("DELETE FROM audit_logs WHERE admin_id IN (?,?)", superAdmin, otherAdmin);
-            db.update("DELETE FROM admin_users WHERE id IN (?,?)", superAdmin, otherAdmin);
+            db.update("DELETE FROM audit_logs WHERE admin_id IN (?,?,?)", superAdmin, otherAdmin, localAdmin);
+            db.update("DELETE FROM admin_users WHERE id IN (?,?,?,?)", superAdmin, otherAdmin, localAdmin, externalAdmin);
             db.update("DELETE FROM gyms WHERE id IN (?,?)", GYM, OTHER_GYM);
-            db.update("DELETE FROM orgs WHERE id=?", ORG);
+            db.update("DELETE FROM orgs WHERE id IN (?,?)", ORG, externalOrg);
             db.update("DELETE FROM users WHERE id=?", user);
+        }
+    }
+
+    private void verifyOperations(String platform, String local, String other, String external,
+                                  UUID localAdmin, UUID legacyGrant) throws IOException {
+        var root = "/api/v1/admin/door-access/operations";
+        String secret = Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded());
+        var app = call(HttpMethod.PUT, root + "/application", platform, Map.of(
+            "appKey", "test-key", "appSecret", secret, "developerToken", "test-developer", "encrypted", true, "enabled", true));
+        assertThat(app.getStatusCode().value()).as("保存应用的响应体 %s", app.getBody()).isEqualTo(200);
+        assertThat(call(HttpMethod.GET, root + "/application", platform, null).getBody()).contains("configured").doesNotContain(secret);
+        assertThat(call(HttpMethod.GET, root + "/application", local, null).getStatusCode().value()).isEqualTo(403);
+        assertThat(call(HttpMethod.PUT, root + "/teams/" + ORG, platform, Map.of(
+            "authTeamNo", "TEAM-TEST", "departmentNo", "DEPT-TEST", "enabled", true)).getStatusCode().value()).isEqualTo(200);
+        assertThat(db.queryForObject("""
+            SELECT d.serial FROM door_access_grants g JOIN door_access_devices d ON d.id=g.device_id WHERE g.id=?
+            """, String.class, legacyGrant)).isEqualTo("PILOT-TEST");
+        var inventory = call(HttpMethod.GET, root + "/teams/" + ORG + "/devices", platform, null);
+        assertThat(inventory.getStatusCode().value()).as("授权设备查询的响应体 %s", inventory.getBody()).isEqualTo(200);
+        assertThat(inventory.getBody()).contains("SECOND-TEST").doesNotContain("private-fixture");
+        String device = receipt(call(HttpMethod.POST, root + "/devices", platform, Map.of(
+            "gymId", GYM, "serial", "SECOND-TEST", "name", "训练区设备", "enabled", true, "managed", true)));
+        String point = receipt(call(HttpMethod.POST, root + "/devices/" + device + "/points", platform, Map.of(
+            "doorNo", 2, "channelNo", 1, "name", "训练区入口", "enabled", true)));
+        String control = root + "/devices/" + device + "/points/" + point + "/control";
+        assertThat(call(HttpMethod.POST, control, local, Map.of("command", "open")).getStatusCode().value()).isEqualTo(403);
+        assertThat(call(HttpMethod.POST, control, other, Map.of("command", "open")).getStatusCode().value()).isEqualTo(404);
+        assertThat(call(HttpMethod.GET, root + "/teams/" + ORG + "/devices", external, null).getStatusCode().value()).isEqualTo(403);
+        assertThat(call(HttpMethod.GET, root + "/devices/" + device + "/points", external, null).getStatusCode().value()).isEqualTo(404);
+        assertThat(call(HttpMethod.PUT, root + "/operators/" + localAdmin, platform, Map.of("granted", true))
+            .getStatusCode().value()).isEqualTo(200);
+        var result = call(HttpMethod.POST, control, local, Map.of("command", "alwaysClose"));
+        assertThat(result.getStatusCode().value()).as("控门的响应体 %s", result.getBody()).isEqualTo(200);
+        assertThat(result.getBody()).contains("accepted", "TRACE-MOCK");
+        assertThat(FAKE.control.get().path("deviceSerial").asText()).isEqualTo("SECOND-TEST");
+        assertThat(FAKE.control.get().path("payload").path("doorNo").asInt()).isEqualTo(2);
+        assertThat(call(HttpMethod.POST, control, local, Map.of("command", "open")).getBody()).contains("failed", "160101");
+        assertThat(call(HttpMethod.POST, control, local, Map.of("command", "close")).getBody()).contains("unknown", "160102");
+        var passages = call(HttpMethod.GET, root + "/passages?deviceId=" + device
+            + "&pointId=" + point + "&from=2026-11-30T00:00&to=2026-11-30T12:00", local, null);
+        assertThat(passages.getStatusCode().value()).as("通行查询的响应体 %s", passages.getBody()).isEqualTo(200);
+        assertThat(passages.getBody()).contains("刷卡", "9876").doesNotContain("person-9876", "private-fixture");
+        assertThat(call(HttpMethod.GET, root + "/activity?category=control&deviceId=" + device
+            + "&from=2020-01-01T00:00:00Z&to=2099-01-01T00:00:00Z", local, null)
+            .getBody()).contains("accepted", "alwaysClose", "failed", "unknown");
+        UUID secondUser = UUID.randomUUID();
+        try {
+            db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'按设备授权测试',now())", secondUser);
+            db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone','13900000891',now())",
+                UUID.randomUUID(), secondUser);
+            String card = receipt(submit(jwt.signAccess(secondUser.toString()), "card", "002343", null, false));
+            assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/requests/" + card + "/review",
+                platform, Map.of("approve", true)).getStatusCode().value()).isEqualTo(200);
+            assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/grants", platform,
+                Map.of("userId", secondUser, "gymIds", List.of(GYM), "cardId", card)).getStatusCode().value()).isEqualTo(400);
+            var grant = call(HttpMethod.POST, "/api/v1/admin/door-access/grants", platform,
+                Map.of("userId", secondUser, "deviceIds", List.of(device), "cardId", card));
+            assertThat(grant.getStatusCode().value()).as("按设备授权的响应体 %s", grant.getBody()).isEqualTo(200);
+            assertThat(db.queryForList("SELECT device_id FROM door_access_grants WHERE user_id=?", UUID.class, secondUser))
+                .containsExactly(UUID.fromString(device));
+        } finally {
+            db.update("DELETE FROM door_access_grants WHERE user_id=?", secondUser);
+            db.update("DELETE FROM door_access_card_claims WHERE user_id=?", secondUser);
+            db.update("DELETE FROM door_access_members WHERE user_id=?", secondUser);
+            db.update("DELETE FROM door_access_requests WHERE user_id=?", secondUser);
+            db.update("DELETE FROM user_identities WHERE user_id=?", secondUser);
+            db.update("DELETE FROM users WHERE id=?", secondUser);
         }
     }
 
@@ -201,9 +293,13 @@ class DoorAccessPostgresTest {
     }
 
     private String admin(UUID id, String role, UUID gym, String phone) {
+        return admin(id, ORG, role, gym, phone);
+    }
+
+    private String admin(UUID id, UUID org, String role, UUID gym, String phone) {
         db.update("INSERT INTO admin_users(id,org_id,gym_id,name,phone,password_hash,role) VALUES (?,?,?,'测试管理员',?,'test',?::\"AdminRole\")",
-            id, ORG, gym, phone, role);
-        return jwt.signAdmin(new AdminPayload(id.toString(), role, ORG.toString(), gym == null ? null : gym.toString(), 0));
+            id, org, gym, phone, role);
+        return jwt.signAdmin(new AdminPayload(id.toString(), role, org.toString(), gym == null ? null : gym.toString(), 0));
     }
 
     private ResponseEntity<String> submit(String token, String kind, String card, byte[] photo, boolean consent) {
@@ -247,6 +343,7 @@ class DoorAccessPostgresTest {
         final List<JsonNode> issues = new ArrayList<>();
         final AtomicBoolean offline = new AtomicBoolean();
         final AtomicReference<List<Map<String, Object>>> rows = new AtomicReference<>(List.of());
+        final AtomicReference<JsonNode> control = new AtomicReference<>();
         long nextKey = 1;
 
         FakeCloud() {
@@ -298,9 +395,26 @@ class DoorAccessPostgresTest {
                     yield "BATCH-" + issues.size();
                 }
                 case "/issue/v1/issuedJob/batchDetailPage" -> rows.get();
+                case "/device/v1/page" -> List.of(Map.of("deviceSerial","SECOND-TEST","name","训练区门禁",
+                    "status",1,"model","DS-K1T6QT-F72MW","ignored","private-fixture"));
+                case "/device/v1/info" -> Map.of("deviceSerial","SECOND-TEST","status",1,"model","DS-K1T6QT-F72MW");
+                case "/device/direct/v1/doorControl/remoteControlDoor" -> {
+                    control.set(body);
+                    yield Map.of("traceId","TRACE-MOCK");
+                }
+                case "/issue/v1/event/person/page" -> List.of(Map.of("deviceSerial","SECOND-TEST-2",
+                    "originId","1234567890123456789","resourceName","训练区入口","personNo","person-9876",
+                    "accessTypeMsg","刷卡","authResultMsg","成功","cardNo","private-fixture"));
                 default -> "unexpected";
             };
             int code = data.equals("unexpected") ? 400014 : path.endsWith("/manualIssue") && offline.get() ? 160101 : 0;
+            if (path.endsWith("/remoteControlDoor")) {
+                code = switch (body.path("payload").path("cmd").asText()) {
+                    case "open" -> 160101;
+                    case "close" -> 160102;
+                    default -> 0;
+                };
+            }
             Object encoded = encrypted ? rsa(true, json.writeValueAsString(data)) : data;
             byte[] response = json.writeValueAsBytes(Map.of("code", code, "msg", "local fixture", "data", encoded));
             exchange.getResponseHeaders().set("Content-Type", "application/json");

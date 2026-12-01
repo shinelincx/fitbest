@@ -30,6 +30,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -54,10 +55,14 @@ class DoorAccessCloud {
     private final String developerToken;
     private final boolean encrypted;
     private final Map<UUID, Site> sites;
+    private final JdbcTemplate db;
+    private final DoorAccessSettings settings;
     private final Map<String, Token> teams = new HashMap<>();
     private Token app;
+    private UUID revision;
+    private DoorAccessSettings.Credentials current;
 
-    DoorAccessCloud(ObjectMapper json,
+    DoorAccessCloud(ObjectMapper json, JdbcTemplate db, DoorAccessSettings settings,
                     @Value("${FITBEST_DOOR_ACCESS_ENABLED:false}") boolean enabled,
                     @Value("${FITBEST_DOOR_ACCESS_SITES:}") String sitesJson,
                     @Value("${FITBEST_HIKIOT_API_BASE:https://open-api.hikiot.com}") String base,
@@ -66,6 +71,8 @@ class DoorAccessCloud {
                     @Value("${FITBEST_HIKIOT_DEVELOPER_TOKEN:}") String developerToken,
                     @Value("${FITBEST_HIKIOT_ENCRYPTED:true}") boolean encrypted) throws IOException {
         this.json = json;
+        this.db = db;
+        this.settings = settings;
         this.enabled = enabled;
         this.base = base.replaceAll("/+$", "");
         this.key = key;
@@ -91,17 +98,90 @@ class DoorAccessCloud {
     }
 
     boolean enabled() {
+        var configured = settings.application();
+        if (configured != null) return configured.enabled();
         return enabled && !key.isBlank() && !secret.isBlank() && !developerToken.isBlank();
     }
 
     boolean configured(UUID gym, UUID org) {
+        if (!bound(gym, org, null).isEmpty()) return true;
+        if (teamRecorded(org)) return false;
         Site site = sites.get(gym);
         return site != null && site.managed() && org.equals(site.orgId());
     }
 
     Site site(UUID gym, UUID org) {
-        if (!configured(gym, org)) throw new IllegalStateException("试点设备的授权归属未配置");
-        return sites.get(gym);
+        return site(gym, org, null, null);
+    }
+
+    Site site(UUID gym, UUID org, UUID device, String previousSerial) {
+        var bound = bound(gym, org, device);
+        Site legacy = device == null ? sites.get(gym) : null;
+        if (legacy != null && (!legacy.managed() || !org.equals(legacy.orgId()))) legacy = null;
+        String targetSerial = previousSerial != null ? previousSerial : legacy == null ? null : legacy.deviceSerial();
+        if (targetSerial != null) bound = bound.stream().filter(site -> targetSerial.equals(site.deviceSerial())).toList();
+        if (bound.size() == 1) return bound.get(0);
+        if (legacy != null && legacy.deviceSerial().equals(targetSerial) && !teamRecorded(org)) return legacy;
+        throw new IllegalStateException("请选择已配置且启用的门禁设备");
+    }
+
+    private List<Site> bound(UUID gym, UUID org, UUID device) {
+        return db.query("""
+            SELECT t.auth_team_no,t.department_no,d.serial FROM door_access_devices d
+            JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no
+            WHERE d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed AND t.enabled
+              AND (?::uuid IS NULL OR d.id=?)
+            """, (rs, row) -> new Site(org, rs.getString(1), rs.getString(2), rs.getString(3), true),
+            gym, org, device, device);
+    }
+
+    private boolean teamRecorded(UUID org) {
+        return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS (SELECT 1 FROM door_access_teams WHERE org_id=?)",
+            Boolean.class, org));
+    }
+
+    Map<UUID, Site> legacySites(UUID org) {
+        return sites.entrySet().stream().filter(entry -> org.equals(entry.getValue().orgId()) && entry.getValue().managed())
+            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    Site organizationSite(UUID gym, UUID org) {
+        return bound(gym, org, null).stream().findFirst().orElseGet(() -> site(gym, org));
+    }
+
+    boolean compatibleAppKey(String candidate) {
+        if (candidate == null || candidate.isBlank()) return true;
+        var stored = settings.application();
+        String existing = stored == null ? key : stored.credentials().appKey();
+        return existing.isBlank() || candidate.strip().equals(existing);
+    }
+
+    synchronized void verifyTeam(String team) {
+        useSettings();
+        teams.remove(team);
+        getTeam(team);
+    }
+
+    JsonNode devices(String team, int page) {
+        return business(new Site(null, team, null, null, false), "GET", "/device/v1/page", Map.of("page", page, "size", 50));
+    }
+
+    JsonNode deviceInfo(String team, String serial) {
+        return business(new Site(null, team, null, null, false), "GET", "/device/v1/info", Map.of("deviceSerial", serial))
+            .path("data");
+    }
+
+    String control(String team, String serial, int door, int channel, String command, String controlType) {
+        var payload = new java.util.LinkedHashMap<String, Object>(Map.of("cmd", command, "doorNo", door, "channelNo", channel));
+        if (controlType != null) payload.put("controlType", controlType);
+        return requireId(business(new Site(null, team, null, null, false), "POST",
+            "/device/direct/v1/doorControl/remoteControlDoor", Map.of("deviceSerial", serial, "payload", payload))
+            .path("data").path("traceId"));
+    }
+
+    JsonNode events(String team, List<String> serials, String from, String to, int page) {
+        return business(new Site(null, team, null, null, false), "POST", "/issue/v1/event/person/page",
+            Map.of("deviceSerials", serials, "startDate", from, "endDate", to, "page", page, "size", 20));
     }
 
     String person(Site site, UUID user, String name, String phone) {
@@ -225,12 +305,28 @@ class DoorAccessCloud {
     }
 
     private synchronized JsonNode business(Site site, String method, String path, Map<String, ?> fields) {
-        return call(method, path, fields, getApp().access(), getTeam(site.authTeamNo()), encrypted);
+        useSettings();
+        return call(method, path, fields, getApp().access(), getTeam(site.authTeamNo()), current.encrypted());
+    }
+
+    private void useSettings() {
+        var stored = settings.application();
+        if (stored != null && !stored.enabled()) throw new IllegalStateException("海康应用已停用");
+        UUID desiredRevision = stored == null ? null : stored.revision();
+        if (current == null || !java.util.Objects.equals(revision, desiredRevision)) {
+            app = null;
+            teams.clear();
+            revision = desiredRevision;
+            current = stored == null ? new DoorAccessSettings.Credentials(key, secret, developerToken, encrypted) : stored.credentials();
+        }
+        if (current.appKey().isBlank() || current.appSecret().isBlank() || current.developerToken().isBlank()) {
+            throw new IllegalStateException("海康应用配置未完成");
+        }
     }
 
     private Token getApp() {
         if (app == null || !app.valid()) {
-            var data = call("POST", "/auth/exchangeAppToken", Map.of("appKey", key, "appSecret", secret),
+            var data = call("POST", "/auth/exchangeAppToken", Map.of("appKey", current.appKey(), "appSecret", current.appSecret()),
                 null, null, false).path("data");
             app = token(data, "appAccessToken", "refreshAppToken", Duration.ofHours(1));
         }
@@ -246,7 +342,7 @@ class DoorAccessCloud {
                 path = "/auth/third/saas/refreshSaasAccessToken";
                 fields = Map.of("authTeamNo", team, "saasAccessToken", token.access(), "refreshSaasAccessToken", token.refresh());
             }
-            var data = call("POST", path, fields, getApp().access(), developerToken, encrypted).path("data");
+            var data = call("POST", path, fields, getApp().access(), current.developerToken(), current.encrypted()).path("data");
             token = token(data, "saasAccessToken", "refreshSaasAccessToken", Duration.ofDays(1));
             teams.put(team, token);
         }
@@ -296,7 +392,7 @@ class DoorAccessCloud {
 
     private String rsa(boolean encrypt, String value) throws GeneralSecurityException {
         var pk = (RSAPrivateKey) KeyFactory.getInstance("RSA")
-            .generatePrivate(new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(secret)));
+            .generatePrivate(new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(current.appSecret())));
         int modulusBytes = (pk.getModulus().bitLength() + 7) / 8;
         var cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
         cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, pk);

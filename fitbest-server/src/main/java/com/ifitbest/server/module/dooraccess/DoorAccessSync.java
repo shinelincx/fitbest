@@ -59,6 +59,16 @@ class DoorAccessSync {
             } catch (IllegalStateException e) {
                 retry(grantId, grant, e.getMessage());
             }
+            var after = access.first("SELECT state,batch_no FROM door_access_grants WHERE id=?", grantId);
+            if (after != null && (!Objects.equals(after.get("state"), grant.get("state"))
+                    || !Objects.equals(after.get("batch_no"), grant.get("batch_no")))) {
+                db.update("""
+                    INSERT INTO door_access_activity(id,org_id,gym_id,device_id,user_id,category,action,outcome,reference,target)
+                    VALUES (?,?,?,?,?,'delivery',?,?,?,?)
+                    """, UUID.randomUUID(), org, gym, grant.get("device_id"), user,
+                    Boolean.TRUE.equals(grant.get("allowed")) ? "grant" : "revoke", after.get("state"),
+                    after.get("batch_no") != null ? after.get("batch_no") : grant.get("batch_no"), grantId.toString());
+            }
         });
     }
 
@@ -90,7 +100,7 @@ class DoorAccessSync {
 
     private void process(UUID id, UUID user, UUID gym, UUID org, Map<String, Object> grant, Map<String, Object> member) {
         if (member == null) throw new IllegalStateException("门禁账号映射不存在");
-        var site = cloud.site(gym, org);
+        var site = cloud.site(gym, org, (UUID) grant.get("device_id"), (String) grant.get("remote_device"));
         if (member.get("remote_team") != null && !site.authTeamNo().equals(member.get("remote_team"))) {
             throw new IllegalStateException("海康团队映射已变更，需先处理历史授权");
         }

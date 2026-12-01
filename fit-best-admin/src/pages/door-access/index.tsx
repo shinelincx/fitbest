@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button, Card, Checkbox, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd'
+import { useSearchParams } from 'react-router-dom'
 import http from '@/api/http'
 import { useAdminStore } from '@/store/admin'
+import { DoorDevices, DoorLogs, HikConfiguration } from './Operations'
 
 const path = '/admin/door-access'
 type Kind = 'face' | 'card'
 type Application = { id: string; kind: Kind; card_no?: string; card_hint: string | null; nickname?: string; created_at: string }
-type Gym = { id: string; name: string; org_id: string; configured: boolean }
+type Gym = { id: string; name: string; org_id: string; configured: boolean; devices?: { id: string; name: string }[] }
 type Grant = {
-  id: string; gym_name: string; nickname: string; allowed: boolean; state: string
+  id: string; gym_name: string; nickname: string; allowed: boolean; state: string; device_name?: string
   expires_at: string | null; face_state: string | null; card_state: string | null; failure: string | null
 }
 type Account = { userId: string; nickname: string; phoneHint: string; requests: Application[] }
@@ -30,6 +32,7 @@ export default function DoorAccess() {
   const [phone, setPhone] = useState('')
   const [account, setAccount] = useState<Account>()
   const [selected, setSelected] = useState<string[]>([])
+  const [deviceIds, setDeviceIds] = useState<string[]>([])
   const [faceId, setFaceId] = useState<string>()
   const [cardId, setCardId] = useState<string>()
   const [endDate, setEndDate] = useState('')
@@ -44,6 +47,20 @@ export default function DoorAccess() {
   const [confirm, setConfirm] = useState<{ title: string; run: () => Promise<unknown> }>()
   const org = gyms.find(item => item.id === gym)?.org_id
   const canRemove = role === 'super' || role === 'org_admin'
+  const [viewParams, setViewParams] = useSearchParams()
+  const currentView = viewParams.get('view')
+  const operationView = currentView === 'devices' || currentView === 'logs' || (currentView === 'hik' && canRemove)
+  const targetGyms = gyms.filter(item => selected.includes(item.id))
+  const targetDevices = targetGyms.flatMap(item =>
+    (item.devices ?? []).map(device => ({ value: device.id, label: `${item.name} · ${device.name}` })))
+  const mixedTargets = targetDevices.length > 0 && targetGyms.some(item => !item.devices?.length)
+
+  function showView(view?: string) {
+    const next = new URLSearchParams(viewParams)
+    if (view) next.set('view', view)
+    else next.delete('view')
+    setViewParams(next, { preventScrollReset: true })
+  }
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     const [available, records, applications] = await Promise.all([
@@ -83,6 +100,7 @@ export default function DoorAccess() {
   function clearAccount() {
     setAccount(undefined)
     setSelected([])
+    setDeviceIds([])
     setFaceId(undefined)
     setCardId(undefined)
     setPhoto(undefined)
@@ -95,6 +113,7 @@ export default function DoorAccess() {
     const result = await http.post<Account>(`${path}/lookup`, { gymId: gym, phone })
     setAccount(result)
     setSelected(gyms.find(item => item.id === gym)?.configured ? [gym] : [])
+    setDeviceIds([])
   }
 
   function submitEnrollment(event: FormEvent<HTMLFormElement>) {
@@ -132,6 +151,16 @@ export default function DoorAccess() {
 
   return (
     <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
+      <Space wrap>
+        {operationView && <Button onClick={() => showView()}>人员和授权</Button>}
+        {canRemove && <Button type={currentView === 'hik' ? 'primary' : 'default'} onClick={() => showView('hik')}>海康授权</Button>}
+        <Button type={currentView === 'devices' ? 'primary' : 'default'} onClick={() => showView('devices')}>门禁设备</Button>
+        <Button type={currentView === 'logs' ? 'primary' : 'default'} onClick={() => showView('logs')}>门禁日志</Button>
+      </Space>
+      {operationView ? (
+        currentView === 'hik' ? <HikConfiguration />
+          : currentView === 'devices' ? <DoorDevices gyms={gyms} /> : <DoorLogs />
+      ) : <>
       <div className="admin-actions">
         <Button loading={busy} onClick={() => void run(() => Promise.resolve(), '已刷新')}>刷新状态</Button>
       </div>
@@ -180,15 +209,20 @@ export default function DoorAccess() {
             <form onSubmit={event => {
               event.preventDefault()
               void run(() => http.post(`${path}/grants`, {
-                userId: account.userId, gymIds: selected, faceId, cardId, endDate: endDate || undefined,
-              }), '已提交门店授权，等待设备确认')
+                userId: account.userId, gymIds: selected, deviceIds, faceId, cardId, endDate: endDate || undefined,
+              }), deviceIds.length ? '已提交设备授权，等待海康确认' : '已提交门店授权，等待设备确认')
             }}>
               <Space wrap>
                 <label htmlFor="door-target">授权门店</label>
                 <Select id="door-target" aria-label="授权门店" style={{ minWidth: 200 }} mode="multiple" value={selected}
                   options={gyms.filter(item => item.org_id === org).map(item => ({
                     value: item.id, label: item.configured ? item.name : `${item.name}（设备未配置）`, disabled: !item.configured,
-                  }))} onChange={setSelected} disabled={busy} />
+                  }))} onChange={ids => { setSelected(ids); setDeviceIds([]) }} disabled={busy} />
+                {targetDevices.length > 0 && <>
+                  <label htmlFor="door-target-devices">下发设备</label>
+                  <Select id="door-target-devices" aria-label="下发设备" mode="multiple" value={deviceIds} style={{ minWidth: 200 }}
+                    options={targetDevices} onChange={setDeviceIds} disabled={busy} />
+                </>}
                 <label htmlFor="door-face">人脸</label>
                 <Select id="door-face" aria-label="人脸凭证" style={{ minWidth: 160 }} value={faceId}
                   allowClear placeholder="沿用已有凭证" options={approved('face')} onChange={setFaceId} disabled={busy} />
@@ -197,7 +231,9 @@ export default function DoorAccess() {
                   allowClear placeholder="沿用已有凭证" options={approved('card')} onChange={setCardId} disabled={busy} />
                 <label htmlFor="door-end">结束日期（留空长期有效）</label>
                 <Input id="door-end" type="date" value={endDate} disabled={busy} onChange={event => setEndDate(event.target.value)} />
-                <Button htmlType="submit" type="primary" loading={busy} disabled={!selected.length}>下发门禁</Button>
+                <Button htmlType="submit" type="primary" loading={busy}
+                  disabled={!selected.length || mixedTargets || (targetDevices.length > 0 && !deviceIds.length)}>下发门禁</Button>
+                {mixedTargets && <Typography.Text type="secondary">已绑定设备和既有门店设备请分次下发</Typography.Text>}
               </Space>
             </form>
             <form onSubmit={submitEnrollment}>
@@ -250,14 +286,15 @@ export default function DoorAccess() {
           locale={{ emptyText: '暂无门店授权' }} columns={[
             { title: '账号', dataIndex: 'nickname' },
             { title: '门店', dataIndex: 'gym_name' },
+            { title: '设备', render: (_, item) => item.device_name || '既有门店设备' },
             { title: '结果', render: (_, item) => <><Tag>{label(item.state)}</Tag>{item.failure && <div>{item.failure}</div>}</> },
             { title: '人脸', render: (_, item) => label(item.face_state) },
             { title: '门禁卡', render: (_, item) => label(item.card_state) },
             { title: '截止', render: (_, item) => item.expires_at ? new Date(item.expires_at).toLocaleString() : '长期' },
             { title: '操作', render: (_, item) => item.allowed && <Button danger disabled={busy} onClick={() => setConfirm({
-              title: `撤销 ${item.nickname} 在 ${item.gym_name} 的通行权限？`,
+              title: `撤销 ${item.nickname} 在 ${item.gym_name}${item.device_name ? ` · ${item.device_name}` : ''} 的通行权限？`,
               run: () => http.delete(`${path}/grants/${item.id}`),
-            })}>撤销本店授权</Button> },
+            })}>{item.device_name ? '撤销设备授权' : '撤销本店授权'}</Button> },
           ]} />
       </Card>
       <Modal title="审核人脸照片" open={Boolean(preview)} onCancel={() => setPreview('')} footer={null}>
@@ -266,6 +303,7 @@ export default function DoorAccess() {
       <Modal title={confirm?.title} open={Boolean(confirm)} onCancel={() => setConfirm(undefined)}
         okText="确认" cancelText="取消" confirmLoading={busy}
         onOk={async () => { if (confirm && await run(confirm.run, '操作已提交')) setConfirm(undefined) }} />
+      </>}
     </Space>
   )
 }
