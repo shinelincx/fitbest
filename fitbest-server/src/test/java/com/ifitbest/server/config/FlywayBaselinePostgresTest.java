@@ -142,6 +142,50 @@ class FlywayBaselinePostgresTest {
     }
 
     @Test
+    void archivesRetiredCourseSnapshotsWithoutChangingActiveVideoOrMedia() throws Exception {
+        String schema = testSchema();
+        try {
+            prepareLegacy(schema, "20.4");
+            try (var connection = DriverManager.getConnection(url, user, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("set search_path to " + schema);
+                statement.executeUpdate("""
+                    insert into equipment_media(id, content_type, byte_count, ready)
+                    values ('10000000-0000-0000-0000-000000000003','video/mp4',32,true)
+                    """);
+                statement.executeUpdate("""
+                    update equipment_catalog set entries = '[
+                      {"id":"10000000-0000-0000-0000-000000000001","kind":"VOD","revision":3,
+                       "draft":{"title":"点播"},"published":{"mediaId":"10000000-0000-0000-0000-000000000003"}},
+                      {"id":"10000000-0000-0000-0000-000000000002","kind":"COURSE","revision":5,
+                       "draft":{"title":"原课程草稿"},"published":{"title":"已发布课程","mediaId":"10000000-0000-0000-0000-000000000003"}}
+                    ]' where id = 1
+                    """);
+                prepareLegacy(schema, "20.5");
+                try (var actual = statement.executeQuery("""
+                    select jsonb_array_length(catalog.entries), entries #>> '{0,published,mediaId}',
+                           archive.entry #>> '{draft,title}', archive.entry #>> '{published,title}',
+                           archive.entry #>> '{published,mediaId}', archive.entry ->> 'revision', media.ready
+                      from equipment_catalog catalog cross join equipment_course_archive archive
+                      join equipment_media media on media.id::text = (archive.entry #>> '{published,mediaId}')
+                      where catalog.id = 1 and archive.id = '10000000-0000-0000-0000-000000000002'
+                    """)) {
+                    assertThat(actual.next()).isTrue();
+                    assertThat(actual.getInt(1)).isEqualTo(1);
+                    assertThat(actual.getString(2)).isEqualTo("10000000-0000-0000-0000-000000000003");
+                    assertThat(actual.getString(3)).isEqualTo("原课程草稿");
+                    assertThat(actual.getString(4)).isEqualTo("已发布课程");
+                    assertThat(actual.getString(5)).isEqualTo(actual.getString(2));
+                    assertThat(actual.getInt(6)).isEqualTo(5);
+                    assertThat(actual.getBoolean(7)).isTrue();
+                }
+            }
+        } finally {
+            dropFixture(schema);
+        }
+    }
+
+    @Test
     void upgradesExistingNavigationNamesAndKeepsThePreviouslyRenderedOrder() throws Exception {
         String schema = testSchema();
         try {

@@ -1,4 +1,4 @@
-const labels = { VOD: '视频点播', SCENIC: '实景视频', COURSE: '教练课程' };
+const labels = { VOD: '视频点播', SCENIC: '实景视频', PROGRAM: '训练程序' };
 
 function element(tag, name, text) {
   const node = document.createElement(tag);
@@ -17,6 +17,10 @@ function button(text, action, className = 'btn') {
 function clock(seconds) {
   const value = Math.floor(seconds);
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+}
+
+function targetsFor(segment) {
+  return `${segment.title} · 目标速度 ${segment.speedKph} km/h · 坡度 ${segment.inclinePercent}%`;
 }
 
 export function mountTreadmillContent(screen, machineType, online, features = null) {
@@ -39,6 +43,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
   let current = 'login';
   let pending;
   let releasePlayer;
+  let programOpen = false;
   controls.get(current).setAttribute('aria-pressed', 'true');
 
   function leave() {
@@ -46,6 +51,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     pending = null;
     releasePlayer?.();
     releasePlayer = null;
+    programOpen = false;
   }
 
   async function show(kind) {
@@ -83,7 +89,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
       status.textContent = entries.length ? '' : '暂无已发布内容。';
       const cards = element('div', 'a1-content-grid');
       for (const item of entries) {
-        const card = button('', () => play(item), 'a1-content-card');
+        const card = button('', () => kind === 'PROGRAM' ? openProgram(item) : play(item), 'a1-content-card');
         if (item.imageUrl) {
           const image = element('img');
           image.alt = '';
@@ -104,6 +110,17 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
       status.textContent = '内容加载失败，请重试。';
       panel.append(button('重新加载', () => show(kind)));
     }
+  }
+
+  function openProgram(item) {
+    leave();
+    const back = button('返回列表', () => show('PROGRAM'));
+    const heading = element('h1', '', item.title);
+    panel.replaceChildren(back, heading);
+    back.focus();
+    if (item.description) panel.append(element('p', '', item.description));
+    programOpen = true;
+    releasePlayer = mountProgram(panel, item.segments ?? []);
   }
 
   function play(item) {
@@ -134,7 +151,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
           end += part.seconds;
           return video.currentTime < end;
         });
-        const text = [item.coach, segment && `${segment.title} · 目标速度 ${segment.speedKph} km/h · 坡度 ${segment.inclinePercent}%`]
+        const text = [item.coach, segment && targetsFor(segment)]
           .filter(Boolean).join(' · ');
         if (targets.textContent !== text) targets.textContent = text;
       };
@@ -163,11 +180,99 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     setOnline(value) {
       if (online === value) return;
       online = value;
-      if (current !== 'login') void show(current);
+      if (current !== 'login' && !programOpen) void show(current);
     },
     reset() { void show('login'); },
     dispose() { leave(); },
   };
+}
+
+function mountProgram(panel, segments) {
+  const total = segments.reduce((seconds, segment) => seconds + segment.seconds, 0);
+  const overview = element('ol', 'a1-program-segments');
+  for (const segment of segments) {
+    overview.append(element('li', '', `${targetsFor(segment)} · ${clock(segment.seconds)}`));
+  }
+  const status = element('p');
+  status.setAttribute('role', 'status');
+  panel.append(element('p', '', `总时长 ${clock(total)}`), overview, status);
+  if (!total) {
+    status.textContent = '暂无可运行的训练分段。';
+    return null;
+  }
+
+  const targets = element('p');
+  targets.dataset.programTarget = '';
+  targets.setAttribute('aria-live', 'polite');
+  const time = element('p');
+  time.dataset.programTime = '';
+  const controls = element('div', 'a1-player-controls');
+  let state = 'ready';
+  let elapsed = 0;
+  let startedAt = null;
+  let timer;
+
+  function elapsedNow() {
+    return Math.min(total, elapsed + (startedAt === null ? 0 : (performance.now() - startedAt) / 1000));
+  }
+
+  function stopClock() {
+    elapsed = elapsedNow();
+    startedAt = null;
+    clearInterval(timer);
+  }
+
+  function finish() {
+    stopClock();
+    state = elapsed >= total ? 'completed' : 'ended';
+    render();
+  }
+
+  const start = button('开始训练', () => {
+    if (state === 'ended' || state === 'completed') elapsed = 0;
+    state = 'running';
+    startedAt = performance.now();
+    timer = setInterval(render, 100);
+    render();
+    pause.focus();
+  });
+  const pause = button('暂停', () => {
+    stopClock();
+    state = elapsed >= total ? 'completed' : 'paused';
+    render();
+    start.focus();
+  });
+  const end = button('结束训练', () => {
+    finish();
+    start.focus();
+  });
+  controls.append(start, pause, end);
+  panel.append(targets, time, controls);
+
+  function render() {
+    const played = elapsedNow();
+    if (state === 'running' && played >= total) {
+      finish();
+      return;
+    }
+    let boundary = 0;
+    const segment = segments.find(part => (boundary += part.seconds) > played);
+    const targetText = segment ? targetsFor(segment) : '';
+    if (targets.textContent !== targetText) targets.textContent = targetText;
+    time.textContent = `本段剩余 ${clock(Math.ceil(Math.max(0, boundary - played)))} · 全程剩余 ${clock(Math.ceil(total - played))}`;
+    const notice = {
+      ready: '准备开始', running: '训练进行中', paused: '训练已暂停',
+      ended: `训练已结束 · 已训练 ${clock(played)}`, completed: `训练已完成 · 已训练 ${clock(played)}`,
+    }[state];
+    if (status.textContent !== notice) status.textContent = notice;
+    start.textContent = state === 'paused' ? '继续训练' : state === 'ready' ? '开始训练' : '重新开始';
+    start.hidden = state === 'running';
+    pause.hidden = state !== 'running';
+    end.hidden = state !== 'running' && state !== 'paused';
+  }
+
+  render();
+  return stopClock;
 }
 
 function scenicControls(video, reference, status, panel) {

@@ -47,14 +47,10 @@ export async function verifyManagedMedia({ ops, consolePage, tag, screenshot, vi
   await publish('教练', true)
 
   const published = []
-  for (const name of ['视频点播', '实景视频', '教练课程']) {
+  for (const name of ['视频点播', '实景视频']) {
     await tab(name)
     await ops.getByRole('button', { name: '新增' + name, exact: true }).click()
     await controls.getByRole('textbox', { name: '名称' }).fill(title(name))
-    if (name === '教练课程') {
-      await controls.getByLabel('教练', { exact: true }).click()
-      await ops.getByText(title('教练'), { exact: true }).last().click()
-    }
     await upload('上传视频封面', imageFile)
     await upload('上传 MP4 视频', videoFile)
     await controls.getByLabel('视频时长（秒）').fill('8')
@@ -120,7 +116,6 @@ export async function verifyManagedMedia({ ops, consolePage, tag, screenshot, vi
     await publish(name, false)
     await consolePage.getByRole('button', { name, exact: true }).click()
     await expect(consolePage.getByRole('button', { name: new RegExp(title(name)) })).toHaveCount(0)
-    if (name === '视频点播') await play('教练课程', published.find(x => x.name === '教练课程').item)
   }
   consolePage.off('request', observe)
   assert.equal(trainingWrites, 0)

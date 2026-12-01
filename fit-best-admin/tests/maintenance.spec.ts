@@ -48,7 +48,7 @@ test('器械内容保存后关闭编辑框并刷新草稿列表', async ({ page 
   await expect(row.getByRole('cell', { name: '草稿', exact: true })).toBeVisible()
 })
 
-test('三类器械视频均可配置分段和上传，教练课程独立维护媒体', async ({ page }) => {
+test('点播与实景视频均可配置分段并上传媒体', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
   await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
@@ -61,7 +61,7 @@ test('三类器械视频均可配置分段和上传，教练课程独立维护�
     await route.fulfill({ json: {} })
   })
   await page.goto('/fit-best/equipment-content')
-  for (const name of ['视频点播', '实景视频', '教练课程']) {
+  for (const name of ['视频点播', '实景视频']) {
     await page.getByRole('tab', { name, exact: true }).click()
     await page.getByRole('button', { name: `新增${name}` }).click()
     const dialog = page.getByRole('dialog')
@@ -92,6 +92,57 @@ test('三类器械视频均可配置分段和上传，教练课程独立维护�
     }
     await expect(dialog).toHaveCount(0)
   }
+})
+
+test('训练程序可在 OSS 不可用时预览和发布', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  const entries: { id: string; kind: string; revision: number; draft: object; published: object | null }[] = []
+  await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
+    entries, mediaConfigured: false, machineTypes: [treadmill, rower],
+  } }))
+  await page.route('**/admin/system/equipment-content/entries/*', route => {
+    const { content, kind } = route.request().postDataJSON()
+    expect(kind).toBe('PROGRAM')
+    expect(content.segments).toEqual([{ title: '划船热身', seconds: 45, targets: { strokeRateSpm: 24 } }])
+    for (const field of ['mediaId', 'imageId', 'coachId', 'durationSeconds']) expect(content).not.toHaveProperty(field)
+    const entry = { id: new URL(route.request().url()).pathname.split('/').at(-1)!, kind,
+      revision: 1, draft: content, published: null }
+    entries.push(entry)
+    return route.fulfill({ json: entry })
+  })
+  await page.route('**/admin/system/equipment-content/entries/*/publication', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 1, published: true })
+    entries[0].published = entries[0].draft
+    return route.fulfill({ json: entries[0] })
+  })
+  await page.goto('/fit-best/equipment-content')
+  await expect(page.getByRole('tab', { name: '教练课程', exact: true })).toHaveCount(0)
+  await page.getByRole('tab', { name: '训练程序', exact: true }).click()
+  await expect(page.getByText('阿里云 OSS 尚未配置', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '新增训练程序' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('input[type=file]')).toHaveCount(0)
+  await dialog.getByRole('textbox', { name: /^(?:\*\s*)?名称$/ }).fill('划船程序')
+  await dialog.getByRole('button', { name: '新增分段' }).click()
+  await dialog.getByLabel('分段名称').fill('划船热身')
+  await dialog.getByLabel('时长（秒）', { exact: true }).fill('45')
+  const type = dialog.getByRole('combobox', { name: '器械类型' })
+  await type.click()
+  await type.press('ArrowDown')
+  await type.press('Enter')
+  await dialog.getByLabel('桨频（次/分钟）').fill('24')
+  await expect(dialog.getByText('总时长 45 秒')).toBeVisible()
+  await dialog.getByRole('button', { name: '保存草稿' }).click()
+  const row = page.getByRole('row').filter({ hasText: '划船程序' })
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: '预览草稿' }).click()
+  await expect(dialog.getByText('划船热身')).toBeVisible()
+  await expect(dialog.getByText('桨频（次/分钟） 24')).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await row.getByRole('button', { name: /^发\s*布$/ }).click()
+  await page.getByRole('button', { name: /^确\s*定$/ }).click()
+  await expect(row.getByRole('cell', { name: '已发布', exact: true })).toBeVisible()
 })
 
 test('OSS 状态可重新检测并恢复上传入口', async ({ page }) => {
