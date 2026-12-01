@@ -55,3 +55,7 @@ Fitbest 在当前工作区运行 `npm run test -- tests/strength-ownership.test.
 - 发布前主分支为 `baabffe1`，生产上一版应用为 `eccdc74c`，由流水线 46569264560 发布。验收范围为 Fitbest 手机和 HD 两个生产 Web/PWA 入口，使用临时浏览器资料和合成训练。 [发布基线](https://github.com/shinelincx/fitbest/actions/runs/46569264560) · [[wiki/主题/客户端与站点#计划与动作库的导航和界面优化]]
 
 - 首次发布的提交为 `6b7622e0`，流水线于 2026-11-30 22:06（太平洋时间）通过部署验证。在线导航和动作详情通过。离线冷启动与旧版 PWA 断网后的新入口未通过，两个站点均出现空白页。浏览器确认离线首页 HTML 已缓存，但模块脚本及样式请求失败。生产静态资源带 `Vary: Origin`，本地使用相同响应头后复现。拟限定在同源带指纹静态资源缓存查找中忽略该差异，随后构建、部署并重跑两端验收。 [首次发布流水线](https://github.com/shinelincx/fitbest/actions/runs/46585855508)
+
+- 修复提交 `be5737b5` 将 `ignoreVary` 限定在应用同源 `assets/` 的现有缓存处理。单项回归先失败后通过。带 `Vary: Origin` 的本地浏览器重放两端后，冷启动、两组记录、续练、保存、历史及进阶均通过。客户端 103 项测试和 TypeScript 校验通过。 [回归测试](../../../fit-best-trainer/tests/pwa-offline-assets.test.ts) · [修复提交](https://github.com/shinelincx/fitbest/commit/be5737b54c7cceb8c01c91b58c43e17dc7410eec)
+- 2026-11-30 22:26（太平洋时间），生产部署日志确认 `sha-be5737b54c7cceb8c01c91b58c43e17dc7410eec`，公开健康返回 `UP`，手机与 HD 的 Worker URL 均返回修复代码。 [部署证明](https://github.com/shinelincx/fitbest/actions/runs/46588626140)
+- Microsoft Edge 的手机触控 390×844 与 HD 1180×820 视口均通过验收。两端由一级「计划」开练，从「我的」进入动作库并搜索卧推、查看详情。全新浏览器由 Service Worker 接管后断网关闭页面，重新打开首页并进入计划，读取缓存动作图。记录一组后刷新，组状态保留，记录第二组并保存后，经「记录」查看该场训练。下一次开练验证负重从 60 kg 进阶到 62.5 kg。旧版隔离浏览器在第一次发布前保存入门计划，修复版通过「更新并重新打开」继续使用原资料，断网重载保留计划并能经「我的」打开动作库。训练使用隔离的游客数据。 [生产手机计划](https://cloud.thinkfiter.com/fitbest/openfit.html#/plan) · [生产 HD 计划](https://cloud.thinkfiter.com/fitbest-hd/openfit.html#/plan)
