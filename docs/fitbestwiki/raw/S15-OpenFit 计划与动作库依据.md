@@ -30,3 +30,11 @@ Fitbest 在当前工作区运行 `npm run test -- tests/strength-ownership.test.
 - Firefox 390 px 验证从力量训练打开动作库、搜索杠铃卧推和获取原动画，加载周入门计划、导出再导入 JSON，开练逐组勾选、刷新恢复，完成后在历史看到同一训练。另用单组卧推计划复验进阶，按每次增加 `2.5 kg` 的规则，从 `60 kg × 5` 达标后读到 `62.5 kg` 的下一次处方。 [客户端入口](../../../fit-best-trainer/src/openfit/main.jsx)
 - 双浏览器上下文覆盖游客确认并入和拒绝、第二端读取历史及修订号冲突。随后以两个浏览器上下文真实连接隔离的 Spring Boot、PostgreSQL 16 与 Redis 7，验证同账号两端分别编辑，恢复连线后修订号到 3 且保留五个训练日，另一账号的状态为空。PostgreSQL 集成测试 2 项通过，覆盖未授权访问、同修订并发、进行中状态不上传、媒体哈希校验及跨账号隔离。 [同步适配](../../../fit-best-trainer/src/openfit/upstream/frontend/src/store/useStore.js) · [PostgreSQL 集成测试](../../../fitbest-server/src/test/java/com/ifitbest/server/module/TrainingPlanPostgresTest.java)
 - 使用 Edge 运行产物的 `/fitbest/` 和 `/fitbest-hd/` 子路径，Service Worker 接管后切断网络。两端均可重开训练计划，读到保存的计划与已缓存的卧推图，并能开始训练。Android/iOS 真机、正式环境，以及原生媒体文件选择和通知未验。 [发布构建配置](../../../fit-best-trainer/vite.config.ts)
+
+## Fitbest 生产验收
+
+- 2026-11-30 太平洋时间 19:45，运行 `46569264560` 完成部署。服务容器健康，Web 发布容器正常退出；两者对应提交 `eccdc74c99b0cb9db9abf7b6ffee58ec41e4753e`。部署由 V20.5 增量到 V20.6。 [生产部署任务](https://github.com/shinelincx/fitbest/actions/runs/46569264560/job/142378967416) · [源码提交](https://github.com/shinelincx/fitbest/commit/eccdc74c99b0cb9db9abf7b6ffee58ec41e4753e)
+- HTTPS 健康返回 `UP`，匿名访问训练计划接口返回 401，手机和 HD 计划页返回 200。两端各有 6,554 张图与 6,554 个视频文件。卧推 WebP 返回正确类型，MP4 的 `Range: bytes=0-15` 返回 206 和 16 字节。服务容器中两站的同一卧推片段共享 inode。
+- Edge 的旧版已安装 PWA 用内建更新按钮切换到当前版本并打开新计划。新装手机 PWA 在确认 Service Worker 接管后断网重开，导入的卧推计划可以开练、勾选并保存。线上密码登录后，游客记录经确认并入账号。完成 `60 kg × 5` 后下一次处方为 `62.5 kg`。
+- 手机浏览器保存的完整训练由另一 HD 浏览器读取。同一隔离账号分别修改手机在线端和 HD 离线端，恢复连接后两端各有三个训练日、同一条历史记录，另一测试账号没有该状态。进行中状态在云端文档缺席。私有测试 GIF 成功分片回读，另一账号读取返回 404。两个正式 API 前缀都将大于 1 MB 的旧修订写入交给应用，并返回 409。临时账号、训练文档及测试媒体回查计数为零。
+- 首次验收尝试调整了练习详情弹层和 Service Worker 接管的等待方式。公网短暂超时期间，服务端本机和反代健康检查持续成功。恢复后分开执行手机离线、HD 同步及媒体检查并通过。Android/iOS 真机与应用商店分发未验收。

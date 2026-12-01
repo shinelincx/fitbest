@@ -436,3 +436,7 @@
 ## 2026-11-30 · ingest · OpenFit 生产发布准备
 
 - 用户授权推送和部署。按远端主分支整理移植改动，生产迁移使用 V20.6。已记录部署范围与隔离验收方式。 [[wiki/主题/客户端与站点#OpenFit 生产发布]]
+
+## 2026-11-30 · ingest · OpenFit 生产发布与验收
+
+- 推送 `eccdc74c` 并完成生产部署，Flyway 迁移至 V20.6。公网验收覆盖旧 PWA 更新、手机断网训练、游客并入、训练进阶、手机与 HD 离线编辑合并、两个 API 前缀及私有媒体隔离。确认清理验收账号和数据。Android/iOS 真机、应用商店分发待验。 [发布流水线](https://github.com/shinelincx/fitbest/actions/runs/46569264560) · [[wiki/主题/客户端与站点#OpenFit 生产发布]] · [[raw/S15-OpenFit 计划与动作库依据#Fitbest 生产验收]]
