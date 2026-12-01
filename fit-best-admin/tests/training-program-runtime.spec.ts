@@ -11,12 +11,13 @@ test('A1 训练程序按有效时间切段，结束和离开均不写入训练�
     '</script>',
   ].join('\n') }))
   await page.route('**/program-runtime.js', route => route.fulfill({ contentType: 'text/javascript', body: simulator }))
-  await page.route('**/api/v1/equipment-content?machineType=treadmill', route => route.fulfill({ json: [{
-    kind: 'PROGRAM', title: '节奏跑', durationSeconds: 5, segments: [
+  let published = true
+  await page.route('**/api/v1/equipment-content?machineType=treadmill', route => route.fulfill({ json: published ? [{
+    id: 'program-1', kind: 'PROGRAM', title: '节奏跑', durationSeconds: 5, segments: [
       { title: '热身', seconds: 2, speedKph: 5, inclinePercent: 0 },
       { title: '提速', seconds: 3, speedKph: 9, inclinePercent: 3 },
     ],
-  }] }))
+  }] : [] }))
   await page.clock.install()
   const writes: string[] = []
   page.on('request', request => {
@@ -36,12 +37,17 @@ test('A1 训练程序按有效时间切段，结束和离开均不写入训练�
   const paused = await page.locator('[data-program-time]').innerText()
   await page.clock.runFor(4000)
   await expect(page.locator('[data-program-time]')).toHaveText(paused)
+  published = false
   await button('继续训练').click()
   await page.clock.runFor(2200)
   await expect(page.locator('[data-program-target]')).toContainText('提速 · 目标速度 9 km/h')
   await button('结束训练').click()
   await expect(page.getByRole('status')).toContainText('训练已结束')
   await button('重新开始').click()
+  await expect(page.getByRole('status')).toContainText('程序已下架')
+  published = true
+  await button('重新开始').click()
+  await expect(page.getByRole('status')).toContainText('训练进行中')
   await page.clock.runFor(5200)
   await expect(page.getByRole('status')).toContainText('训练已完成')
   await button('返回列表').click()

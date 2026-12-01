@@ -54,6 +54,14 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     programOpen = false;
   }
 
+  async function loadDirectory(signal) {
+    const response = await fetch(`/api/v1/equipment-content?machineType=${encodeURIComponent(machineType)}`, {
+      signal, cache: 'no-store',
+    });
+    if (!response.ok) throw Error('内容加载失败');
+    return response.json();
+  }
+
   async function show(kind) {
     leave();
     current = kind;
@@ -80,11 +88,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     const request = new AbortController();
     pending = request;
     try {
-      const response = await fetch(`/api/v1/equipment-content?machineType=${encodeURIComponent(machineType)}`, {
-        signal: request.signal, cache: 'no-store',
-      });
-      if (!response.ok) throw Error('内容加载失败');
-      const entries = (await response.json()).filter(item => item.kind === kind);
+      const entries = (await loadDirectory(request.signal)).filter(item => item.kind === kind);
       if (request.signal.aborted) return;
       status.textContent = entries.length ? '' : '暂无已发布内容。';
       const cards = element('div', 'a1-content-grid');
@@ -115,12 +119,16 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
   function openProgram(item) {
     leave();
     const back = button('返回列表', () => show('PROGRAM'));
-    const heading = element('h1', '', item.title);
-    panel.replaceChildren(back, heading);
+    panel.replaceChildren(back);
     back.focus();
-    if (item.description) panel.append(element('p', '', item.description));
     programOpen = true;
-    releasePlayer = mountProgram(panel, item.segments ?? []);
+    releasePlayer = mountProgram(panel, item, async () => {
+      if (!online || !navigator.onLine) throw Error('网络已断开');
+      const request = new AbortController();
+      pending = request;
+      const entries = await loadDirectory(request.signal);
+      return entries.find(entry => entry.kind === 'PROGRAM' && entry.id === item.id);
+    });
   }
 
   function play(item) {
@@ -187,19 +195,14 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
   };
 }
 
-function mountProgram(panel, segments) {
-  const total = segments.reduce((seconds, segment) => seconds + segment.seconds, 0);
+function mountProgram(panel, item, loadPublished) {
+  const heading = element('h1');
+  const description = element('p');
+  const duration = element('p');
   const overview = element('ol', 'a1-program-segments');
-  for (const segment of segments) {
-    overview.append(element('li', '', `${targetsFor(segment)} · ${clock(segment.seconds)}`));
-  }
   const status = element('p');
   status.setAttribute('role', 'status');
-  panel.append(element('p', '', `总时长 ${clock(total)}`), overview, status);
-  if (!total) {
-    status.textContent = '暂无可运行的训练分段。';
-    return null;
-  }
+  panel.append(heading, description, duration, overview, status);
 
   const targets = element('p');
   targets.dataset.programTarget = '';
@@ -207,10 +210,27 @@ function mountProgram(panel, segments) {
   const time = element('p');
   time.dataset.programTime = '';
   const controls = element('div', 'a1-player-controls');
+  let segments = [];
+  let total = 0;
   let state = 'ready';
   let elapsed = 0;
   let startedAt = null;
   let timer;
+  let disposed = false;
+
+  function useSnapshot(snapshot) {
+    segments = snapshot.segments ?? [];
+    total = segments.reduce((seconds, segment) => seconds + segment.seconds, 0);
+    heading.textContent = snapshot.title;
+    description.textContent = snapshot.description ?? '';
+    description.hidden = !snapshot.description;
+    duration.textContent = `总时长 ${clock(total)}`;
+    overview.replaceChildren(...segments.map(segment => element('li', '', `${targetsFor(segment)} · ${clock(segment.seconds)}`)));
+  }
+
+  function updateText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
 
   function elapsedNow() {
     return Math.min(total, elapsed + (startedAt === null ? 0 : (performance.now() - startedAt) / 1000));
@@ -228,8 +248,26 @@ function mountProgram(panel, segments) {
     render();
   }
 
-  const start = button('开始训练', () => {
-    if (state === 'ended' || state === 'completed') elapsed = 0;
+  const start = button('开始训练', async () => {
+    if (state !== 'paused') {
+      start.disabled = true;
+      status.textContent = '正在核对已发布程序…';
+      try {
+        const published = await loadPublished();
+        if (disposed) return;
+        if (!published?.segments?.length) {
+          status.textContent = '程序已下架或没有可运行的分段，请返回列表。';
+          return;
+        }
+        useSnapshot(published);
+        elapsed = 0;
+      } catch {
+        if (!disposed) status.textContent = '无法核对已发布程序，请检查网络后重试。';
+        return;
+      } finally {
+        if (!disposed) start.disabled = false;
+      }
+    }
     state = 'running';
     startedAt = performance.now();
     timer = setInterval(render, 100);
@@ -257,22 +295,22 @@ function mountProgram(panel, segments) {
     }
     let boundary = 0;
     const segment = segments.find(part => (boundary += part.seconds) > played);
-    const targetText = segment ? targetsFor(segment) : '';
-    if (targets.textContent !== targetText) targets.textContent = targetText;
-    time.textContent = `本段剩余 ${clock(Math.ceil(Math.max(0, boundary - played)))} · 全程剩余 ${clock(Math.ceil(total - played))}`;
+    updateText(targets, segment ? targetsFor(segment) : '');
+    updateText(time, `本段剩余 ${clock(Math.ceil(Math.max(0, boundary - played)))} · 全程剩余 ${clock(Math.ceil(total - played))}`);
     const notice = {
       ready: '准备开始', running: '训练进行中', paused: '训练已暂停',
       ended: `训练已结束 · 已训练 ${clock(played)}`, completed: `训练已完成 · 已训练 ${clock(played)}`,
     }[state];
-    if (status.textContent !== notice) status.textContent = notice;
-    start.textContent = state === 'paused' ? '继续训练' : state === 'ready' ? '开始训练' : '重新开始';
+    updateText(status, notice);
+    updateText(start, state === 'paused' ? '继续训练' : state === 'ready' ? '开始训练' : '重新开始');
     start.hidden = state === 'running';
     pause.hidden = state !== 'running';
     end.hidden = state !== 'running' && state !== 'paused';
   }
 
+  useSnapshot(item);
   render();
-  return stopClock;
+  return () => { disposed = true; stopClock(); };
 }
 
 function scenicControls(video, reference, status, panel) {

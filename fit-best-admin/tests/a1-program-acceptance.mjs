@@ -100,6 +100,7 @@ try {
   await action('结束训练').click()
   await expect(guest.getByRole('status').filter({ hasText: '训练已结束' })).toBeVisible()
   await action('重新开始').click()
+  await expect(guest.getByRole('status').filter({ hasText: '训练进行中' })).toBeVisible()
   await guest.clock.runFor(5200)
   await expect(guest.getByRole('status').filter({ hasText: '训练已完成' })).toBeVisible()
   assert.deepEqual(guestRequests, [])
