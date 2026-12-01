@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
+  BookOpen,
   ChevronRight,
   ClipboardList,
   Flame,
@@ -208,7 +209,15 @@ export default function Profile() {
           </section>
 
           {/* 快捷入口 */}
-          <section className="reveal reveal-6">
+          <section className="reveal reveal-6 space-y-2">
+            <a href="./openfit.html#/library" className="flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-3.5 transition-colors active:bg-surface-2 hd:lg:px-4 hd:lg:py-4">
+              <BookOpen size={18} aria-hidden="true" className="shrink-0 text-primary hd:lg:h-5 hd:lg:w-5" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{t('动作库')}</p>
+                <p className="mt-0.5 text-[13px] text-text-sub">{t('搜索、筛选和收藏训练动作')}</p>
+              </div>
+              <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-text-sub" />
+            </a>
             <Link to="/records" className="flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-3.5 hd:lg:px-4 hd:lg:py-4">
               <ClipboardList size={18} className="shrink-0 text-primary hd:lg:h-5 hd:lg:w-5" />
               <div className="min-w-0">

@@ -794,5 +794,10 @@
   "未选择设备或已取消": "Aucun appareil sélectionné ou annulé",
   "搜索失败：{{msg}}": "Échec de la recherche : {{msg}}",
   "连接失败：{{msg}}": "Échec de la connexion : {{msg}}",
-  "找不到设备？显示附近全部蓝牙设备": "Appareil introuvable ? Afficher tous les appareils Bluetooth à proximité"
+  "找不到设备？显示附近全部蓝牙设备": "Appareil introuvable ? Afficher tous les appareils Bluetooth à proximité",
+  "计划": "Programme",
+  "动作库": "Bibliothèque d’exercices",
+  "搜索、筛选和收藏训练动作": "Rechercher, filtrer et enregistrer des exercices",
+  "主导航": "Navigation principale",
+  "计划训练记录": "Historique des séances planifiées"
 }

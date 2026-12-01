@@ -38,3 +38,18 @@ Fitbest 在当前工作区运行 `npm run test -- tests/strength-ownership.test.
 - Edge 的旧版已安装 PWA 用内建更新按钮切换到当前版本并打开新计划。新装手机 PWA 在确认 Service Worker 接管后断网重开，导入的卧推计划可以开练、勾选并保存。线上密码登录后，游客记录经确认并入账号。完成 `60 kg × 5` 后下一次处方为 `62.5 kg`。
 - 手机浏览器保存的完整训练由另一 HD 浏览器读取。同一隔离账号分别修改手机在线端和 HD 离线端，恢复连接后两端各有三个训练日、同一条历史记录，另一测试账号没有该状态。进行中状态在云端文档缺席。私有测试 GIF 成功分片回读，另一账号读取返回 404。两个正式 API 前缀都将大于 1 MB 的旧修订写入交给应用，并返回 409。临时账号、训练文档及测试媒体回查计数为零。
 - 首次验收尝试调整了练习详情弹层和 Service Worker 接管的等待方式。公网短暂超时期间，服务端本机和反代健康检查持续成功。恢复后分开执行手机离线、HD 同步及媒体检查并通过。Android/iOS 真机与应用商店分发未验收。
+
+## 导航与界面改版依据
+
+- 发布基线为 `baabffe1`，已有 Fitbest 手机和 HD 框架通过相同客户端发布。文字、颜色、安全区和横屏断点以现有客户端源码为准。 [Fitbest 布局](https://github.com/shinelincx/fitbest/blob/baabffe182053044fc95d83cd18f62f5081b4786/fit-best-trainer/src/components/Layout.tsx) · [Fitbest 界面规范](https://github.com/shinelincx/fitbest/blob/baabffe182053044fc95d83cd18f62f5081b4786/fit-best-trainer/src/index.css) · [赛事计划样式](https://github.com/shinelincx/fitbest/blob/baabffe182053044fc95d83cd18f62f5081b4786/hyrox-trainer/src/pages/Plans.tsx)
+
+## 导航与界面改版本地验收
+
+- Microsoft Edge 自动化覆盖 375×812 手机和 1200×820 HD。确认一级计划、我的动作库入口和返回、导航选中态、训练中隐藏主导航、键盘焦点、搜索卧推动作及详情、导入自定义计划、逐组记录和历史。卧推由 60 kg 进阶至 62.5 kg。另检查手机横屏、HD 竖屏、字号增至 125% 后无页面横向溢出，以及减弱动效和系统深色偏好下的 Fitbest 浅色界面。
+- 用实际发布构建分别在本地 `/fitbest/` 与 `/fitbest-hd/` 路径验证 Service Worker 接管、新入口导航、训练计划持久化、离线重载、缓存素材和开练。
+- `npx tsc -b`、`npm test`（102 项）、`npm test -- --mode hd tests/pwa-layout.test.tsx`（8 项）和 Vite 的 `production`、`hd`、`native` 三种构建模式通过。 [导航回归测试](../../../fit-best-trainer/tests/pwa-layout.test.tsx) · [[wiki/主题/客户端与站点#计划与动作库的导航和界面优化]]
+- Gradle 8.14.3 的 Android 调试包通过构建。Wrapper 下载首次超时，使用校验 SHA-256 的同版本 Gradle 发行包恢复。包名后缀和测试数据独立。API 36 模拟器安装并启动应用后，验证原生 Capacitor 桥接、四项主导航、动作库搜索与详情、系统返回关闭详情并返回「我的」、逐组记入、系统返回后续练、保存并查询历史。物理 Android 手机出现厂商的未知来源安装确认后取消，未验收。iOS 真机和本轮生产发布未验收。 [[wiki/主题/客户端与站点#计划与动作库的导航和界面优化]]
+
+## 导航与界面改版生产验收
+
+- 发布前主分支为 `baabffe1`，生产上一版应用为 `eccdc74c`，由流水线 46569264560 发布。验收范围为 Fitbest 手机和 HD 两个生产 Web/PWA 入口，使用临时浏览器资料和合成训练。 [发布基线](https://github.com/shinelincx/fitbest/actions/runs/46569264560) · [[wiki/主题/客户端与站点#计划与动作库的导航和界面优化]]

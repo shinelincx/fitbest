@@ -794,5 +794,10 @@
   "未选择设备或已取消": "No device selected or cancelled",
   "搜索失败：{{msg}}": "Search failed: {{msg}}",
   "连接失败：{{msg}}": "Connection failed: {{msg}}",
-  "找不到设备？显示附近全部蓝牙设备": "Can't find your device? Show all nearby Bluetooth devices"
+  "找不到设备？显示附近全部蓝牙设备": "Can't find your device? Show all nearby Bluetooth devices",
+  "计划": "Plan",
+  "动作库": "Exercise Library",
+  "搜索、筛选和收藏训练动作": "Search, filter and save exercises",
+  "主导航": "Main navigation",
+  "计划训练记录": "Planned Workout History"
 }

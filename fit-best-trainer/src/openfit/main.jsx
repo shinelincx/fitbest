@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { HashRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import { ArrowLeft, CalendarDays, Play } from 'lucide-react'
 import { getLangSetting } from '../i18n'
+import TrainerNavigation from '../components/TrainerNavigation'
+import NativeRuntime from '../platform/NativeRuntime'
 import { initPwa } from '../platform/pwa'
 import { adoptGuest, guestPreview, useStore } from './upstream/frontend/src/store/useStore.js'
 import { useUI } from './upstream/frontend/src/store/useUI.js'
@@ -26,7 +30,7 @@ import { barDefaultsSheet, dumbbellInventorySheet, equipmentProfileSheet, exitWo
 import { Button, Row, Section, SelectRow, Switch } from './upstream/frontend/src/components/ui.jsx'
 import { setNav, notePath } from './upstream/frontend/src/lib/nav.js'
 import { setLang, t, useLang } from './upstream/frontend/src/lib/i18n.js'
-import { setWeightDecimals, todayISO } from './upstream/frontend/src/lib/format.js'
+import { fmtDate, setWeightDecimals, todayISO } from './upstream/frontend/src/lib/format.js'
 import { effectiveRoutineIds, effectiveRoutines } from './upstream/frontend/src/lib/history.js'
 import { switchGym } from './upstream/frontend/src/lib/gym-inventory.js'
 import { convertStateUnit } from './upstream/frontend/src/lib/units.js'
@@ -34,6 +38,7 @@ import { highestStamp } from './upstream/frontend/src/lib/sync-merge.js'
 import { useWakeLock } from './upstream/frontend/src/lib/wakelock.js'
 import { startMediaSync } from './upstream/frontend/src/lib/media-sync.js'
 import { startMediaPrefetch } from './upstream/frontend/src/lib/media-prefetch.js'
+import '../index.css'
 import './upstream/frontend/src/index.css'
 import './shell.css'
 
@@ -72,6 +77,7 @@ function TrainingSettings() {
 }
 
 function FitbestTraining() {
+  const { t: fitbestText } = useTranslation()
   const navigate = useNavigate()
   const location = useLocation()
   const state = useStore(store => store.S)
@@ -122,10 +128,17 @@ function FitbestTraining() {
     }
   }
 
-  const returnPath = location.pathname === '/history' || location.pathname === '/stats' ? 'records' : 'strength'
+  const library = location.pathname === '/library'
+    || (location.pathname === '/muscles' && location.state?.from !== '/stats')
+  const records = ['/history', '/stats', '/structural-balance'].includes(location.pathname)
+    || (location.pathname === '/muscles' && location.state?.from === '/stats')
+  const navSection = library ? 'profile' : records ? 'records' : 'plan'
+  const today = todayISO()
+  const routines = effectiveRoutines(state, today)
+  const workoutName = state.active?.name || routines.map(routine => routine.name).join(' · ') || t('Freestyle')
+  const startLabel = state.active ? t('Continue workout') : t('Start workout')
   function start() {
-    const today = todayISO()
-    if (!state.active && effectiveRoutines(state, today).some(routine => routine.ex.length)) {
+    if (!state.active && routines.some(routine => routine.ex.length)) {
       startFlow(effectiveRoutineIds(state, today))
     } else {
       navigate('/workout')
@@ -133,19 +146,15 @@ function FitbestTraining() {
   }
   return (
     <>
-      {!workout && <header className="fitbest-training-nav">
-        <a href={'./index.html#/' + returnPath}>‹ Fitbest</a>
-        <nav aria-label={t('Plan')}>
-          <NavLink to="/plan">{t('Plan')}</NavLink>
-          <NavLink to="/library">{t('Exercises')}</NavLink>
-          <NavLink to="/history">{t('History')}</NavLink>
-        </nav>
-        <button type="button" onClick={start}>
-          {state.active ? t('Continue workout') : t('Start workout')}
-        </button>
-      </header>}
-      <div id="app">
+      <main id="app">
         <div className="page" data-path={location.pathname}>
+          {location.pathname === '/library' && <a className="fitbest-training-back" href="./index.html#/profile">
+            <ArrowLeft size={18} aria-hidden="true" /> {fitbestText('我的')}
+          </a>}
+          {!workout && location.pathname !== '/plan' && state.active && <div className="fitbest-training-resume">
+            <span>{state.active.name}</span>
+            <button className="fitbest-training-button" type="button" onClick={start}>{startLabel}</button>
+          </div>}
           {localError && <p className="fitbest-training-notice" role="alert">{t('Could not save on this device.')}</p>}
           {['auth', 'error', 'offline'].includes(sync.status) && <p className="fitbest-training-notice" role="status">
             {sync.auth ? '重新登录 Fitbest 后同步。' : sync.offline ? '已保存在本机，联网后同步。' : sync.lastError}{' '}
@@ -163,7 +172,18 @@ function FitbestTraining() {
           {ready && <ErrorBoundary key={location.pathname}>
             <Routes>
               <Route path="/home" element={<Home />} />
-              <Route path="/plan" element={<Plan />} />
+              <Route path="/plan" element={<Plan
+                workoutCard={<section className="fitbest-plan-today" aria-labelledby="fitbest-plan-today">
+                  <div className="fitbest-plan-today-meta">
+                    <h2 id="fitbest-plan-today"><CalendarDays size={18} aria-hidden="true" />{t('Today')}</h2>
+                    <span>{fmtDate(today, true)}</span>
+                  </div>
+                  <p className="fitbest-plan-workout-name">{workoutName}</p>
+                  <button className="fitbest-training-button" type="button" onClick={start}>
+                    <Play size={18} aria-hidden="true" />{startLabel}
+                  </button>
+                </section>}
+              />} />
               <Route path="/plan/r/:id" element={<RoutineEdit />} />
               <Route path="/plan/programmes" element={<Programmes />} />
               <Route path="/plan/prog/:id" element={<ProgrammeEdit />} />
@@ -183,7 +203,8 @@ function FitbestTraining() {
             {' · '}<a href="./openfit-notice.txt">OpenGym / Gym visual</a>
           </footer>}
         </div>
-      </div>
+      </main>
+      {!workout && <TrainerNavigation openFitSection={navSection} />}
       <RestTimer />
       <Modals />
       <Toast />
@@ -196,7 +217,7 @@ const setting = getLangSetting()
 const language = setting === 'system' ? navigator.language.toLowerCase() : setting
 const locale = language.startsWith('zh') ? /(?:-tw|-hk|-hant)/i.test(language) ? 'zh-TW' : 'zh' : language.split('-')[0]
 await Promise.all([setLang(locale, true), useStore.getState().boot()])
-document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-createRoot(document.getElementById('root')).render(<HashRouter><FitbestTraining /></HashRouter>)
+document.documentElement.classList.toggle('hd', import.meta.env.VITE_BUILD === 'hd')
+createRoot(document.getElementById('root')).render(<HashRouter><NativeRuntime /><FitbestTraining /></HashRouter>)
 startMediaSync(useStore)
 startMediaPrefetch(useStore)

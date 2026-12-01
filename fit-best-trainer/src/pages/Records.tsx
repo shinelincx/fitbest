@@ -89,7 +89,7 @@ function RecordsList({ owner: user, sessionExpired, filter, setFilter }: {
     <div className="px-5 pt-5 hd:lg:px-8 hd:lg:pt-7">
       <header className="reveal reveal-1 mb-4">
         <h1 className="font-display text-[20px] font-bold leading-tight">{t('训练记录')}</h1>
-        <a href="./openfit.html#/history" className="mt-2 inline-flex min-h-10 items-center font-semibold text-sm text-primary">{t('计划训练记录')}</a>
+        <a href="./openfit.html#/history" className="mt-2 inline-flex min-h-11 items-center rounded-md border border-border bg-surface px-3 text-sm font-semibold text-primary-dark transition-colors active:bg-surface-2">{t('计划训练记录')}</a>
         <p className="mt-1 text-xs text-text-sub">
           {t('共 {{count}} 次训练', { count: items.length })}
         </p>

@@ -7,6 +7,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (text: string) => 
 vi.mock('../src/context/AuthContext', () => ({ useAuth: () => ({ sessionExpired: false }) }))
 
 import FitbestLayout from '../src/components/Layout'
+import TrainerNavigation from '../src/components/TrainerNavigation'
 import HyroxLayout from '../../hyrox-trainer/src/components/Layout'
 import BtweLayout from '../../btwe-trainer/src/components/Layout'
 
@@ -38,6 +39,17 @@ describe.each([
   })
 
   if (_name === 'FITBEST') {
+    it('将计划作为一级导航，动作库保持我的导航选中', () => {
+      const html = render('/')
+      expect(html).toContain('href="./openfit.html#/plan"')
+      expect(html).not.toContain('href="./openfit.html#/library"')
+      const libraryNav = renderToStaticMarkup(
+        <MemoryRouter initialEntries={['/library']}>
+          <TrainerNavigation openFitSection="profile" />
+        </MemoryRouter>,
+      )
+      expect(libraryNav).toMatch(/href=".\/index\.html#\/profile"[^>]*aria-current="page"/)
+    })
     it('资料和目标编辑给保存区预留空间', () => {
       for (const path of ['/profile/edit', '/profile/goals']) {
         expect(render(path)).not.toContain('<nav')

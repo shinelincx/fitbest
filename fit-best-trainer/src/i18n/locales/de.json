@@ -794,5 +794,10 @@
   "未选择设备或已取消": "Kein Gerät ausgewählt oder abgebrochen",
   "搜索失败：{{msg}}": "Suche fehlgeschlagen: {{msg}}",
   "连接失败：{{msg}}": "Verbindung fehlgeschlagen: {{msg}}",
-  "找不到设备？显示附近全部蓝牙设备": "Gerät nicht gefunden? Alle Bluetooth-Geräte in der Nähe anzeigen"
+  "找不到设备？显示附近全部蓝牙设备": "Gerät nicht gefunden? Alle Bluetooth-Geräte in der Nähe anzeigen",
+  "计划": "Plan",
+  "动作库": "Übungsbibliothek",
+  "搜索、筛选和收藏训练动作": "Übungen suchen, filtern und speichern",
+  "主导航": "Hauptnavigation",
+  "计划训练记录": "Verlauf geplanter Trainings"
 }

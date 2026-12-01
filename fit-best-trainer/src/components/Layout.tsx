@@ -1,30 +1,13 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Activity, BarChart3, Dumbbell, Home, Radar, User } from 'lucide-react'
+import { Link, Outlet, useLocation } from 'react-router-dom'
+import TrainerNavigation from './TrainerNavigation'
 import { useAuth } from '../context/AuthContext'
 import { loginReturn } from '../utils/loginReturn'
 import { updateFitbest, usePwa } from '../platform/pwa'
 
 // 是否 HD 平板版（由 .env.hd 的 VITE_BUILD=hd 决定）
 const IS_HD = import.meta.env.VITE_BUILD === 'hd'
-
-// 手机版底部导航（3 项）
-const NAV_ITEMS = [
-  { key: 'home', label: '首页', to: '/', icon: Home },
-  { key: 'records', label: '记录', to: '/records', icon: BarChart3 },
-  { key: 'profile', label: '我的', to: '/profile', icon: User },
-]
-
-// HD 版底部图标栏（6 项，始终显示）
-const HD_BOTTOM_ITEMS = [
-  { key: 'home', label: '首页', to: '/', icon: Home },
-  { key: 'discover', label: '搜索设备', to: '/discover', icon: Radar },
-  { key: 'machines', label: '智能器械', to: '/machines', icon: Dumbbell },
-  { key: 'strength', label: '力量训练', to: '/strength', icon: Activity },
-  { key: 'records', label: '训练记录', to: '/records', icon: BarChart3 },
-  { key: 'profile', label: '我的', to: '/profile', icon: User },
-]
 
 export default function Layout() {
   const { t } = useTranslation()
@@ -80,65 +63,7 @@ export default function Layout() {
         </div>
       </main>
 
-      {/* HD 版：始终显示的居中底部图标栏 */}
-      {IS_HD && !hideNav && (
-        <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
-          <div className="mx-auto flex h-[72px] max-w-[1280px] items-center justify-center gap-1">
-            {HD_BOTTOM_ITEMS.map((item) => {
-              const Icon = item.icon
-              return (
-                <NavLink
-                  key={item.key}
-                  to={item.to}
-                  end={item.to === '/'}
-                  className={({ isActive }) =>
-                    `flex flex-col items-center gap-0.5 rounded-md px-5 py-2 transition-colors ${
-                      isActive ? 'text-primary' : 'text-text-sub hover:text-text'
-                    }`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <Icon size={26} strokeWidth={isActive ? 2.4 : 1.8} />
-                      <span className="text-[13px] font-medium">{t(item.label)}</span>
-                    </>
-                  )}
-                </NavLink>
-              )
-            })}
-          </div>
-        </nav>
-      )}
-
-      {/* 手机版：底部 tab（任何宽度都显示，训练/登录/分享页隐藏） */}
-      {!IS_HD && !hideNav && (
-        <nav className="fixed bottom-0 left-1/2 z-50 w-full max-w-[430px] -translate-x-1/2 border-t border-border bg-surface/90 backdrop-blur-xl">
-          <div className="flex items-end justify-around px-2 pb-[env(safe-area-inset-bottom)] pt-2">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon
-              return (
-                <NavLink
-                  key={item.key}
-                  to={item.to}
-                  end={item.to === '/'}
-                  className={({ isActive }) =>
-                    `flex flex-1 flex-col items-center gap-1 py-2 transition-colors ${
-                      isActive ? 'text-primary' : 'text-text-sub'
-                    }`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <Icon size={22} strokeWidth={isActive ? 2.2 : 1.8} />
-                      <span className="text-[14px] font-medium">{t(item.label)}</span>
-                    </>
-                  )}
-                </NavLink>
-              )
-            })}
-          </div>
-        </nav>
-      )}
+      {!hideNav && <TrainerNavigation />}
     </div>
   )
 }
