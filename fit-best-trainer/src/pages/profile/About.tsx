@@ -34,7 +34,7 @@ export default function About() {
         <div>
           <p className="font-display text-xl font-bold">FITBEST</p>
           <p className="mt-1 text-[13px] text-primary">{t('一起，为了活力')}</p>
-          <p className="mt-1 font-mono text-[12px] text-text-sub">{t('版本 1.0.0')}</p>
+          <p className="mt-1 font-mono text-[12px] text-text-sub">{t('版本 1.0.1')}</p>
         </div>
       </section>
 
