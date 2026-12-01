@@ -53,3 +53,24 @@
 - 第三次尝试复用已通过验证的镜像，生产任务于 10:45:31 UTC 完成切换。服务端镜像摘要 `sha256:d5bec47864802f45d8b626bda4f0baa2d09a1cc96deefdea8f8740f34b911784`，Web 镜像摘要 `sha256:e8ad4a71f54939ad55cf280cd17a22a093c340059dab7bdaad48925c5f932ce4`。 [生产部署任务](https://github.com/shinelincx/fitbest/actions/runs/46624492893/job/142574500507)
 - 同一时点的线上只读核验确认运行版本、Flyway `20.8` 成功以及加密主密钥格式有效。海康应用未配置或启用，启用团队及绑定设备均为 0。照片公网源站与照片加密密钥缺失。记录只包含状态和计数。 [生产只读验收](https://github.com/shinelincx/fitbest/actions/runs/46629310348)
 - 公网健康为 `UP`，readiness 和前端入口为 200。后台新门禁脚本 `door-access-DzIBM250.js` 包含运营接口路径，手机入口脚本 `index-CrvTalYf.js` 包含照片质量接口路径。匿名应用配置、设备列表、照片质量接口返回 401。生产后台浏览器打开门禁入口后，地址确认保护中止后续页面操作。 [健康探针](https://cloud.thinkfiter.com/actuator/health) · [后台门禁入口](https://cloud.thinkfiter.com/fit-best/door-access) · [手机入口](https://cloud.thinkfiter.com/fitbest/)
+
+## 2026-12-01 · 开发者凭据与调试平台复核
+
+- 海康 `/auth/exchangeAppToken` 使用应用 Key、Secret。当前 `/auth/third/saas/getSaasAccessToken` 和 `/auth/third/saas/refreshSaasAccessToken` 的请求头表同时要求 `App-Access-Token` 与 `User-Access-Token`。前者以 `authTeamNo` 换目标团队凭证，后者还需现有团队令牌和刷新令牌。海康授权码接口可取得作为前置凭证的 `userAccessToken`。 [获取应用访问凭证](https://open.hikiot.com/documents/detail/11?docId=2065339819361644625) · [获取团队访问凭证](https://open.hikiot.com/documents/detail/11?docId=1981639347967160410) · [刷新团队访问凭证](https://open.hikiot.com/documents/detail/11?docId=1981639387167129698) · [授权码获取用户访问凭证](https://open.hikiot.com/documents/detail/11?docId=1825505918251511813)
+- 核对调试工具公开前端脚本 `chunk-0e045b77.5770ff89.js`。工具按应用读取应用令牌和用户令牌，将已有值填入接口请求头。用户令牌尚未取得时，凭证区提供授权入口。未登录海康调试平台发起授权或执行真实接口。 [海康 API 调试平台](https://open.hikiot.com/util)
+- 海康 SaaS 身份与授权说明的 2026-06-12 版另列 JSSDK 或 Web 弹窗的免密授权流程。文档将产生的团队访问凭证用于后续 SaaS 业务请求。现网没有接入该流程，其回调与刷新完整组合仍需验证。 [SaaS 身份及授权流程](https://open.hikiot.com/documents/detail/11?docId=2065322761601241170) · [SaaS 免密登录](https://open.hikiot.com/documents/detail/11?docId=2066693808250503181)
+
+## 2026-12-01 · 获取团队和部门编号复核
+
+- 海康官方 SaaS 测试指南指向海康互联 App 的「团队管理」查看「团队 ID」。开放平台测试团队页面将 `teamNo` 标为「团队编号」。Fitbest 把设备所属且已授权的海康团队编号传作 `authTeamNo`。 [测试 SaaS 应用](https://open.hikiot.com/documents/detail/13?docId=2039952866512551945) · [获取授权团队访问凭证](https://open.hikiot.com/documents/detail/11?docId=1981639347967160410)
+- 部门资源说明给出系统生成的 `BM` 前缀。查询子部门可从根组织开始，响应 `data.teamDepartVOs` 中含名称和编号；查询详情时省略 `departNo` 可取根部门。两个查询页的当前应用类型均为「团队内部应用」。 [部门资源说明](https://open.hikiot.com/documents/detail/11?docId=1867167254601556059) · [查询部门通讯录](https://open.hikiot.com/documents/detail/11?docId=1846101620354736178) · [查询部门详情](https://open.hikiot.com/documents/detail/11?docId=1852175355436359754)
+
+## 2026-12-01 · 海康错误 400024 复核
+
+- 用户在 Fitbest 校验并保存海康团队时收到 `400024`。海康公共错误码将其归类为当前应用类型不受该接口支持。公开的团队凭证页将获取与刷新标注为「所有」，具体应用真实返回的调用阶段还未核实。 [海康公共错误码](https://open.hikiot.com/documents/detail/11?docId=1823649026990485552) · [获取团队令牌](https://open.hikiot.com/documents/detail/11?docId=1981639347967160410) · [刷新团队令牌](https://open.hikiot.com/documents/detail/11?docId=1981639387167129698)
+- 同期公开的海康 SaaS Web 授权时序图说明在用户同意授权后，回调地址将带回团队访问凭证。该入口尚未在 Fitbest 上线，当前代码调用应用交换端点及按团队编号的令牌端点。 [海康 SaaS Web 授权](https://open.hikiot.com/documents/detail/11?docId=2066693808250503181) · [已部署令牌代码](https://github.com/shinelincx/fitbest/blob/6b338efabd6dc2586d7a2becb4aab7309f2c121e/fitbest-server/src/main/java/com/ifitbest/server/module/dooraccess/DoorAccessCloud.java#L327-L349)
+
+## 2026-12-01 · 内部自建应用实查
+
+- 已登录的海康控制台显示当前 Fitbest 配置使用的 `best` 位于「内部自建应用」，当前账号 SaaS 列表为空。两端应用 Key 后四位一致。现网仍按 SaaS 换取目标团队令牌，这一应用类型错配解释了该路径上的 `400024`。 [海康控制台](https://open.hikiot.com/workbench) · [海康公共错误码](https://open.hikiot.com/documents/detail/11?docId=1823649026990485552)
+- 在海康调试台使用已有凭据，部门详情接口留空 `departNo`，返回 HTTP 200、业务 `code=0`、`level=0` 和实际 `departNo`。只读取部门，未操作门锁或改变海康权限。成员查询在浏览器自动化连接中断前未完成。 [查询部门详情](https://open.hikiot.com/documents/detail/11?docId=1852175355436359754) · [查询部门下成员](https://open.hikiot.com/documents/detail/11?docId=1852175434050195640)

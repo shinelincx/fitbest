@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 class DoorAccessSettings {
-    record Credentials(String appKey, String appSecret, String developerToken, boolean encrypted) {
+    record Credentials(String appKey, String appSecret, String developerToken, boolean encrypted, boolean internal) {
         @Override public String toString() { return "DoorAccessCredentials[protected]"; }
     }
     record Application(UUID revision, boolean enabled, Credentials credentials) {}
@@ -45,7 +45,8 @@ class DoorAccessSettings {
     Map<String, Object> status() {
         var app = application();
         return app == null ? Map.of("configured", false) : Map.of("configured", true, "enabled", app.enabled(),
-            "encrypted", app.credentials().encrypted(), "appKeyHint", hint(app.credentials().appKey()),
+            "encrypted", app.credentials().encrypted(), "internal", app.credentials().internal(),
+            "appKeyHint", hint(app.credentials().appKey()),
             "revision", app.revision());
     }
 
@@ -55,7 +56,7 @@ class DoorAccessSettings {
         var credentials = new Credentials(input(incoming.appKey(), previous == null ? "" : previous.appKey()),
             input(incoming.appSecret(), previous == null ? "" : previous.appSecret()),
             input(incoming.developerToken(), previous == null ? "" : previous.developerToken()),
-            incoming.encrypted());
+            incoming.encrypted(), incoming.internal());
         if (credentials.appKey().isBlank() || credentials.appSecret().isBlank() || credentials.developerToken().isBlank()) {
             throw BizException.badRequest("请填写应用 Key、应用密钥和开发者授权凭据");
         }

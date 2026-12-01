@@ -23,7 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class DoorAccessOperations {
-    record ApplicationInput(String appKey, String appSecret, String developerToken, boolean encrypted, boolean enabled) {
+    record ApplicationInput(String appKey, String appSecret, String developerToken, boolean encrypted,
+                            boolean enabled, Boolean internal) {
         @Override public String toString() { return "DoorAccessApplication[protected]"; }
     }
     record TeamInput(String authTeamNo, String departmentNo, boolean enabled) {}
@@ -56,31 +57,49 @@ class DoorAccessOperations {
         platform(actor);
         db.queryForObject("SELECT pg_advisory_xact_lock(1161943131)", (rs, n) -> Boolean.TRUE);
         db.queryForObject("SELECT pg_advisory_xact_lock(1161943120)", (rs, n) -> Boolean.TRUE);
-        if ((!input.enabled() || !cloud.compatibleAppKey(input.appKey())) && Boolean.TRUE.equals(db.queryForObject("""
+        boolean previousInternal = cloud.internalApplication();
+        boolean internal = input.internal() == null ? previousInternal : input.internal();
+        boolean modeChanged = internal != previousInternal;
+        boolean appKeyChanged = !cloud.compatibleAppKey(input.appKey());
+        if ((!input.enabled() || modeChanged || appKeyChanged) && Boolean.TRUE.equals(db.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM door_access_grants WHERE allowed OR effective_allowed OR state='revoking')
             """, Boolean.class))) throw conflict("请先处理仍有效或待撤销的门禁授权");
+        if ((modeChanged || (internal && appKeyChanged))
+            && first("SELECT org_id FROM door_access_teams WHERE enabled LIMIT 1") != null) {
+            throw conflict("请先停用现有海康团队授权，再切换应用配置");
+        }
         settings.save(new DoorAccessSettings.Credentials(input.appKey(), input.appSecret(),
-            input.developerToken(), input.encrypted()), input.enabled());
-        record(actor, UUID.fromString(actor.orgId()), null, "door.app.update", "1", Map.of("enabled", input.enabled()));
+            input.developerToken(), input.encrypted(), internal), input.enabled());
+        record(actor, UUID.fromString(actor.orgId()), null, "door.app.update", "1",
+            Map.of("enabled", input.enabled(), "internal", internal));
     }
 
     List<Map<String, Object>> organizations(AdminPayload actor) {
         orgManager(actor, UUID.fromString(actor.orgId()));
-        return db.queryForList("""
+        var organizations = db.queryForList("""
             SELECT o.id,o.name,t.auth_team_no,t.department_no,t.enabled
             FROM orgs o LEFT JOIN door_access_teams t ON t.org_id=o.id
             WHERE (? OR o.id=?) ORDER BY o.name
             """, isPlatform(actor), UUID.fromString(actor.orgId()));
+        boolean internal = cloud.internalApplication();
+        organizations.forEach(row -> row.put("internal", internal));
+        return organizations;
     }
 
     @Transactional
     public void saveTeam(AdminPayload actor, UUID org, TeamInput input) {
         orgManager(actor, org);
         String team = identifier(input.authTeamNo(), "海康团队编号");
-        String department = identifier(input.departmentNo(), "部门编号");
         db.queryForObject("SELECT pg_advisory_xact_lock(1161943120)", (rs, n) -> Boolean.TRUE);
+        boolean internal = cloud.internalApplication();
         if (first("SELECT id FROM orgs WHERE id=? FOR UPDATE", org) == null) throw notFound("组织不存在");
-        var before = first("SELECT auth_team_no FROM door_access_teams WHERE org_id=?", org);
+        var before = first("SELECT auth_team_no,department_no FROM door_access_teams WHERE org_id=?", org);
+        String rawDepartment = input.departmentNo();
+        if (internal && !input.enabled() && (rawDepartment == null || rawDepartment.isBlank()) && before != null) {
+            rawDepartment = (String) before.get("department_no");
+        }
+        String department = internal && input.enabled() && (rawDepartment == null || rawDepartment.isBlank())
+            ? "" : identifier(rawDepartment, "部门编号");
         var legacy = before == null ? cloud.legacySites(org) : Map.<UUID, DoorAccessCloud.Site>of();
         boolean hasGrants = Boolean.TRUE.equals(db.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
@@ -94,7 +113,11 @@ class DoorAccessOperations {
             throw conflict("该海康团队已绑定其他组织");
         }
         if (input.enabled()) {
-            provider(() -> { cloud.verifyTeam(team); return true; });
+            if (internal && first("SELECT org_id FROM door_access_teams WHERE enabled AND org_id<>? LIMIT 1", org) != null) {
+                throw conflict("内部自建应用只能启用其所属的一个海康团队");
+            }
+            String requestedDepartment = department;
+            department = provider(() -> cloud.verifyTeam(team, requestedDepartment));
         }
         db.update("""
             INSERT INTO door_access_teams(org_id,auth_team_no,department_no,enabled) VALUES (?,?,?,?)

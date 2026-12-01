@@ -208,6 +208,43 @@ test('门禁管理员审批卡号并向指定门店提交授权', async ({ page 
   await expect(page.getByRole('button', { name: '撤销本店授权' })).toBeVisible()
 })
 
+test('门禁内部自建应用可以留空部门并自动获取根部门', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  let internal = false
+  let teamSaved = false
+  await page.route('**/admin/door-access/**', route => {
+    const endpoint = new URL(route.request().url()).pathname.split('/door-access/')[1]
+    if (endpoint === 'operations/application') {
+      if (route.request().method() === 'PUT') {
+        expect(route.request().postDataJSON()).toMatchObject({ internal: true, appKey: '', appSecret: '' })
+        internal = true
+      }
+      return route.fulfill({ json: { configured: true, encrypted: true, enabled: true, internal } })
+    }
+    if (endpoint === 'operations/teams') return route.fulfill({ json: [
+      { id: 'org-1', name: '门禁组织', internal, enabled: teamSaved },
+    ] })
+    if (endpoint === 'operations/teams/org-1') {
+      expect(route.request().postDataJSON()).toMatchObject({ authTeamNo: 'TEAM-TEST', departmentNo: '', enabled: true })
+      teamSaved = true
+      return route.fulfill({ json: {} })
+    }
+    return route.fulfill({ json: [] })
+  })
+  await page.goto('/fit-best/door-access?view=hik')
+  await page.getByRole('checkbox', { name: /内部自建应用/ }).check()
+  await page.getByRole('button', { name: '保存应用配置' }).click()
+  await expect(page.getByText('海康应用配置已保存')).toBeVisible()
+  await page.getByRole('combobox', { name: '配置授权的组织' }).click()
+  await page.getByText('门禁组织 · 未配置', { exact: true }).click()
+  await expect(page.getByLabel('部门编号')).toHaveAttribute('placeholder', '启用时留空自动获取根部门')
+  await page.getByLabel('授权团队编号').fill('TEAM-TEST')
+  await page.getByRole('checkbox', { name: '启用团队' }).check()
+  await page.getByRole('button', { name: '校验并保存' }).click()
+  await expect(page.getByText('组织海康授权已保存')).toBeVisible()
+  expect(teamSaved).toBe(true)
+})
+
 test('门禁门点直接控门并可查询海康通行记录', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   const device = { id: 'device-1', gym_id: 'gym-1', gym_name: '试点门店', name: '训练区设备',

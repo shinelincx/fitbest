@@ -224,8 +224,25 @@ class DoorAccessPostgresTest {
         assertThat(app.getStatusCode().value()).as("保存应用的响应体 %s", app.getBody()).isEqualTo(200);
         assertThat(call(HttpMethod.GET, root + "/application", platform, null).getBody()).contains("configured").doesNotContain(secret);
         assertThat(call(HttpMethod.GET, root + "/application", local, null).getStatusCode().value()).isEqualTo(403);
-        assertThat(call(HttpMethod.PUT, root + "/teams/" + ORG, platform, Map.of(
-            "authTeamNo", "TEAM-TEST", "departmentNo", "DEPT-TEST", "enabled", true)).getStatusCode().value()).isEqualTo(200);
+        String teamPath = root + "/teams/" + ORG;
+        var teamInput = Map.of("authTeamNo", "TEAM-TEST", "departmentNo", "DEPT-TEST", "enabled", true);
+        try {
+            FAKE.unsupportedAppTypeEndpoint.set("/auth/exchangeAppToken");
+            var rejectedApp = call(HttpMethod.PUT, teamPath, platform, teamInput);
+            assertThat(rejectedApp.getStatusCode().value()).isEqualTo(409);
+            assertThat(rejectedApp.getBody()).contains("获取应用访问凭证", "400024", "不支持当前应用类型")
+                .doesNotContain(secret, "test-developer");
+
+            FAKE.unsupportedAppTypeEndpoint.set("/auth/third/saas/getSaasAccessToken");
+            var rejectedTeam = call(HttpMethod.PUT, teamPath, platform, teamInput);
+            assertThat(rejectedTeam.getStatusCode().value()).isEqualTo(409);
+            assertThat(rejectedTeam.getBody()).contains("获取授权团队访问凭证", "400024", "不支持当前应用类型")
+                .doesNotContain(secret, "test-developer");
+            assertThat(db.queryForObject("SELECT count(*) FROM door_access_teams WHERE org_id=?", Integer.class, ORG)).isZero();
+        } finally {
+            FAKE.unsupportedAppTypeEndpoint.set(null);
+        }
+        assertThat(call(HttpMethod.PUT, teamPath, platform, teamInput).getStatusCode().value()).isEqualTo(200);
         assertThat(db.queryForObject("""
             SELECT d.serial FROM door_access_grants g JOIN door_access_devices d ON d.id=g.device_id WHERE g.id=?
             """, String.class, legacyGrant)).isEqualTo("PILOT-TEST");
@@ -279,6 +296,29 @@ class DoorAccessPostgresTest {
             db.update("DELETE FROM door_access_requests WHERE user_id=?", secondUser);
             db.update("DELETE FROM user_identities WHERE user_id=?", secondUser);
             db.update("DELETE FROM users WHERE id=?", secondUser);
+        }
+
+        var internalApp = Map.of("encrypted", true, "enabled", true, "internal", true);
+        assertThat(call(HttpMethod.PUT, root + "/application", platform, internalApp).getStatusCode().value()).isEqualTo(409);
+        assertThat(call(HttpMethod.PUT, teamPath, platform, Map.of(
+            "authTeamNo", "TEAM-TEST", "departmentNo", "DEPT-TEST", "enabled", false)).getStatusCode().value()).isEqualTo(200);
+        assertThat(call(HttpMethod.PUT, root + "/application", platform, internalApp).getStatusCode().value()).isEqualTo(200);
+        assertThat(call(HttpMethod.GET, root + "/application", platform, null).getBody()).contains("\"internal\":true");
+        FAKE.unsupportedAppTypeEndpoint.set("/auth/third/saas/getSaasAccessToken");
+        try {
+            var wrongTeam = call(HttpMethod.PUT, teamPath, platform, Map.of("authTeamNo", "UNRELATED", "enabled", true));
+            assertThat(wrongTeam.getStatusCode().value()).isEqualTo(409);
+            assertThat(wrongTeam.getBody()).contains("所属团队与填写的团队编号不一致");
+            var internalTeam = call(HttpMethod.PUT, teamPath, platform, Map.of("authTeamNo", "TEAM-TEST", "enabled", true));
+            assertThat(internalTeam.getStatusCode().value()).as("内部自建团队响应 %s", internalTeam.getBody()).isEqualTo(200);
+            assertThat(db.queryForObject("SELECT department_no FROM door_access_teams WHERE org_id=?", String.class, ORG))
+                .isEqualTo("BM-ROOT");
+            assertThat(call(HttpMethod.GET, root + "/teams/" + ORG + "/devices", platform, null).getBody()).contains("SECOND-TEST");
+            assertThat(FAKE.deviceUserToken.get()).isEqualTo("test-developer");
+            assertThat(call(HttpMethod.PUT, root + "/application", platform,
+                Map.of("appKey", "another-application", "encrypted", true, "enabled", true)).getStatusCode().value()).isEqualTo(409);
+        } finally {
+            FAKE.unsupportedAppTypeEndpoint.set(null);
         }
     }
 
@@ -344,6 +384,8 @@ class DoorAccessPostgresTest {
         final AtomicBoolean offline = new AtomicBoolean();
         final AtomicReference<List<Map<String, Object>>> rows = new AtomicReference<>(List.of());
         final AtomicReference<JsonNode> control = new AtomicReference<>();
+        final AtomicReference<String> unsupportedAppTypeEndpoint = new AtomicReference<>();
+        final AtomicReference<String> deviceUserToken = new AtomicReference<>();
         long nextKey = 1;
 
         FakeCloud() {
@@ -368,15 +410,27 @@ class DoorAccessPostgresTest {
             boolean encrypted = !path.equals("/auth/exchangeAppToken");
             JsonNode body = json.readTree(exchange.getRequestBody());
             if (encrypted && body != null) body = json.readTree(rsa(false, body.path("bodySecret").asText()));
+            String clearQuery = "";
             if (encrypted && "GET".equals(exchange.getRequestMethod())) {
                 String query = exchange.getRequestURI().getRawQuery();
                 assertThat(query).startsWith("querySecret=");
-                assertThat(rsa(false, URLDecoder.decode(query.substring("querySecret=".length()), StandardCharsets.UTF_8))).contains("=");
+                clearQuery = rsa(false, URLDecoder.decode(query.substring("querySecret=".length()), StandardCharsets.UTF_8));
+                assertThat(clearQuery).contains("=");
             }
             Object data = switch (path) {
                 case "/auth/exchangeAppToken" -> Map.of("appAccessToken", "app", "expiresIn", 2);
                 case "/auth/third/saas/getSaasAccessToken" -> Map.of("saasAccessToken", "team", "expiresIn", 7);
-                case "/team/v1/person/page", "/issue/v1/authorityConfig/page" -> List.of();
+                case "/team/v1/depart/getDepartDetail" -> {
+                    assertThat(clearQuery).isEqualTo("departNo=");
+                    assertThat(exchange.getRequestHeaders().getFirst("App-Access-Token")).isEqualTo("app");
+                    yield Map.of("departNo", "BM-ROOT");
+                }
+                case "/team/v1/person/page" -> {
+                    if (!clearQuery.contains("departNo=BM-ROOT")) yield List.of();
+                    assertThat(exchange.getRequestHeaders().getFirst("User-Access-Token")).isEqualTo("test-developer");
+                    yield List.of(Map.of("teamNo", "TEAM-TEST"));
+                }
+                case "/issue/v1/authorityConfig/page" -> List.of();
                 case "/team/v1/person/add" -> Map.of("personNo", "PERSON-TEST");
                 case "/team/v1/person/listIdentifications" -> List.copyOf(credentials.values());
                 case "/team/v1/person/addIdentification" -> {
@@ -395,8 +449,11 @@ class DoorAccessPostgresTest {
                     yield "BATCH-" + issues.size();
                 }
                 case "/issue/v1/issuedJob/batchDetailPage" -> rows.get();
-                case "/device/v1/page" -> List.of(Map.of("deviceSerial","SECOND-TEST","name","训练区门禁",
-                    "status",1,"model","DS-K1T6QT-F72MW","ignored","private-fixture"));
+                case "/device/v1/page" -> {
+                    deviceUserToken.set(exchange.getRequestHeaders().getFirst("User-Access-Token"));
+                    yield List.of(Map.of("deviceSerial","SECOND-TEST","name","训练区门禁",
+                        "status",1,"model","DS-K1T6QT-F72MW","ignored","private-fixture"));
+                }
                 case "/device/v1/info" -> Map.of("deviceSerial","SECOND-TEST","status",1,"model","DS-K1T6QT-F72MW");
                 case "/device/direct/v1/doorControl/remoteControlDoor" -> {
                     control.set(body);
@@ -408,6 +465,7 @@ class DoorAccessPostgresTest {
                 default -> "unexpected";
             };
             int code = data.equals("unexpected") ? 400014 : path.endsWith("/manualIssue") && offline.get() ? 160101 : 0;
+            if (path.equals(unsupportedAppTypeEndpoint.get())) code = 400024;
             if (path.endsWith("/remoteControlDoor")) {
                 code = switch (body.path("payload").path("cmd").asText()) {
                     case "open" -> 160101;

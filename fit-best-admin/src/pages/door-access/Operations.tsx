@@ -8,11 +8,11 @@ export type DoorDevice = {
   id: string; gym_id: string; org_id: string; gym_name: string; serial: string
   name: string; enabled: boolean; managed: boolean; team_active: boolean
 }
-type Team = { id: string; name: string; auth_team_no?: string; department_no?: string; enabled?: boolean }
+type Team = { id: string; name: string; auth_team_no?: string; department_no?: string; enabled?: boolean; internal?: boolean }
 type Gym = { id: string; name: string; org_id: string }
 type Point = { id: string; door_no: number; channel_no: number; name: string; enabled: boolean }
 type VendorDevice = { serial: string; name: string; model: string; online: number }
-type App = { configured: boolean; enabled?: boolean; encrypted?: boolean; appKeyHint?: string }
+type App = { configured: boolean; enabled?: boolean; encrypted?: boolean; internal?: boolean; appKeyHint?: string }
 type Operator = { id: string; name: string; org_name: string; gym_name: string; granted: boolean }
 type Row = { id: string; [column: string]: unknown }
 const controls = [
@@ -51,7 +51,9 @@ export function HikConfiguration() {
   const action = useAction()
 
   const refresh = useCallback(async () => {
-    setTeams(await http.get<Team[]>(`${doorOperations}/teams`))
+    const next = await http.get<Team[]>(`${doorOperations}/teams`)
+    setTeams(next)
+    setOrg(previous => next.find(team => team.id === previous?.id))
     if (role === 'super') {
       const [application, people] = await Promise.all([
         http.get<App>(`${doorOperations}/application`), http.get<Operator[]>(`${doorOperations}/operators`),
@@ -69,7 +71,7 @@ export function HikConfiguration() {
     void action.run(async () => {
       await http.put(`${doorOperations}/application`, {
         appKey: values.get('appKey'), appSecret: values.get('appSecret'), developerToken: values.get('developerToken'),
-        enabled: values.has('enabled'), encrypted: values.has('encrypted'),
+        enabled: values.has('enabled'), encrypted: values.has('encrypted'), internal: values.has('internal'),
       })
       form.reset()
       await refresh()
@@ -91,13 +93,14 @@ export function HikConfiguration() {
   return <div className="admin-view-body">
     {action.notice && <p role="status">{action.notice}</p>}
     {role === 'super' && app && <section aria-labelledby="hik-app-title">
-      <Typography.Title level={4} id="hik-app-title">SaaS 应用配置</Typography.Title>
+      <Typography.Title level={4} id="hik-app-title">海康应用配置</Typography.Title>
       <p>{app.configured ? `应用 ${app.appKeyHint} · ${app.enabled ? '已启用' : '已停用'}。留空保留现有凭据。` : '应用尚未配置'}</p>
-      <form onSubmit={writeApp} key={`${app.configured}:${app.enabled}:${app.encrypted}`}>
+      <form onSubmit={writeApp} key={`${app.configured}:${app.enabled}:${app.encrypted}:${app.internal}`}>
         <Space wrap>
           <label htmlFor="hik-key">应用 Key</label><Input id="hik-key" name="appKey" required={!app.configured} autoComplete="off" />
           <label htmlFor="hik-secret">应用密钥</label><Input.Password id="hik-secret" name="appSecret" required={!app.configured} autoComplete="new-password" />
-          <label htmlFor="hik-token">开发者授权凭据</label><Input.Password id="hik-token" name="developerToken" required={!app.configured} autoComplete="new-password" />
+          <label htmlFor="hik-token">海康用户访问凭证</label><Input.Password id="hik-token" name="developerToken" required={!app.configured} autoComplete="new-password" />
+          <Checkbox name="internal" defaultChecked={app.internal ?? false}>内部自建应用（取消勾选使用 SaaS）</Checkbox>
           <Checkbox name="encrypted" defaultChecked={app.encrypted ?? true}>接口加密</Checkbox>
           <Checkbox name="enabled" defaultChecked={app.enabled ?? false}>启用应用</Checkbox>
           <Button type="primary" htmlType="submit" loading={action.busy}>保存应用配置</Button>
@@ -112,7 +115,8 @@ export function HikConfiguration() {
         value={org?.id} onChange={id => setOrg(teams.find(team => team.id === id))} style={{ minWidth: 200 }} />
       {org && <form key={org.id} onSubmit={writeTeam} style={{ marginTop: 12 }}><Space wrap>
         <label htmlFor="hik-team">授权团队编号</label><Input id="hik-team" name="authTeamNo" required defaultValue={org.auth_team_no} />
-        <label htmlFor="hik-dept">部门编号</label><Input id="hik-dept" name="departmentNo" required defaultValue={org.department_no} />
+        <label htmlFor="hik-dept">部门编号</label><Input id="hik-dept" name="departmentNo"
+          required={!org.internal} placeholder={org.internal ? '启用时留空自动获取根部门' : undefined} defaultValue={org.department_no} />
         <Checkbox name="teamEnabled" defaultChecked={org.enabled ?? true}>启用团队</Checkbox>
         <Button type="primary" htmlType="submit" loading={action.busy}>校验并保存</Button>
       </Space></form>}

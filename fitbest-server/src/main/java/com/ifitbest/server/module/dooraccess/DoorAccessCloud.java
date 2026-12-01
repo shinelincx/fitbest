@@ -43,7 +43,22 @@ class DoorAccessCloud {
 
     static final class Failure extends RuntimeException {
         final int code;
-        Failure(int code) { super("海康接口错误 " + code); this.code = code; }
+
+        Failure(int code, String path) {
+            super(message(code, path));
+            this.code = code;
+        }
+
+        private static String message(int code, String path) {
+            if (code != 400024) return "海康接口错误 " + code;
+            String operation = switch (path) {
+                case "/auth/exchangeAppToken" -> "获取应用访问凭证";
+                case "/auth/third/saas/getSaasAccessToken" -> "获取授权团队访问凭证";
+                case "/auth/third/saas/refreshSaasAccessToken" -> "刷新授权团队访问凭证";
+                default -> "接口调用";
+            };
+            return "海康" + operation + "失败（400024），该接口不支持当前应用类型";
+        }
     }
 
     private final ObjectMapper json;
@@ -105,7 +120,7 @@ class DoorAccessCloud {
 
     boolean configured(UUID gym, UUID org) {
         if (!bound(gym, org, null).isEmpty()) return true;
-        if (teamRecorded(org)) return false;
+        if (teamRecorded(org) || internalApplication()) return false;
         Site site = sites.get(gym);
         return site != null && site.managed() && org.equals(site.orgId());
     }
@@ -121,7 +136,8 @@ class DoorAccessCloud {
         String targetSerial = previousSerial != null ? previousSerial : legacy == null ? null : legacy.deviceSerial();
         if (targetSerial != null) bound = bound.stream().filter(site -> targetSerial.equals(site.deviceSerial())).toList();
         if (bound.size() == 1) return bound.get(0);
-        if (legacy != null && legacy.deviceSerial().equals(targetSerial) && !teamRecorded(org)) return legacy;
+        if (legacy != null && legacy.deviceSerial().equals(targetSerial)
+            && !teamRecorded(org) && !internalApplication()) return legacy;
         throw new IllegalStateException("请选择已配置且启用的门禁设备");
     }
 
@@ -156,10 +172,39 @@ class DoorAccessCloud {
         return existing.isBlank() || candidate.strip().equals(existing);
     }
 
-    synchronized void verifyTeam(String team) {
+    boolean internalApplication() {
+        var stored = settings.application();
+        return stored != null && stored.credentials().internal();
+    }
+
+    synchronized String verifyTeam(String team, String department) {
         useSettings();
-        teams.remove(team);
-        getTeam(team);
+        if (!current.internal()) {
+            teams.remove(team);
+            getTeam(team);
+            return department;
+        }
+        String appToken = getApp().access();
+        String root = internalDepartment(appToken, "");
+        var member = call("GET", "/team/v1/person/page",
+            Map.of("departNo", root, "hasLeafDepart", true, "page", 1, "size", 1),
+            appToken, current.developerToken(), current.encrypted()).path("data").path(0);
+        if (member.path("teamNo").asText().isBlank()) {
+            throw new IllegalStateException("无法核实内部应用所属团队，请检查该应用的团队成员查询权限");
+        }
+        if (!team.equals(member.path("teamNo").asText())) {
+            throw new IllegalStateException("当前内部自建应用所属团队与填写的团队编号不一致");
+        }
+        if (department.isBlank() || department.equals(root)) return root;
+        if (!department.equals(internalDepartment(appToken, department))) {
+            throw new IllegalStateException("海康返回的部门编号与填写值不一致");
+        }
+        return department;
+    }
+
+    private String internalDepartment(String appToken, String department) {
+        return requireId(call("GET", "/team/v1/depart/getDepartDetail", Map.of("departNo", department),
+            appToken, null, current.encrypted()).path("data").path("departNo"));
     }
 
     JsonNode devices(String team, int page) {
@@ -306,7 +351,18 @@ class DoorAccessCloud {
 
     private synchronized JsonNode business(Site site, String method, String path, Map<String, ?> fields) {
         useSettings();
-        return call(method, path, fields, getApp().access(), getTeam(site.authTeamNo()), current.encrypted());
+        String userToken;
+        if (current.internal()) {
+            if (!Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM door_access_teams WHERE auth_team_no=? AND enabled)
+                """, Boolean.class, site.authTeamNo()))) {
+                throw new IllegalStateException("请先校验并启用内部自建应用所属的海康团队");
+            }
+            userToken = current.developerToken();
+        } else {
+            userToken = getTeam(site.authTeamNo());
+        }
+        return call(method, path, fields, getApp().access(), userToken, current.encrypted());
     }
 
     private void useSettings() {
@@ -317,7 +373,8 @@ class DoorAccessCloud {
             app = null;
             teams.clear();
             revision = desiredRevision;
-            current = stored == null ? new DoorAccessSettings.Credentials(key, secret, developerToken, encrypted) : stored.credentials();
+            current = stored == null ? new DoorAccessSettings.Credentials(key, secret, developerToken, encrypted, false)
+                : stored.credentials();
         }
         if (current.appKey().isBlank() || current.appSecret().isBlank() || current.developerToken().isBlank()) {
             throw new IllegalStateException("海康应用配置未完成");
@@ -376,7 +433,7 @@ class DoorAccessCloud {
             if (response.statusCode() != 200) throw new IllegalStateException("海康接口 HTTP " + response.statusCode());
             var result = json.readTree(response.body());
             int code = result.path("code").asInt(-1);
-            if (code != 0) throw new Failure(code);
+            if (code != 0) throw new Failure(code, path);
             if (encrypt && result.path("data").isTextual() && !result.path("data").asText().isBlank()) {
                 ((com.fasterxml.jackson.databind.node.ObjectNode) result)
                     .set("data", json.readTree(rsa(false, result.path("data").asText())));
