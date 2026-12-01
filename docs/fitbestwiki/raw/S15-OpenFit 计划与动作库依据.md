@@ -70,3 +70,5 @@ Fitbest 在当前工作区运行 `npm run test -- tests/strength-ownership.test.
 ## 下级页面与平台训练目录生产验收
 
 - 用户授权推送并部署。远端基线 73e16fc0 已发布运营后台 A 版布局。整合时沿用该布局的导航和路由边界，并回归计划与动作库入口。生产发布使用 GitHub Actions 和迁移 V20.7。正式验收使用隔离浏览器、临时账号与合成数据，核对匿名/普通后台权限、草稿隔离、发布与采用、动作详情和下架，结束后核对验收数据清理。 [发布基线](https://github.com/shinelincx/fitbest/actions/runs/46607185607)
+
+- 首轮 6c6f4fb1 的构建与测试通过。Web 镜像构建时，根目录 .dockerignore 过滤了后台编辑器引用的动作分类 JSON，发布失败并跳过生产部署。将单一分类资源纳入构建上下文后重发。 [首次流水线](https://github.com/shinelincx/fitbest/actions/runs/46614683003)

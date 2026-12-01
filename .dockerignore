@@ -5,6 +5,8 @@ fitbest-server/**
 fitbest-server/deploy/**
 !fitbest-server/deploy/build-web.mjs
 !fitbest-server/deploy/publish-web.sh
+# The admin editor shares the server catalog taxonomy.
+!fitbest-server/src/main/resources/platform-training-builtin.json
 !fit-best-trainer/
 fit-best-trainer/**
 !hyrox-trainer/
