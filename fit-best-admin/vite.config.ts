@@ -19,6 +19,12 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    fs: { allow: [
+      __dirname,
+      path.resolve(__dirname, '../fit-best-trainer/src/openfit/upstream/frontend/src/lib/exercises-data.js'),
+      path.resolve(__dirname, '../fit-best-trainer/src/openfit/upstream/frontend/src/exercise-names/zh.js'),
+      path.resolve(__dirname, '../fitbest-server/src/main/resources/platform-training-builtin.json'),
+    ] },
     proxy: {
       '/fit-best/api': {
         target: process.env.VITE_API_TARGET || 'http://localhost:3000',

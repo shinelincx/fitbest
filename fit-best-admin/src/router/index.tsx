@@ -30,6 +30,7 @@ const MachineNavigation = lazy(() => import('@/pages/system/MachineNavigation'))
 const GymSettings = lazy(() => import('@/pages/system/GymSettings'))
 const Password = lazy(() => import('@/pages/system/Password'))
 const Website = lazy(() => import('@/pages/system/Website'))
+const PlatformTrainingContent = lazy(() => import('@/pages/training-content'))
 const EquipmentContent = lazy(() => import('@/pages/equipment-content'))
 
 function PageLoading() {
@@ -75,6 +76,8 @@ export const router = createBrowserRouter(
           { path: 'training-records', handle: '品牌训练记录', element: withSuspense(<TrainingRecords />) },
           { path: 'device-sessions', handle: '手环 / 器械会话', element: withSuspense(<DeviceSessions />) },
           { path: 'machines', handle: '器械管理', element: withSuspense(<Machines />) },
+          { path: 'training-plans', handle: '计划管理', element: <Restricted allowed={isPlatform}><PlatformTrainingContent key="plan" kind="plan" /></Restricted> },
+          { path: 'exercise-library', handle: '动作库管理', element: <Restricted allowed={isPlatform}><PlatformTrainingContent key="exercise" kind="exercise" /></Restricted> },
           { path: 'equipment-content', handle: '器械内容', element: <Restricted allowed={isPlatform}><EquipmentContent /></Restricted> },
           { path: 'machine-models', handle: '器械型号', element: withSuspense(<MachineModels />) },
           { path: 'gyms', handle: '门店管理', element: withSuspense(<Gyms />) },

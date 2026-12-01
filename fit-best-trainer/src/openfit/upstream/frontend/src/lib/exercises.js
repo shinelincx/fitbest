@@ -19,7 +19,8 @@ const catalogueExercise = ex => {
   return out
 }
 
-export const CATALOGUE = EXDB.map(catalogueExercise)
+const originalCatalogue = EXDB.map(catalogueExercise)
+export let CATALOGUE = originalCatalogue
 
 // The generated dataset already supplies secondary muscles for most exercises. Keep the
 // handful of conservative catalogue additions that are useful to the muscle map here so a
@@ -84,11 +85,43 @@ export function byCategory(list, cat) {
 // Custom (user-created) exercises live in synced state S.customEx (issue #11) and are
 // merged into the id index here so every EXIDX[id] lookup keeps working unchanged.
 let customIds = new Set()
-const BUILTIN = new Set(CATALOGUE)
+const BUILTIN = new Set(originalCatalogue)
+const originalById = new Map(originalCatalogue.map(exercise => [exercise.id, exercise]))
+let platformExercises = new Map()
+
+// Retired platform IDs still resolve in saved templates and history. New selections only use
+// active rows, and built-in overrides preserve the original exercise's training metadata.
+export function registerPlatformExercises(rows) {
+  for (const [id, exercise] of platformExercises) {
+    BUILTIN.delete(exercise)
+    if (customIds.has(id)) continue
+    if (originalById.has(id)) EXIDX[id] = originalById.get(id)
+    else delete EXIDX[id]
+  }
+  platformExercises = new Map()
+  const additions = []
+  for (const { id, data, active } of rows) {
+    const original = originalById.get(id)
+    if (!original && !/^official-[0-9a-f-]{36}$/.test(id)) continue
+    if (original && !active) continue
+    const exercise = original
+      ? { ...original, platformName: data.name, platformDescription: data.description }
+      : { id, n: data.name, bp: data.bodyPart, eq: data.equipment, platformDescription: data.description,
+          ...(data.primaryMuscle ? { tg: data.primaryMuscle, primaries: [data.primaryMuscle] } : {}) }
+    platformExercises.set(id, exercise)
+    BUILTIN.add(exercise)
+    if (!customIds.has(id)) EXIDX[id] = exercise
+    if (active && !original) additions.push(exercise)
+  }
+  CATALOGUE = [...originalCatalogue.map(exercise => platformExercises.get(exercise.id) || exercise), ...additions]
+  for (const [id, to] of Object.entries(EXALIAS)) {
+    if (EXIDX[to] && !customIds.has(id)) Object.defineProperty(EXIDX, id, { value: EXIDX[to], enumerable: false, configurable: true })
+  }
+}
 export function registerCustom(list) {
   customIds.forEach(id => {
     delete EXIDX[id]
-    const builtIn = CATALOGUE.find(ex => ex.id === id)
+    const builtIn = platformExercises.get(id) || originalById.get(id)
     if (builtIn) EXIDX[id] = builtIn
   })
   const xs = (Array.isArray(list) ? list : []).filter(e => e && e.id != null)

@@ -3022,7 +3022,7 @@ export default {
   "Push Day, Legs, Monday Misery. Tap the name and type your own.": "推日、练腿、周一受难日。点名字，写你自己的。",
   "Reopens it: sets, weights, reps, exercises. Nothing changes until you tap Save.": "重新打开它：组数、重量、次数、动作。点“保存”之前什么都不会变。",
   "Restore a backup": "恢复备份",
-  "Routine name": "训练日名称",
+  "Routine name": "训练模板名称",
   "Routines are made in Plan. Tap it.": "训练日在“计划”里创建。点它。",
   "Save plan": "保存计划",
   "Save your plan?": "保存你的计划？",

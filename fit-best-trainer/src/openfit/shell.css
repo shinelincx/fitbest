@@ -57,7 +57,8 @@
 .fitbest-openfit body.no-tabbar.resting #app { padding-bottom: calc(var(--sab) + 100px); }
 .fitbest-openfit[data-native-kb] #app { padding-bottom: calc(var(--native-kb) + 20px); }
 
-.fitbest-openfit .hdr { align-items: center; margin: 0 0 16px; }
+.fitbest-openfit .hdr { position: relative; align-items: center; margin: 0 0 16px; }
+.fitbest-openfit .hdr > .xm-lights { inset-inline: 0; }
 .fitbest-openfit .hdr h1,
 .fitbest-openfit .card h2,
 .fitbest-openfit .sheet h3 {
@@ -245,5 +246,71 @@
     animation-duration: .001ms !important;
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+.fitbest-subpage-header { min-width: 0; }
+.fitbest-subpage-header .fitbest-training-back { margin-bottom: 4px; }
+.fitbest-subpage-header .hdr { align-items: flex-start; gap: 8px; }
+.fitbest-subpage-header .hdr-actions { flex: 0 0 auto; }
+.fitbest-subpage-header .hdr :is(h1, p), .fitbest-subpage :is(.lrow-t, .lrow-s),
+.fitbest-platform-plan :is(h2, p), .fitbest-platform-description { overflow-wrap: anywhere; }
+
+.fitbest-editor-name {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--r);
+  background: var(--color-surface);
+  color: var(--label-2);
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+}
+.fitbest-editor-name .input {
+  width: 100%;
+  min-height: 44px;
+  font-weight: 700;
+  font-size: 1rem;
+}
+.fitbest-openfit :is(.fitbest-subpage, .sheet) :is(.lrow, .fitbest-platform-target) { min-height: 48px; }
+.fitbest-openfit :is(.fitbest-subpage, .sheet) :is(.lrow-m, .tt, .ss) { min-width: 0; }
+.fitbest-openfit .routine-list :is(.tt, .ss) { overflow-wrap: anywhere; }
+.fitbest-openfit .routine-list .item { gap: 6px; }
+.fitbest-openfit .sheet :is(.exdetail-name, .exnote, .steps-list, .picker-search) { overflow-wrap: anywhere; min-width: 0; }
+.fitbest-openfit .sheet .exnote, .fitbest-platform-description { white-space: pre-wrap; }
+.fitbest-openfit .sheet .steps-list { padding-inline-start: 1.25rem; }
+.fitbest-openfit .sheet .fitbest-detail-actions { display: flex; flex: none; gap: 4px; }
+.fitbest-openfit .sheet .fitbest-detail-actions .iconbtn { min-width: 44px; min-height: 44px; }
+.fitbest-openfit .sheet .exmedia:not(.compact):not(.mini) :is(img, video, .exmedia-x) { height: clamp(150px, 34dvh, 280px); }
+.fitbest-openfit .fitbest-official-link svg { flex: none; color: var(--color-primary-dark); }
+.fitbest-platform-plan { display: flex; align-items: center; gap: 12px; min-height: 54px; color: var(--color-text); }
+.fitbest-platform-description { margin: 0 0 16px; color: var(--label-2); }
+.fitbest-platform-target { display: flex; justify-content: space-between; flex-wrap: wrap; }
+.fitbest-platform-target > .muted { flex: none; }
+.fitbest-muscle-results { min-width: 0; }
+.fitbest-muscle-results:empty { display: none; }
+
+@media (max-width: 26rem) {
+  .fitbest-openfit .fitbest-subpage--editor .routine-list .item { column-gap: 6px; }
+  .fitbest-openfit .fitbest-subpage--editor .routine-list .thumb { width: 38px; height: 38px; }
+  .fitbest-openfit .fitbest-subpage--editor .re-rail { grid-template-columns: 34px 36px; column-gap: 3px; }
+  .fitbest-openfit .fitbest-subpage .prog-weeks { flex-wrap: wrap; }
+}
+
+@media (min-width: 60rem) {
+  .fitbest-openfit.hd #app .fitbest-subpage--editor { max-width: 54rem; }
+  .fitbest-openfit.hd #app .fitbest-subpage--programmes { max-width: 70rem; }
+  .fitbest-openfit.hd .fitbest-programmes-grid,
+  .fitbest-openfit.hd [data-path="/muscles"] .fitbest-muscle-workspace[data-selected] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .fitbest-openfit.hd [data-path="/muscles"] .fitbest-muscle-workspace {
+    max-width: 76rem;
+    margin-inline: auto;
   }
 }

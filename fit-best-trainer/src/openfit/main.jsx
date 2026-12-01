@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { HashRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, CalendarDays, Play } from 'lucide-react'
+import { ArrowLeft, CalendarDays, ChevronRight, ClipboardList, Play } from 'lucide-react'
 import { getLangSetting } from '../i18n'
 import TrainerNavigation from '../components/TrainerNavigation'
 import NativeRuntime from '../platform/NativeRuntime'
@@ -12,11 +12,14 @@ import { useUI } from './upstream/frontend/src/store/useUI.js'
 import { bindUI } from './upstream/frontend/src/components/ui.jsx'
 import { useRoutineLinks } from './upstream/frontend/src/components/RoutineShare.jsx'
 import ErrorBoundary from './upstream/frontend/src/components/ErrorBoundary.jsx'
+import PageHeader from './upstream/frontend/src/components/PageHeader.jsx'
 import Modals from './upstream/frontend/src/components/Modals.jsx'
 import RestTimer from './upstream/frontend/src/components/RestTimer.jsx'
 import TimerFlash from './upstream/frontend/src/components/TimerFlash.jsx'
 import Toast from './upstream/frontend/src/components/Toast.jsx'
 import Home from './upstream/frontend/src/views/Home.jsx'
+import PlatformPlans from './PlatformPlans.jsx'
+import { usePlatformCatalog } from './platformCatalog.js'
 import Plan from './upstream/frontend/src/views/Plan.jsx'
 import RoutineEdit from './upstream/frontend/src/views/RoutineEdit.jsx'
 import Programmes, { ProgrammeEdit } from './upstream/frontend/src/views/Programmes.jsx'
@@ -50,7 +53,7 @@ function TrainingSettings() {
   const update = useStore(store => store.update)
   const profiles = state.equipProfiles || []
   return <>
-    <div className="hdr"><h1>{t('Settings')}</h1></div>
+    <PageHeader title={t("Settings")} back="/plan" backLabel={t("Plan")} />
     <Section title={t('Workout')}>
       <SelectRow title={t('Weight unit')} value={state.unit} options={['kg', 'lb'].map(unit => ({ value: unit, label: unit }))}
         onChange={unit => update(draft => Object.assign(draft, convertStateUnit(draft, unit), { unitSet: { at: Math.max(Date.now(), highestStamp(state) + 1), convert: true } }))} />
@@ -78,6 +81,7 @@ function TrainingSettings() {
 
 function FitbestTraining() {
   const { t: fitbestText } = useTranslation()
+  const platform = usePlatformCatalog()
   const navigate = useNavigate()
   const location = useLocation()
   const state = useStore(store => store.S)
@@ -173,6 +177,9 @@ function FitbestTraining() {
             <Routes>
               <Route path="/home" element={<Home />} />
               <Route path="/plan" element={<Plan
+                officialLink={<Link className="fitbest-plan-programmes fitbest-official-link" to="/plan/official">
+                  <ClipboardList size={18} aria-hidden="true" /><span>{fitbestText("官方训练计划")}</span><ChevronRight size={16} aria-hidden="true" />
+                </Link>}
                 workoutCard={<section className="fitbest-plan-today" aria-labelledby="fitbest-plan-today">
                   <div className="fitbest-plan-today-meta">
                     <h2 id="fitbest-plan-today"><CalendarDays size={18} aria-hidden="true" />{t('Today')}</h2>
@@ -184,6 +191,8 @@ function FitbestTraining() {
                   </button>
                 </section>}
               />} />
+              <Route path="/plan/official" element={<PlatformPlans plans={platform.plans} />} />
+              <Route path="/plan/official/:id" element={<PlatformPlans plans={platform.plans} detail />} />
               <Route path="/plan/r/:id" element={<RoutineEdit />} />
               <Route path="/plan/programmes" element={<Programmes />} />
               <Route path="/plan/prog/:id" element={<ProgrammeEdit />} />

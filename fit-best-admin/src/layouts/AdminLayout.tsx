@@ -98,6 +98,8 @@ export default function AdminLayout() {
     }] : []),
     ...(isPlatform(admin) ? [
       { key: '/equipment-content', label: '器械内容' },
+      { key: '/training-plans', label: '计划管理' },
+      { key: '/exercise-library', label: '动作库管理' },
       { key: '/system/catalog', label: '数据字典' },
       { key: '/system/machine-navigation', label: '器械导航与蓝牙规则' },
       { key: '/system/gym-settings', label: '门店设置' },

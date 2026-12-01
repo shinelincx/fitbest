@@ -59,3 +59,14 @@ Fitbest 在当前工作区运行 `npm run test -- tests/strength-ownership.test.
 - 修复提交 `be5737b5` 将 `ignoreVary` 限定在应用同源 `assets/` 的现有缓存处理。单项回归先失败后通过。带 `Vary: Origin` 的本地浏览器重放两端后，冷启动、两组记录、续练、保存、历史及进阶均通过。客户端 103 项测试和 TypeScript 校验通过。 [回归测试](../../../fit-best-trainer/tests/pwa-offline-assets.test.ts) · [修复提交](https://github.com/shinelincx/fitbest/commit/be5737b54c7cceb8c01c91b58c43e17dc7410eec)
 - 2026-11-30 22:26（太平洋时间），生产部署日志确认 `sha-be5737b54c7cceb8c01c91b58c43e17dc7410eec`，公开健康返回 `UP`，手机与 HD 的 Worker URL 均返回修复代码。 [部署证明](https://github.com/shinelincx/fitbest/actions/runs/46588626140)
 - Microsoft Edge 的手机触控 390×844 与 HD 1180×820 视口均通过验收。两端由一级「计划」开练，从「我的」进入动作库并搜索卧推、查看详情。全新浏览器由 Service Worker 接管后断网关闭页面，重新打开首页并进入计划，读取缓存动作图。记录一组后刷新，组状态保留，记录第二组并保存后，经「记录」查看该场训练。下一次开练验证负重从 60 kg 进阶到 62.5 kg。旧版隔离浏览器在第一次发布前保存入门计划，修复版通过「更新并重新打开」继续使用原资料，断网重载保留计划并能经「我的」打开动作库。训练使用隔离的游客数据。 [生产手机计划](https://cloud.thinkfiter.com/fitbest/openfit.html#/plan) · [生产 HD 计划](https://cloud.thinkfiter.com/fitbest-hd/openfit.html#/plan)
+
+## 下级页面与平台目录本地验收
+
+- 开发基线为 7927b3a3。浏览器分别覆盖 320×700 手机触控、1180×820 HD 横屏、768×1024 HD 竖屏。验证官方计划列表及详情、采用每周日程、模板编辑、添加动作弹层、多周计划列表和编辑及周设置、动作详情与收藏、筛选、自定义动作表单、肌肉选择与结果、训练、历史、统计、结构平衡和设置。HD 竖屏额外验证固定周与轮换切换及安排训练日弹层。发布计划和平台动作先从真实 API 读取，再在 Service Worker 接管后模拟断网并打开详情。
+- 生产式本地构建使用 Spring Boot、PostgreSQL 16、Redis 和带 Vary 响应头的静态服务。首次 HD 验收测得 1180 px 视口出现 1208 px 文档，定位为季节装饰溢出，收束到标题区域后复验通过。
+- 迁移 V20.7 已在本地数据库成功应用。平台内容和个人计划 PostgreSQL 集成测试共 3 项通过，手机、HD、原生 Web 资源及后台构建通过。客户端 104 项和 HD 导航专项 8 项通过。 [客户端目录](../../../fit-best-trainer/src/openfit/platformCatalog.js) · [接口测试](../../../fitbest-server/src/test/java/com/ifitbest/server/module/PlatformTrainingContentPostgresTest.java) · [[wiki/主题/客户端与站点#计划与动作库下级页面适配]] · [[wiki/主题/后台基础维护与官网运营#平台计划和动作库管理]]
+- Android Gradle 调试包构建并安装到 API 36 模拟器，通过 Capacitor WebView 检查官方计划、模板编辑、多周编辑、动作详情与肌肉页返回。内容来自本地后端的已发布快照，原生端通过缓存加载。iOS 真机和生产部署未验证。
+
+## 下级页面与平台训练目录生产验收
+
+- 用户授权推送并部署。远端基线 73e16fc0 已发布运营后台 A 版布局。整合时沿用该布局的导航和路由边界，并回归计划与动作库入口。生产发布使用 GitHub Actions 和迁移 V20.7。正式验收使用隔离浏览器、临时账号与合成数据，核对匿名/普通后台权限、草稿隔离、发布与采用、动作详情和下架，结束后核对验收数据清理。 [发布基线](https://github.com/shinelincx/fitbest/actions/runs/46607185607)

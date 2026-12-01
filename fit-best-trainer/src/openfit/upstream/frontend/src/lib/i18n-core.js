@@ -217,6 +217,7 @@ export const exerciseNameFor = ex => {
   // A language that chose "English names only" sees the canonical catalogue title, not the
   // translation — and never the parenthetical either. Custom exercises keep their exact name.
   if (enOnly) return ex?.n || ''
+  if (ex?.platformName && lang.startsWith('zh')) return ex.platformName
   const translated = exerciseNames && ex && exerciseNames[ex.id]
   if (!translated) return ex?.n || ''
   // Some names (Burpee, Pilates, brand/model terms) are the established term in the target
@@ -261,7 +262,7 @@ export const exerciseNameClass = ex => (!enOnly && exerciseNames && ex && exerci
 // Search both the localized and canonical English title without changing persisted data.
 export const exerciseNameSearchText = ex => {
   const translated = exerciseNames && ex && exerciseNames[ex.id]
-  return translated ? `${translated} ${ex.n}` : (ex?.n || '')
+  return [ex?.platformName, translated, ex?.n].filter(Boolean).join(' ')
 }
 
 // Called by i18n.js's setLang once the locale pack has been loaded — kept here rather than
