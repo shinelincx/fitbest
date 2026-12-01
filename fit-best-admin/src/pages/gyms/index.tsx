@@ -22,7 +22,7 @@ import { systemApi, type Organization, type Region } from '@/api/system'
 import { regionTree } from '@/utils/regions'
 import { useAdminStore } from '@/store/admin'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 
 const STATUS_MAP: Record<string, { label: string; color: string }> = {
   active: { label: '运营中', color: 'success' },
@@ -191,10 +191,7 @@ export default function Gyms() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-        <Title level={4} style={{ margin: 0 }}>
-          门店管理
-        </Title>
+      <div className="admin-actions">
         <Space>
           <Button icon={<ReloadOutlined />} onClick={refresh}>
             刷新

@@ -6,9 +6,8 @@ import dayjs, { Dayjs } from 'dayjs'
 import { adminApi, type AdminDeviceSessionRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 import { useBrand } from '@/hooks/useBrand'
-import { BRAND_META } from '@/utils/brand'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 const { RangePicker } = DatePicker
 
 const APP_META: Record<string, { label: string; color: string }> = {
@@ -34,7 +33,7 @@ interface Filters {
 }
 
 export default function DeviceSessions() {
-  const { app, brand } = useBrand()
+  const { app } = useBrand()
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [form] = Form.useForm<Filters>()
@@ -212,26 +211,19 @@ export default function DeviceSessions() {
 
   return (
     <div>
-      <Title level={4} style={{ marginTop: 0, marginBottom: 4 }}>
-        手环 / 器械会话
-      </Title>
-      <Text type="secondary" style={{ fontSize: 13, marginBottom: 20, display: 'block' }}>
-        {brand === 'all' ? '跨品牌汇总。比赛（race）数据只存会话、不进训练记录与教练 digest。' : `${BRAND_META[brand].label} 专属手环会话。`}
-      </Text>
-
       <Form
         form={form}
         layout="inline"
         initialValues={applied}
-        style={{ marginBottom: 20, background: '#fff', padding: 20, borderRadius: 12 }}
+        className="admin-filters"
         onFinish={(values) => fetchList(values)}
       >
-        <Form.Item name="deviceSerial">
+        <Form.Item name="deviceSerial" label="手环序列号">
           <Input placeholder="手环序列号" style={{ width: 200 }} allowClear />
         </Form.Item>
-        <Form.Item name="mode">
+        <Form.Item name="mode" label="模式" tooltip="比赛会话仅保留在会话列表中。">
           <Select
-            placeholder="模式"
+            placeholder="全部模式"
             style={{ width: 140 }}
             allowClear
             options={[

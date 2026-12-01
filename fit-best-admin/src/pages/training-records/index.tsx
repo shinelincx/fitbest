@@ -6,7 +6,7 @@ import dayjs, { Dayjs } from 'dayjs'
 import { adminApi, type AdminTrainingRecordRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 import { useBrand } from '@/hooks/useBrand'
-import { BRAND_META, type BrandFilter } from '@/utils/brand'
+import type { BrandFilter } from '@/utils/brand'
 
 const STORAGE_KEY = 'fitbest-admin:brand-filter'
 
@@ -19,7 +19,7 @@ function setGlobalBrand(b: BrandFilter) {
   window.dispatchEvent(new CustomEvent('brand-filter-change', { detail: b }))
 }
 
-const { Title, Text } = Typography
+const { Text } = Typography
 const { RangePicker } = DatePicker
 
 const APP_META: Record<string, { label: string; color: string }> = {
@@ -194,18 +194,11 @@ export default function TrainingRecords() {
 
   return (
     <div>
-      <Title level={4} style={{ marginTop: 0, marginBottom: 4 }}>
-        品牌训练记录
-      </Title>
-      <Text type="secondary" style={{ fontSize: 13, marginBottom: 20, display: 'block' }}>
-        {brand === 'all' ? '跨品牌汇总的训练记录' : `${BRAND_META[brand].label} 专属训练记录`}
-      </Text>
-
       <Form
         form={form}
         layout="inline"
         initialValues={applied}
-        style={{ marginBottom: 20, background: '#fff', padding: 20, borderRadius: 12 }}
+        className="admin-filters"
         onFinish={(values) => fetchList(values)}
       >
         <Form.Item name="brand" label="品牌">
@@ -220,12 +213,12 @@ export default function TrainingRecords() {
             ]}
           />
         </Form.Item>
-        <Form.Item name="userId">
+        <Form.Item name="userId" label="用户 ID">
           <Input placeholder="用户 ID" style={{ width: 180 }} allowClear />
         </Form.Item>
-        <Form.Item name="completed">
+        <Form.Item name="completed" label="完成状态">
           <Select
-            placeholder="完成状态"
+            placeholder="全部状态"
             style={{ width: 140 }}
             allowClear
             options={[

@@ -35,6 +35,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import com.ifitbest.server.common.auth.JwtCodec;
+import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.infra.redis.RedisCodeService;
 import com.ifitbest.server.module.admin.AdminService;
 import com.ifitbest.server.module.auth.TokenService;
@@ -86,6 +87,44 @@ class TrainingSyncPostgresTest {
         jdbc.update("delete from sessions where user_id = ?", userId);
         jdbc.update("delete from users where id = ?", userId);
         jdbc.update("delete from devices where serial_no = ?", deviceSerial);
+    }
+
+    @Test
+    void adminOverviewTrendUsesShanghaiDaysAndExcludesOtherGymsAndA1Acceptance() {
+        UUID org = UUID.randomUUID();
+        UUID gym = UUID.randomUUID();
+        UUID otherGym = UUID.randomUUID();
+        LocalDateTime today = Times.dayStartShanghai();
+        LocalDateTime start = today.minusDays(1).plusMinutes(30);
+        String day = Times.shanghaiDateKey(start);
+        String todayKey = Times.shanghaiDateKey(today);
+        jdbc.update("insert into orgs (id, name, code) values (?, 'Overview fixture', ?)", org, org.toString());
+        try {
+            for (UUID id : List.of(gym, otherGym)) {
+                jdbc.update("insert into gyms (id, org_id, name, code) values (?, ?, 'Overview gym', ?)", id, org, id.toString());
+                jdbc.update("insert into sessions (id, user_id, gym_id, machine_type, started_at) values (?, ?, ?, 'treadmill', ?)",
+                    UUID.randomUUID(), userId, id, start);
+            }
+            jdbc.update("""
+                insert into sessions (id, user_id, gym_id, machine_type, started_at, source, a1_acceptance)
+                values (?, ?, ?, 'treadmill', ?, 'sim', true)
+                """, UUID.randomUUID(), userId, gym, start);
+            var gymAdmin = new JwtCodec.AdminPayload(UUID.randomUUID().toString(), "gym_admin", org.toString(), gym.toString(), 0);
+            var orgAdmin = new JwtCodec.AdminPayload(UUID.randomUUID().toString(), "org_admin", org.toString(), null, 0);
+            var platform = new JwtCodec.AdminPayload(UUID.randomUUID().toString(), "super", org.toString(), null, 0);
+            var scoped = (List<?>) admin.overview(gymAdmin, null).get("sessionTrend");
+            assertThat(scoped).hasSize(60);
+            assertThat(scoped.get(58)).isEqualTo(Map.of("date", day, "sessions", 1L));
+            assertThat(scoped.get(59)).isEqualTo(Map.of("date", todayKey, "sessions", 0L));
+            assertThat(((List<?>) admin.overview(orgAdmin, null).get("sessionTrend")).get(58))
+                .isEqualTo(Map.of("date", day, "sessions", 2L));
+            assertThat(((List<?>) admin.overview(platform, null).get("sessionTrend")).get(58))
+                .isEqualTo(Map.of("date", day, "sessions", 2L));
+        } finally {
+            jdbc.update("delete from sessions where user_id = ?", userId);
+            jdbc.update("delete from gyms where org_id = ?", org);
+            jdbc.update("delete from orgs where id = ?", org);
+        }
     }
 
     @Test

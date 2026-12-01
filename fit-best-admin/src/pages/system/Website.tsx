@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Col, Form, Input, Modal, Row, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Col, Descriptions, Form, Input, Modal, Row, Segmented, Select, Space, Table, Tag, message } from 'antd'
+import { useBlocker } from 'react-router-dom'
 import { systemApi, type Publication, type WebsiteContent } from '@/api/system'
 import { useAdminStore } from '@/store/admin'
 import { canEditWebsite, canPublishWebsite } from '@/utils/adminPermissions'
@@ -35,12 +36,14 @@ export default function Website() {
   const editor = canEditWebsite(actor)
   const publisher = canPublishWebsite(actor)
   const [form] = Form.useForm<WebsiteContent>()
+  const [modal, modalContext] = Modal.useModal()
   const [revision, setRevision] = useState<number>()
   const [versions, setVersions] = useState<Publication[]>([])
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [preview, setPreview] = useState<string>()
   const [previewWidth, setPreviewWidth] = useState(1200)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname)
 
   async function load() {
     const state = await systemApi.website()
@@ -75,10 +78,19 @@ export default function Website() {
 
   function confirmPublish(restoreVersion?: number) {
     if (!revision || dirty) return
-    Modal.confirm({
+    modal.confirm({
       title: restoreVersion ? '恢复版本 ' + restoreVersion : '发布官网',
-      content: '确认后，匿名访客将看到这次发布的内容。',
+      content: <>
+        <Alert type="warning" showIcon title="发布后，访客将看到新版官网。" />
+        <Descriptions size="small" column={1} style={{ marginTop: 12 }} items={[
+          { key: 'scope', label: '发布对象', children: '公开官网' },
+          { key: 'source', label: '发布来源', children: restoreVersion ? `历史版本 ${restoreVersion}` : '已保存的草稿' },
+          { key: 'restore', label: '恢复方式', children: '可从发布记录恢复历史版本。' },
+        ]} />
+      </>,
       okText: restoreVersion ? '恢复并发布' : '确认发布',
+      mask: { closable: false },
+      focusable: { autoFocusButton: 'cancel' },
       onOk: () => run(async () => {
         const result = await systemApi.publishWebsite(revision, restoreVersion)
         await load()
@@ -89,52 +101,61 @@ export default function Website() {
 
   function refresh() {
     if (dirty) {
-      Modal.confirm({ title: '重新加载草稿', content: '未保存的修改会被覆盖。', onOk: () => run(load) })
+      modal.confirm({ title: '重新加载草稿', content: '未保存的修改会被覆盖。', onOk: () => run(load) })
     } else {
       void run(load)
     }
   }
 
   return (
-    <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-      <Space wrap>
-        <Typography.Title level={4} style={{ margin: 0 }}>官网管理</Typography.Title>
-        {versions[0] && <Tag color="green">已发布版本 {versions[0].version}</Tag>}
-        {dirty && <Tag color="orange">草稿未保存</Tag>}
-      </Space>
-      <Space wrap>
-        <Button onClick={refresh} loading={busy}>重新加载</Button>
-        <Button disabled={!revision || busy} onClick={() => run(async () => {
-          const content = await form.validateFields()
-          setPreview((await systemApi.previewWebsite(content)).html)
-        })}>预览</Button>
-        {editor && <Button disabled={!revision || !dirty || busy} onClick={() => form.submit()}>保存草稿</Button>}
-        {publisher && <Button type="primary" disabled={!revision || dirty || busy} onClick={() => confirmPublish()}>发布官网</Button>}
-        <Button href="/fitbestwebsite/" target="_blank" rel="noopener">打开已发布官网</Button>
-      </Space>
-      <Form form={form} layout="vertical" disabled={!editor || !revision || busy} onFinish={save}
-        onValuesChange={() => setDirty(true)}>
-        <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-          {groups.map(group => (
-            <Card key={group.title} title={group.title}>
-              <Row gutter={24}>
-                {group.fields.map(([name, label, limit]) => (
-                  <Col key={name} xs={24} lg={12}>
-                    <Form.Item name={name} label={label} rules={[
-                      { required: true, whitespace: true },
-                      ...(name === 'supportEmail' ? [{ type: 'email' as const, message: '请输入有效邮箱' }] : []),
-                    ]}>
-                      {name.endsWith('Url') ? <Select options={trainingPaths} />
-                        : name.endsWith('Description') ? <Input.TextArea maxLength={limit} rows={2} />
-                          : <Input maxLength={limit} />}
-                    </Form.Item>
-                  </Col>
-                ))}
-              </Row>
-            </Card>
-          ))}
-        </Space>
-      </Form>
+    <div className="admin-overview">
+      {modalContext}
+      <div className="admin-website-grid">
+        <div>
+          <div className="admin-actions">
+            {dirty && <Tag color="orange">草稿未保存</Tag>}
+            <Button onClick={refresh} loading={busy}>重新加载</Button>
+            <Button disabled={!revision || busy} onClick={() => run(async () => {
+              const content = await form.validateFields()
+              setPreview((await systemApi.previewWebsite(content)).html)
+            })}>预览</Button>
+            {editor && <Button disabled={!revision || !dirty || busy} onClick={() => form.submit()}>保存草稿</Button>}
+          </div>
+          <Form form={form} layout="vertical" disabled={!editor || !revision || busy} onFinish={save}
+            onValuesChange={() => setDirty(true)}>
+            <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+              {groups.map(group => (
+                <Card key={group.title} title={group.title}>
+                  <Row gutter={24}>
+                    {group.fields.map(([name, label, limit]) => (
+                      <Col key={name} xs={24} lg={12}>
+                        <Form.Item name={name} label={label} rules={[
+                          { required: true, whitespace: true },
+                          ...(name === 'supportEmail' ? [{ type: 'email' as const, message: '请输入有效邮箱' }] : []),
+                        ]}>
+                          {name.endsWith('Url') ? <Select options={trainingPaths} />
+                            : name.endsWith('Description') ? <Input.TextArea maxLength={limit} rows={2} />
+                              : <Input maxLength={limit} />}
+                        </Form.Item>
+                      </Col>
+                    ))}
+                  </Row>
+                </Card>
+              ))}
+            </Space>
+          </Form>
+        </div>
+        <Card title={<h2 className="admin-panel-title">发布状态</h2>}
+          extra={versions[0] && <Tag color="green">已发布版本 {versions[0].version}</Tag>}>
+          <Descriptions size="small" column={1} items={[
+            { key: 'date', label: '最近发布', children: versions[0] ? new Date(versions[0].publishedAt).toLocaleString() : '—' },
+          ]} />
+          <Space wrap>
+            {publisher && <Button type="primary" disabled={!revision || dirty || busy} onClick={() => confirmPublish()}>发布官网</Button>}
+            <Button href="/fitbestwebsite/" target="_blank" rel="noopener">打开已发布官网</Button>
+          </Space>
+        </Card>
+      </div>
       <Card title="发布记录">
         <Table<Publication> rowKey="version" dataSource={versions} loading={busy} scroll={{ x: 560 }}
           pagination={{ pageSize: 10 }} columns={[
@@ -146,6 +167,13 @@ export default function Website() {
               <Button type="link" disabled={dirty || busy} onClick={() => confirmPublish(row.version)}>恢复此版本</Button> },
           ]} />
       </Card>
+      <Modal title="离开官网编辑？" open={blocker.state === 'blocked'} onCancel={() => blocker.reset?.()}
+        footer={<Space wrap>
+          <Button autoFocus onClick={() => blocker.reset?.()}>继续编辑</Button>
+          <Button danger onClick={() => blocker.proceed?.()}>放弃更改</Button>
+        </Space>}>
+        <p>离开后，本次未保存的修改将丢失。</p>
+      </Modal>
       <Modal title="官网预览" open={preview !== undefined} onCancel={() => setPreview(undefined)}
         width="min(1260px, 96vw)" footer={null} destroyOnHidden>
         <Space orientation="vertical" align="center" style={{ width: '100%' }}>
@@ -155,6 +183,6 @@ export default function Website() {
             style={{ display: 'block', width: previewWidth, maxWidth: '85vw', height: '70vh', border: '1px solid #ddd' }} />
         </Space>
       </Modal>
-    </Space>
+    </div>
   )
 }

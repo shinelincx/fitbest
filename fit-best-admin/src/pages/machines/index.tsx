@@ -17,7 +17,7 @@ import { PlusOutlined, QrcodeOutlined, ScanOutlined, ReloadOutlined } from '@ant
 import { useAdminStore } from '@/store/admin'
 import { adminApi } from '@/api/admin'
 
-const { Title, Text, Paragraph } = Typography
+const { Text, Paragraph } = Typography
 
 const STATUS_MAP: Record<string, { label: string; color: string }> = {
   active: { label: '正常', color: 'success' },
@@ -168,10 +168,7 @@ export default function Machines() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-        <Title level={4} style={{ margin: 0 }}>
-          器械管理
-        </Title>
+      <div className="admin-actions">
         <Space>
           <Button icon={<ReloadOutlined />} onClick={refresh}>
             刷新

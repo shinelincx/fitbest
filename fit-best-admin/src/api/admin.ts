@@ -136,6 +136,7 @@ export interface AdminOverview {
   activeMachines: number
   gyms: number
   byType: Array<{ type: string; sessions: number }>
+  sessionTrend?: Array<{ date: string; sessions: number }>
   trainingRecordsTotal: number | null
   trainingTotalSec: number | null
   trainingTotalDistanceM: number | null
@@ -164,8 +165,8 @@ export const adminApi = {
   login: (phone: string, password: string) =>
     http.post<TokenLogin>('/admin/auth/login', { phone, password }),
   me: () => http.get<AdminInfo>('/admin/me'),
-  overview: (app?: string) =>
-    http.get<AdminOverview>('/admin/overview', { params: app ? { app } : {} }),
+  overview: (app?: string, signal?: AbortSignal) =>
+    http.get<AdminOverview>('/admin/overview', { params: app ? { app } : {}, signal }),
   users: (keyword?: string, app?: string, page?: number, pageSize?: number) =>
     http.get<Paginated<AdminUserRow>>('/admin/users', { params: { keyword, app, page, pageSize } }),
   userDetail: (id: string, app?: string) =>
@@ -180,7 +181,7 @@ export const adminApi = {
     to?: string
     page?: number
     pageSize?: number
-  }) => http.get<Paginated<AdminSessionRow>>('/admin/sessions', { params }),
+  }, signal?: AbortSignal) => http.get<Paginated<AdminSessionRow>>('/admin/sessions', { params, signal }),
   trainingRecords: (params: {
     app?: string
     userId?: string

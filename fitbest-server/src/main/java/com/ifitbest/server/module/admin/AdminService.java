@@ -326,8 +326,9 @@ public class AdminService {
     @Transactional(readOnly = true)
     public Map<String, Object> overview(JwtCodec.AdminPayload admin, String app) {
         String normalizedApp = normalizeApp(app);
-        LocalDateTime today = Times.dayStartShanghai();
-        LocalDateTime weekStart = Times.weekStartShanghai();
+        LocalDateTime now = Times.nowUtc();
+        LocalDateTime today = Times.dayStartShanghai(now);
+        LocalDateTime weekStart = Times.weekStartShanghai(now);
         List<UUID> gymScope = scopeGymIds(admin);
         Set<UUID> userScope = scopeUserIds(admin);
 
@@ -381,6 +382,17 @@ public class AdminService {
             .map(e -> Map.<String, Object>of("type", e.getKey(), "sessions", e.getValue()))
             .toList();
 
+        LocalDateTime trendStart = today.minusDays(59);
+        List<SessionRepo.DailyCount> trendCounts = gymScope == null ? sessions.countDaily(trendStart, now)
+            : gymScope.isEmpty() ? List.of() : sessions.countDailyInGyms(gymScope, trendStart, now);
+        Map<String, Long> countsByDay = trendCounts.stream()
+            .collect(Collectors.toMap(SessionRepo.DailyCount::getDay, SessionRepo.DailyCount::getSessions));
+        List<Map<String, Object>> trend = new ArrayList<>(60);
+        for (int day = 0; day < 60; day++) {
+            String date = Times.shanghaiDateKey(trendStart.plusDays(day));
+            trend.add(Map.of("date", date, "sessions", countsByDay.getOrDefault(date, 0L)));
+        }
+
         Long trainingRecordsTotal = null;
         Long trainingTotalSec = null;
         Long trainingTotalDistanceM = null;
@@ -398,6 +410,7 @@ public class AdminService {
         out.put("activeMachines", activeMachines);
         out.put("gyms", gymsCount);
         out.put("byType", byType);
+        out.put("sessionTrend", trend);
         out.put("trainingRecordsTotal", trainingRecordsTotal);
         out.put("trainingTotalSec", trainingTotalSec);
         out.put("trainingTotalDistanceM", trainingTotalDistanceM);

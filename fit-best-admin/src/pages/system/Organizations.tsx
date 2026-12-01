@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Form, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Button, Form, Input, Modal, Select, Space, Table, Tag, message } from 'antd'
 import { Link } from 'react-router-dom'
 import { systemApi, type Organization, type OrganizationInput } from '@/api/system'
 import { useAdminStore } from '@/store/admin'
@@ -49,11 +49,10 @@ export default function Organizations() {
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-      <Space wrap>
-        <Typography.Title level={4} style={{ margin: 0 }}>组织管理</Typography.Title>
+      <div className="admin-actions">
         {platform && <Button type="primary" onClick={() => open('new')}>新建组织</Button>}
         <Button onClick={load}>刷新</Button>
-      </Space>
+      </div>
       <Table<Organization> rowKey="id" dataSource={rows} loading={loading} columns={[
         { title: '名称', dataIndex: 'name' },
         { title: '编码', dataIndex: 'code' },

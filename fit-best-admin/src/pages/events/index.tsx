@@ -19,7 +19,7 @@ import dayjs from 'dayjs'
 import { adminApi, type AdminEventRow as EventRow, type AdminRegistrationRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 
 export default function Events() {
   const [list, setList] = useState<EventRow[]>([])
@@ -215,10 +215,7 @@ export default function Events() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-        <Title level={4} style={{ margin: 0 }}>
-          赛事管理
-        </Title>
+      <div className="admin-actions">
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
           新建赛事
         </Button>

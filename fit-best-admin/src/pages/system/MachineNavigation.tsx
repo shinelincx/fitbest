@@ -95,7 +95,7 @@ export default function MachineNavigation() {
   const rule = editor?.kind === 'rule' ? editor.rule : undefined
 
   return (
-    <Card title="器械导航与蓝牙规则" extra={<Button onClick={refresh} loading={loading} disabled={saving || previewing}>刷新配置</Button>}>
+    <Card extra={<Button onClick={refresh} loading={loading} disabled={saving || previewing}>刷新配置</Button>}>
       {messageContext}
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
         {loadingFailed && <Alert showIcon type="error" title="无法加载配置，请点击刷新配置重试" />}

@@ -67,5 +67,21 @@ public interface SessionRepo extends JpaRepository<Session, UUID>, JpaSpecificat
 
     List<Session> findByA1AcceptanceFalseAndStartedAtGreaterThanEqual(LocalDateTime since);
 
+    interface DailyCount {
+        String getDay();
+        long getSessions();
+    }
+
+    String DAILY_COUNTS = """
+        select to_char(started_at + interval '8 hours', 'YYYY-MM-DD') as day, count(*) as sessions
+        from sessions where a1_acceptance = false and started_at >= :since and started_at <= :until
+        """;
+
+    @Query(value = DAILY_COUNTS + " group by 1", nativeQuery = true)
+    List<DailyCount> countDaily(LocalDateTime since, LocalDateTime until);
+
+    @Query(value = DAILY_COUNTS + " and gym_id in (:gymIds) group by 1", nativeQuery = true)
+    List<DailyCount> countDailyInGyms(List<UUID> gymIds, LocalDateTime since, LocalDateTime until);
+
     List<Session> findByUserId(UUID userId);
 }

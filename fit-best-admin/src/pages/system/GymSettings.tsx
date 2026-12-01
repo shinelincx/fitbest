@@ -34,7 +34,7 @@ export default function GymSettings() {
   }
 
   return (
-    <Card title="门店设置" loading={loading}>
+    <Card loading={loading}>
       {messageContext}
       {settings ? (
         <Form<BusinessSettings> key={settings.defaultGymTimezone} layout="vertical" initialValues={settings}

@@ -42,7 +42,6 @@ export default function Catalog() {
   return (
     <Space orientation="vertical" size="large" style={{ width: '100%' }}>
       {messageContext}
-      <Typography.Title level={4} style={{ margin: 0 }}>数据字典</Typography.Title>
       <Card title="器械类型" extra={<Button onClick={load}>刷新</Button>}>
         <Table<MachineTypeItem> rowKey="code" dataSource={rows} loading={loading} pagination={false} columns={[
           { title: '代码', dataIndex: 'code', render: code => <Typography.Text code>{code}</Typography.Text> },

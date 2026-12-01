@@ -96,7 +96,6 @@ function ContentManager() {
     .sort((a, b) => b.draft.sortOrder - a.draft.sortOrder || a.draft.title.localeCompare(b.draft.title))
 
   return <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
-    <Typography.Title level={2} style={{ margin: 0 }}>器械内容</Typography.Title>
     {failed && <Alert type="error" showIcon title="内容加载失败" action={<Button onClick={() => void load()}>重试</Button>} />}
     {kind !== 'PROGRAM' && state.mediaConfigured === false && <Alert type="warning" showIcon title="阿里云 OSS 尚未配置"
       description="当前服务未读取到完整的 OSS 配置。更新部署配置后可重新检测。"
@@ -104,14 +103,20 @@ function ContentManager() {
     <Card>
       <Tabs activeKey={kind} onChange={key => setKind(key as Kind)}
         items={Object.entries(labels).map(([key, label]) => ({ key, label }))} />
-      <Space wrap style={{ marginBottom: 16 }}>
-        <Input.Search aria-label="搜索内容" placeholder="标题或旧库编号" allowClear value={query} onChange={event => setQuery(event.target.value)} />
-        {kind !== 'COACH' && <Select aria-label="按器械筛选" allowClear placeholder="全部器械" style={{ minWidth: 150 }}
-          value={machine} onChange={setMachine} options={machineOptions} />}
-        <Button type="primary" disabled={state.mediaConfigured === undefined} onClick={create}>新增{labels[kind]}</Button>
-        {kind !== 'PROGRAM' && <Button onClick={() => setShowImport(true)}>旧库批量导入</Button>}
-        {kind !== 'PROGRAM' && state.mediaConfigured && <Tag color="green">阿里云 OSS 已配置</Tag>}
-      </Space>
+      <div className="admin-filters">
+        <div className="admin-filter-field"><label htmlFor="equipment-keyword">关键词</label>
+          <Input.Search id="equipment-keyword" aria-label="搜索内容" placeholder="标题或旧库编号" allowClear value={query} onChange={event => setQuery(event.target.value)} />
+        </div>
+        {kind !== 'COACH' && <div className="admin-filter-field"><label htmlFor="equipment-machine">器械</label>
+          <Select id="equipment-machine" aria-label="按器械筛选" allowClear placeholder="全部器械" style={{ width: 150 }}
+            value={machine} onChange={setMachine} options={machineOptions} />
+        </div>}
+        <div className="admin-filter-actions">
+          <Button type="primary" disabled={state.mediaConfigured === undefined} onClick={create}>新增{labels[kind]}</Button>
+          {kind !== 'PROGRAM' && <Button onClick={() => setShowImport(true)}>旧库批量导入</Button>}
+          {kind !== 'PROGRAM' && state.mediaConfigured && <Tag color="green">阿里云 OSS 已配置</Tag>}
+        </div>
+      </div>
       <Table<Entry> rowKey="id" dataSource={rows} loading={loading} scroll={{ x: 'max-content' }}
         columns={[
           { title: '名称', render: (_, entry) => <Space orientation="vertical" size={0}>

@@ -54,7 +54,11 @@ public final class Times {
 
     /** 今天 00:00（上海时区）对应的 UTC 时间 */
     public static LocalDateTime dayStartShanghai() {
-        ZonedDateTime local = nowUtc().atZone(ZoneOffset.UTC).withZoneSameInstant(SHANGHAI);
+        return dayStartShanghai(nowUtc());
+    }
+
+    public static LocalDateTime dayStartShanghai(LocalDateTime nowUtc) {
+        ZonedDateTime local = nowUtc.atZone(ZoneOffset.UTC).withZoneSameInstant(SHANGHAI);
         return local.toLocalDate().atStartOfDay(SHANGHAI).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
     }
 

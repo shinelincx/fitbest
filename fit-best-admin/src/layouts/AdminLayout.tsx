@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { Layout, Menu, Dropdown, Avatar, Typography, theme, Segmented } from 'antd'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Layout, Menu, Dropdown, Avatar, Button, Drawer, Segmented } from 'antd'
 import {
   DashboardOutlined,
   TeamOutlined,
@@ -14,44 +14,46 @@ import {
   HeartOutlined,
   MobileOutlined,
   LinkOutlined,
+  DownOutlined,
+  MenuFoldOutlined,
+  MenuOutlined,
+  MenuUnfoldOutlined,
 } from '@ant-design/icons'
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom'
 import { useAdminStore } from '@/store/admin'
 import { stripBase } from '@/router/base'
 import { BRAND_META, type BrandFilter } from '@/utils/brand'
 import { canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform, roleLabels } from '@/utils/adminPermissions'
 
 const { Sider, Header, Content } = Layout
-const { Text } = Typography
-
 const menuItems = [
-  { key: '/dashboard', icon: <DashboardOutlined />, label: '概览' },
-  { key: '/users', icon: <TeamOutlined />, label: '用户' },
+  { key: '/dashboard', icon: <DashboardOutlined aria-hidden="true" />, label: '概览' },
+  { key: '/users', icon: <TeamOutlined aria-hidden="true" />, label: '用户管理' },
   {
     key: 'train',
-    icon: <ThunderboltOutlined />,
+    icon: <ThunderboltOutlined aria-hidden="true" />,
     label: '训练',
     children: [
-      { key: '/training-records', icon: <HeartOutlined />, label: '品牌训练记录' },
-      { key: '/device-sessions', icon: <MobileOutlined />, label: '手环 / 器械会话' },
+      { key: '/training-records', icon: <HeartOutlined aria-hidden="true" />, label: '品牌训练记录' },
+      { key: '/device-sessions', icon: <MobileOutlined aria-hidden="true" />, label: '手环 / 器械会话' },
     ],
   },
   { key: '/sessions', icon: <AppstoreOutlined aria-hidden="true" />, label: '训练记录' },
   { key: '/machines', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械' },
   { key: '/machine-models', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械型号' },
-  { key: '/gyms', icon: <ShopOutlined />, label: '门店' },
+  { key: '/gyms', icon: <ShopOutlined aria-hidden="true" />, label: '门店' },
   { key: '/door-access', icon: <LockOutlined aria-hidden="true" />, label: '门禁管理' },
-  { key: '/events', icon: <CalendarOutlined />, label: '赛事' },
-  { key: '/feedback', icon: <FileTextOutlined />, label: '意见反馈' },
-  { key: '/audit', icon: <FileTextOutlined />, label: '审计日志' },
+  { key: '/events', icon: <CalendarOutlined aria-hidden="true" />, label: '赛事' },
+  { key: '/feedback', icon: <FileTextOutlined aria-hidden="true" />, label: '意见反馈' },
+  { key: '/audit', icon: <FileTextOutlined aria-hidden="true" />, label: '审计日志' },
   {
     key: 'pwa-apps',
     type: 'group' as const,
     label: 'PWA 应用',
     children: [
-      { key: 'ext:fitbest', icon: <LinkOutlined />, label: 'FITBEST 训练端' },
-      { key: 'ext:hyrox', icon: <LinkOutlined />, label: 'HYROX 训练端' },
-      { key: 'ext:btwe', icon: <LinkOutlined />, label: 'BTWE 训练端' },
+      { key: 'ext:fitbest', icon: <LinkOutlined aria-hidden="true" />, label: 'FITBEST 训练端' },
+      { key: 'ext:hyrox', icon: <LinkOutlined aria-hidden="true" />, label: 'HYROX 训练端' },
+      { key: 'ext:btwe', icon: <LinkOutlined aria-hidden="true" />, label: 'BTWE 训练端' },
     ],
   },
 ]
@@ -65,8 +67,14 @@ const EXT_LINKS: Record<string, string> = {
 export default function AdminLayout() {
   const navigate = useNavigate()
   const location = useLocation()
-  const feedbackPage = stripBase(location.pathname) === '/feedback'
-  const [collapsed, setCollapsed] = useState(false)
+  const pathname = stripBase(location.pathname)
+  const matches = useMatches()
+  const title = (matches.at(-1)?.handle as string | undefined) ?? '运营后台'
+  const userDetail = pathname.startsWith('/users/')
+  const showBrand = userDetail || ['/dashboard', '/users', '/training-records', '/device-sessions'].includes(pathname)
+  const content = useRef<HTMLElement>(null)
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 991px)').matches)
+  const [mobileMenu, setMobileMenu] = useState(false)
   const [brand, setBrand] = useState<BrandFilter>(() => {
     try {
       const raw = localStorage.getItem('fitbest-admin:brand-filter')
@@ -107,160 +115,107 @@ export default function AdminLayout() {
     window.dispatchEvent(new CustomEvent('brand-filter-change', { detail: brand }))
   }, [brand])
 
-  const { token: themeToken } = theme.useToken()
-
   useEffect(() => {
     if (!admin) fetchMe()
+  }, [admin, fetchMe])
+
+  useEffect(() => {
+    const tablet = window.matchMedia('(max-width: 991px)')
+    const mobile = window.matchMedia('(max-width: 767px)')
+    const resizeSidebar = (event: MediaQueryListEvent) => setCollapsed(event.matches)
+    const closeDrawer = (event: MediaQueryListEvent) => { if (!event.matches) setMobileMenu(false) }
+    tablet.addEventListener('change', resizeSidebar)
+    mobile.addEventListener('change', closeDrawer)
+    return () => {
+      tablet.removeEventListener('change', resizeSidebar)
+      mobile.removeEventListener('change', closeDrawer)
+    }
   }, [])
+
+  useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0 }, [pathname])
 
   const handleLogout = () => {
     logout()
     navigate('/login', { replace: true })
   }
 
+  const menu = (inlineCollapsed = false) => (
+    <Menu
+      className="admin-menu"
+      aria-label="运营后台导航"
+      theme="dark"
+      mode="inline"
+      inlineCollapsed={inlineCollapsed}
+      defaultOpenKeys={pathname === '/training-records' || pathname === '/device-sessions' ? ['train'] : undefined}
+      selectedKeys={[userDetail ? '/users' : pathname]}
+      items={[...menuItems.filter(({ key }) =>
+        (key !== '/feedback' || canAccessFeedback(admin)) && (key !== '/door-access' || canManageDoorAccess(admin))
+      ), ...maintenanceItems]}
+      onClick={({ key }) => {
+        setMobileMenu(false)
+        if (key.startsWith('ext:')) {
+          const url = EXT_LINKS[key]
+          if (url) window.open(url, '_blank', 'noopener')
+        } else {
+          navigate(key)
+        }
+      }}
+    />
+  )
+
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider
-        collapsible
-        collapsed={collapsed}
-        onCollapse={setCollapsed}
-        width={220}
-        breakpoint={feedbackPage ? 'md' : undefined}
-        collapsedWidth={feedbackPage ? 0 : 80}
-        style={{
-          background: '#0f1115',
-          borderRight: '1px solid #1f2127',
-        }}
-      >
-        <div
-          style={{
-            height: 56,
-            display: 'flex',
-            alignItems: 'center',
-            padding: collapsed ? '0 16px' : '0 20px',
-            gap: 10,
-            borderBottom: '1px solid #1f2127',
-          }}
-        >
-          <img
-            src={`${import.meta.env.BASE_URL}logo.png`}
-            alt="FITBEST"
-            style={{ width: 28, height: 28, flexShrink: 0, display: 'block' }}
-          />
-          {!collapsed && (
-            <div style={{ lineHeight: 1.1 }}>
-              <div style={{ color: '#f5f5f5', fontSize: 14, fontWeight: 600 }}>FITBEST</div>
-              <div style={{ color: '#6b6f76', fontSize: 11, letterSpacing: 0.3 }}>ADMIN</div>
-            </div>
-          )}
-        </div>
-
-        <Menu
-          mode="inline"
-          selectedKeys={[stripBase(location.pathname).startsWith('/users/') ? '/users' : stripBase(location.pathname)]}
-          items={[...menuItems.filter(({ key }) =>
-            (key !== '/feedback' || canAccessFeedback(admin)) && (key !== '/door-access' || canManageDoorAccess(admin))
-          ), ...maintenanceItems]}
-          onClick={({ key }) => {
-            if (key.startsWith('ext:')) {
-              const url = EXT_LINKS[key]
-              if (url) window.open(url, '_blank', 'noopener')
-              return
-            }
-            navigate(key)
-          }}
-          style={{
-            background: 'transparent',
-            borderRight: 0,
-            marginTop: 8,
-          }}
-          theme="dark"
-        />
+    <Layout className="admin-shell">
+      <a className="admin-skip-link" href="#admin-main-content" onClick={event => { event.preventDefault(); content.current?.focus() }}>跳到主内容</a>
+      <Sider className="admin-sidebar" collapsed={collapsed} trigger={null} width={220} collapsedWidth={80}>
+        <Link to="/dashboard" className="admin-brand">
+          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" />
+          <span className={collapsed ? 'admin-sr-only' : undefined}><strong>FITBEST</strong><small>运营管理后台</small></span>
+        </Link>
+        {menu(collapsed)}
       </Sider>
-
-      <Layout style={{ background: '#fafafb', minWidth: 0 }}>
-        <Header
-          style={{
-            height: 56,
-            background: '#ffffff',
-            borderBottom: '1px solid #f0f0f1',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '0 24px',
-            gap: 16,
-          }}
-        >
-          {feedbackPage ? <span /> : <Segmented
-            value={brand}
-            onChange={(v) => setBrand(v as BrandFilter)}
-            size="middle"
-            options={[
+      <Layout className="admin-main">
+        <Header className="admin-topbar">
+          <div className="admin-topbar-start">
+            <Button className="admin-desktop-toggle" type="text" aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+              icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setCollapsed(!collapsed)} />
+            <Button className="admin-mobile-toggle" type="text" aria-label="打开导航" aria-expanded={mobileMenu}
+              icon={<MenuOutlined />} onClick={() => setMobileMenu(true)} />
+            {userDetail && <Link className="admin-parent" to={`/users${location.search}`}>用户管理</Link>}
+            {userDetail && <span className="admin-parent" aria-hidden="true">/</span>}
+            <h1 id="admin-page-title">{title}</h1>
+          </div>
+          <div className="admin-topbar-tools">
+            {showBrand && <Segmented<BrandFilter> className="admin-brand-filter" aria-label="品牌范围" value={brand} onChange={setBrand} options={[
               { value: 'all', label: '全部' },
-              {
-                value: 'hyrox',
-                label: (
-                  <span style={{ fontWeight: 600, color: BRAND_META.hyrox.color }}>HYROX</span>
-                ),
-              },
-              {
-                value: 'btwe',
-                label: (
-                  <span style={{ fontWeight: 600, color: BRAND_META.btwe.color }}>BTWE</span>
-                ),
-              },
-            ]}
-          />}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              { value: 'hyrox', label: <span style={{ color: '#a12b1f' }}>{BRAND_META.hyrox.label}</span> },
+              { value: 'btwe', label: <span style={{ color: BRAND_META.btwe.color }}>{BRAND_META.btwe.label}</span> },
+            ]} />}
             {admin && (
-              <Text type="secondary" style={{ fontSize: 13 }}>
-                {roleLabels[admin.role] || admin.role}
-                {admin.orgName && ` · ${admin.orgName}`}
-                {admin.gymName && ` · ${admin.gymName}`}
-              </Text>
-            )}
-            {admin && (
-              <Dropdown
-                menu={{
-                  items: [
-                    { type: 'group', label: admin.name },
-                    { label: '修改密码', icon: <LockOutlined />, key: 'change-password', onClick: () => navigate('/my-password') },
-                    { label: '退出登录', icon: <LogoutOutlined />, key: 'logout', onClick: handleLogout },
-                  ],
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    cursor: 'pointer',
-                    padding: '4px 12px',
-                    borderRadius: 8,
-                    transition: 'background 0.15s',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = '#f5f5f6')}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                >
-                  <Avatar size={28} style={{ background: themeToken.colorPrimary }} icon={<UserOutlined />} />
-                  <Text strong style={{ fontSize: 14 }}>
-                    {admin.name}
-                  </Text>
-                </span>
+              <Dropdown placement="bottomRight" trigger={['click']} menu={{
+                items: [
+                  { type: 'group', label: [admin.name, roleLabels[admin.role], admin.orgName, admin.gymName].filter(Boolean).join(' · ') },
+                  { label: '修改密码', icon: <LockOutlined aria-hidden="true" />, key: 'change-password', onClick: () => navigate('/my-password') },
+                  { label: '退出登录', icon: <LogoutOutlined aria-hidden="true" />, key: 'logout', onClick: handleLogout },
+                ],
+              }}>
+                <Button className="admin-account" type="text" aria-label={`账号菜单，${admin.name}`}>
+                  <Avatar size={28} icon={<UserOutlined aria-hidden="true" />} />
+                  <span className="admin-account-name">{admin.name}</span>
+                  <DownOutlined aria-hidden="true" />
+                </Button>
               </Dropdown>
             )}
           </div>
         </Header>
-
-        <Content
-          style={{
-            padding: 24,
-            width: '100%',
-          }}
-        >
+        <Content id="admin-main-content" className="admin-content" aria-labelledby="admin-page-title" ref={content} tabIndex={-1}>
           <Outlet />
         </Content>
       </Layout>
+      <Drawer className="admin-nav-drawer" title="运营后台导航" open={mobileMenu} placement="left" size={248}
+        styles={{ body: { padding: 0, background: '#0f1115' } }} onClose={() => setMobileMenu(false)}
+        focusable={{ trap: true, focusTriggerAfterClose: true }}>
+        {menu()}
+      </Drawer>
     </Layout>
   )
 }

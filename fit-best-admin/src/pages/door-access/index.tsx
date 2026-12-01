@@ -132,8 +132,7 @@ export default function DoorAccess() {
 
   return (
     <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <Typography.Title level={2} style={{ margin: 0 }}>门禁管理</Typography.Title>
+      <div className="admin-actions">
         <Button loading={busy} onClick={() => void run(() => Promise.resolve(), '已刷新')}>刷新状态</Button>
       </div>
       {notice && <Typography.Text role="status" type="success">{notice}</Typography.Text>}

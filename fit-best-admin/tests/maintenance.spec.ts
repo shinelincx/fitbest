@@ -88,7 +88,7 @@ test('点播与实景视频均可配置分段并上传媒体', async ({ page }) 
       await dialog.getByLabel('桨频（次/分钟）').fill('24')
       await dialog.getByRole('button', { name: '保存草稿' }).click()
     } else {
-      await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+      await dialog.getByRole('button', { name: '关闭', exact: true }).filter({ hasText: '关闭' }).click()
     }
     await expect(dialog).toHaveCount(0)
   }
@@ -157,7 +157,7 @@ test('OSS 状态可重新检测并恢复上传入口', async ({ page }) => {
   await page.getByRole('button', { name: '新增视频点播' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByLabel('上传视频封面')).toBeDisabled()
-  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).filter({ hasText: '关闭' }).click()
   mediaConfigured = true
   await page.getByRole('button', { name: '重新检测' }).click()
   await expect(page.getByText('阿里云 OSS 已配置', { exact: true })).toBeVisible()
@@ -355,6 +355,23 @@ test('有发布权限的运营可以直接发布已保存草稿', async ({ page 
   await page.getByRole('button', { name: '确认发布' }).click()
   expect((await submitted).postDataJSON()).toEqual({ revision: 1 })
   await expect(page.getByText('已发布版本 2', { exact: true }).first()).toBeVisible()
+})
+
+test('官网草稿未保存时可取消离开并保留输入', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/system/website', route => route.fulfill({ json: { draft: { revision: 1, content: website }, versions: [] } }))
+  await page.route('**/admin/users?*', route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
+  await page.goto('/fit-best/system/website')
+  const title = page.getByLabel('页面标题')
+  await title.fill('未保存的标题')
+  const users = page.getByRole('menuitem', { name: '用户管理' })
+  await users.click()
+  const dialog = page.getByRole('dialog', { name: '离开官网编辑？' })
+  await dialog.getByRole('button', { name: '继续编辑' }).click()
+  await expect(title).toHaveValue('未保存的标题')
+  await users.click()
+  await dialog.getByRole('button', { name: '放弃更改' }).click()
+  await expect(page).toHaveURL(/\/users$/)
 })
 
 const areaPath = [

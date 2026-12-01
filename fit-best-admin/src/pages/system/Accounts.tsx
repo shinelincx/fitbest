@@ -110,24 +110,33 @@ export default function Accounts() {
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-      <Space wrap>
-        <Typography.Title level={4} style={{ margin: 0 }}>管理账号</Typography.Title>
+      <div className="admin-actions">
         <Button type="primary" onClick={() => open('new')} disabled={loading}>新建账号</Button>
         <Button onClick={load}>刷新</Button>
-      </Space>
-      <Space wrap>
-        <Input aria-label="搜索账号" placeholder="姓名或手机号" allowClear value={filters.keyword}
-          onChange={e => setFilters({ ...filters, keyword: e.target.value })} />
-        <Select aria-label="按组织筛选" placeholder="组织" allowClear options={orgOptions} value={filters.orgId}
-          onChange={orgId => setFilters({ ...filters, orgId, gymId: undefined })} style={{ minWidth: 130 }} />
-        <Select aria-label="按门店筛选" placeholder="门店" allowClear options={gymOptions(filters.orgId)} value={filters.gymId}
-          onChange={gymId => setFilters({ ...filters, gymId })} style={{ minWidth: 130 }} />
-        <Select aria-label="按角色筛选" placeholder="角色" allowClear options={roleOptions} value={filters.role}
-          onChange={role => setFilters({ ...filters, role })} style={{ minWidth: 130 }} />
-        <Select aria-label="按状态筛选" placeholder="状态" allowClear value={filters.status}
-          options={Object.entries(statusLabels).map(([value, label]) => ({ value, label }))}
-          onChange={status => setFilters({ ...filters, status })} style={{ minWidth: 110 }} />
-      </Space>
+      </div>
+      <div className="admin-filters">
+        <div className="admin-filter-field"><label htmlFor="account-keyword">关键词</label>
+          <Input id="account-keyword" aria-label="搜索账号" placeholder="姓名或手机号" allowClear value={filters.keyword}
+            onChange={e => setFilters({ ...filters, keyword: e.target.value })} />
+        </div>
+        <div className="admin-filter-field"><label htmlFor="account-org">组织</label>
+          <Select id="account-org" aria-label="按组织筛选" placeholder="全部组织" allowClear options={orgOptions} value={filters.orgId}
+            onChange={orgId => setFilters({ ...filters, orgId, gymId: undefined })} style={{ width: 130 }} />
+        </div>
+        <div className="admin-filter-field"><label htmlFor="account-gym">门店</label>
+          <Select id="account-gym" aria-label="按门店筛选" placeholder="全部门店" allowClear options={gymOptions(filters.orgId)} value={filters.gymId}
+            onChange={gymId => setFilters({ ...filters, gymId })} style={{ width: 130 }} />
+        </div>
+        <div className="admin-filter-field"><label htmlFor="account-role">角色</label>
+          <Select id="account-role" aria-label="按角色筛选" placeholder="全部角色" allowClear options={roleOptions} value={filters.role}
+            onChange={role => setFilters({ ...filters, role })} style={{ width: 130 }} />
+        </div>
+        <div className="admin-filter-field"><label htmlFor="account-status">状态</label>
+          <Select id="account-status" aria-label="按状态筛选" placeholder="全部状态" allowClear value={filters.status}
+            options={Object.entries(statusLabels).map(([value, label]) => ({ value, label }))}
+            onChange={status => setFilters({ ...filters, status })} style={{ width: 110 }} />
+        </div>
+      </div>
       <Table<AdminInfo> rowKey="id" dataSource={visibleRows} loading={loading} scroll={{ x: 820 }} columns={[
         { title: '姓名', dataIndex: 'name' },
         { title: '手机号', dataIndex: 'phone' },

@@ -41,7 +41,7 @@ export default function Password({ setup = false }: { setup?: boolean }) {
   }
 
   return (
-    <Card title={setup ? '设置管理账号密码' : '修改我的密码'} style={{ maxWidth: 520, margin: setup ? '48px auto' : 0 }}>
+    <Card title={setup ? '设置管理账号密码' : undefined} style={{ maxWidth: 520, margin: setup ? '48px auto' : 0 }}>
       <Form<PasswordValues> layout="vertical" onFinish={submit}>
         {!setup && (
           <Form.Item name="oldPassword" label="原密码" rules={[{ required: true }]}>

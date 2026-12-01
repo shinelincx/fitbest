@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Drawer, Pagination, Space, Spin } from 'antd'
+import { Alert, Button, Drawer, Empty, Pagination, Space, Spin, Tag } from 'antd'
+import { useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
 import http from '@/api/http'
 
@@ -180,12 +181,14 @@ function FeedbackDetail({ id, updated, savingChanged }: {
 }
 
 const SIZE = 20
-const fieldStyle = { display: 'grid', gap: 4 }
-const filterStyle = { display: 'flex', flexWrap: 'wrap' as const, alignItems: 'end', gap: 12 }
 const dateParams = ['from', 'to']
+const statusColors = { pending: 'warning', in_progress: 'processing', resolved: 'success' }
 
 export default function FeedbackPage() {
-  const [query, setQuery] = useState({ page: 1, size: SIZE })
+  const [searchParams, setSearchParams] = useSearchParams()
+  const linkedPending = searchParams.get('status') === 'pending'
+  const [status, setStatus] = useState(linkedPending ? 'pending' : '')
+  const [query, setQuery] = useState({ page: 1, size: SIZE, ...(linkedPending ? { status: 'pending' } : {}) })
   const [result, setResult] = useState<Page>()
   const [error, setError] = useState<number>()
   const [attempt, setAttempt] = useState(0)
@@ -212,9 +215,8 @@ export default function FeedbackPage() {
   }
 
   return (
-    <>
-      <h1>意见反馈</h1>
-      <form ref={filters} aria-label="反馈筛选" style={filterStyle} onSubmit={event => {
+    <div className="admin-list-panel">
+      <form ref={filters} className="admin-filters" aria-label="反馈筛选" onSubmit={event => {
         event.preventDefault()
         const values = new FormData(event.currentTarget)
         const params: Record<string, string> = {}
@@ -223,32 +225,45 @@ export default function FeedbackPage() {
             params[name] = dateParams.includes(name) ? new Date(value).toISOString() : value
           }
         }
+        if (linkedPending && params.status !== 'pending') setSearchParams({}, { replace: true })
         setQuery({ ...params, page: 1, size: SIZE })
       }}>
-        <label style={fieldStyle}>来源<select name="source">
+        <label className="admin-filter-field"><span>来源</span><select name="source">
           <option value="">全部来源</option>
           {Object.entries(sources).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
         </select></label>
-        <label style={fieldStyle}>状态<select name="status">
+        <label className="admin-filter-field"><span>状态</span><select name="status" value={status} onChange={event => setStatus(event.target.value)}>
           <option value="">全部状态</option>
           {Object.entries(statuses).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
         </select></label>
-        <label style={fieldStyle}>开始时间（含）<input type="datetime-local" name="from" /></label>
-        <label style={fieldStyle}>结束时间（不含）<input type="datetime-local" name="to" /></label>
-        <Button htmlType="submit" type="primary">筛选</Button>
-        <Button onClick={() => { filters.current?.reset(); setQuery({ page: 1, size: SIZE }) }}>重置</Button>
+        <label className="admin-filter-field"><span>开始时间（含）</span><input type="datetime-local" name="from" /></label>
+        <label className="admin-filter-field"><span>结束时间（不含）</span><input type="datetime-local" name="to" /></label>
+        <div className="admin-filter-actions">
+          <Button htmlType="submit" type="primary">筛选</Button>
+          <Button onClick={() => {
+            filters.current?.reset()
+            setStatus('')
+            if (linkedPending) setSearchParams({}, { replace: true })
+            setQuery({ page: 1, size: SIZE })
+          }}>重置</Button>
+        </div>
+        {result && <output className="admin-filter-count">共 {result.total} 条反馈</output>}
       </form>
-      <section aria-label="反馈列表" style={{ marginTop: 16 }}>
-        {error ? <LoadError forbidden={error === 403} retry={refresh} /> : !result ? <Spin aria-label="加载反馈列表" /> : (
+      <section aria-label="反馈列表">
+        {error ? <div className="admin-list-state"><LoadError forbidden={error === 403} retry={refresh} /></div>
+          : !result ? <div className="admin-list-state"><Spin aria-label="加载反馈列表" /></div> : (
           <>
             {!result.canWrite && <Alert type="info" title="只读权限" />}
-            {result.items.length === 0 && <p>暂无反馈</p>}
-            <ul style={{ listStyle: 'none', padding: 0 }}>
+            {result.items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无反馈" /> : <>
+            <div className="admin-feedback-row admin-feedback-columns" aria-hidden="true"><span>反馈内容</span><span>来源</span><span>状态</span><span>提交时间</span><span>操作</span></div>
+            <ul className="admin-feedback-rows">
               {result.items.map(item => (
-                <li key={item.id} style={{ borderBottom: '1px solid #ddd', padding: '12px 0', overflowWrap: 'anywhere' }}>
-                  <div>{sources[item.source]} · {statuses[item.status]} · {date(item.createdAt)}</div>
-                  <p>{Array.from(item.content).slice(0, 100).join('')}{Array.from(item.content).length > 100 ? '…' : ''}</p>
-                  <Button onClick={event => {
+                <li key={item.id} className="admin-feedback-row">
+                  <strong className="admin-feedback-text">{Array.from(item.content).slice(0, 100).join('')}{Array.from(item.content).length > 100 ? '…' : ''}</strong>
+                  <span className="admin-feedback-source">{sources[item.source]}</span>
+                  <Tag className="admin-feedback-status" color={statusColors[item.status]}>{statuses[item.status]}</Tag>
+                  <span className="admin-feedback-time">{date(item.createdAt)}</span>
+                  <Button className="admin-feedback-detail" type="link" onClick={event => {
                     detailButton.current = event.currentTarget
                     setActive(item.id)
                     setOpen(true)
@@ -258,10 +273,11 @@ export default function FeedbackPage() {
             </ul>
             <Pagination current={query.page} total={result.total} pageSize={SIZE} showSizeChanger={false} responsive
               onChange={page => setQuery(previous => ({ ...previous, page }))} />
+            </>}
           </>
         )}
       </section>
-      <Drawer title="反馈详情" open={open} keyboard={!saving} closable={!saving}
+      <Drawer title="反馈详情" size="min(560px, 100vw)" open={open} keyboard={!saving} closable={!saving}
         focusable={{ focusTriggerAfterClose: false }} styles={{ wrapper: { maxWidth: '100vw' } }}
         onClose={() => { if (!saving) setOpen(false) }}
         afterOpenChange={visible => {
@@ -274,6 +290,6 @@ export default function FeedbackPage() {
         }}>
         {active && <FeedbackDetail key={active} id={active} updated={refresh} savingChanged={setSaving} />}
       </Drawer>
-    </>
+    </div>
   )
 }

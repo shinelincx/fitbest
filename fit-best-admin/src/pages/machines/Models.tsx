@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Form, Input, Modal, Select, Space, Table, Typography, message } from 'antd'
+import { Button, Form, Input, Modal, Select, Space, Table, message } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { adminApi } from '@/api/admin'
 import { systemApi, type Organization } from '@/api/system'
@@ -53,8 +53,7 @@ export default function MachineModels() {
   }
 
   return <>
-    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 20 }}>
-      <Typography.Title level={4} style={{ margin: 0 }}>器械型号</Typography.Title>
+    <div className="admin-actions">
       <Space><Button onClick={load}>刷新</Button>{canWrite && <Button type="primary" icon={<PlusOutlined />} onClick={() => edit(null)}>新建型号</Button>}</Space>
     </div>
     <Table<Model> rowKey="id" dataSource={rows} loading={loading} scroll={{ x: 660 }} columns={[

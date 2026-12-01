@@ -6,7 +6,7 @@ import dayjs from 'dayjs'
 import { adminApi, type AuditFilters } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 
 interface AuditRow {
   id: string
@@ -124,16 +124,13 @@ export default function Audit() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-        <Title level={4} style={{ margin: 0 }}>
-          审计日志
-        </Title>
+      <div className="admin-actions">
         <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
           导出查询结果
         </Button>
       </div>
 
-      <Form form={filterForm} layout="inline" style={{ marginBottom: 16, rowGap: 8 }}
+      <Form form={filterForm} layout="inline" className="admin-filters"
         onFinish={values => {
           const applied = Object.fromEntries(Object.entries(values).filter(([, value]) => value?.trim()))
           setFilters(applied)

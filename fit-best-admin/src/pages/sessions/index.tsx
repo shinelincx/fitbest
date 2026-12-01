@@ -7,7 +7,7 @@ import dayjs, { Dayjs } from 'dayjs'
 import { adminApi, type AdminSessionRow as SessionRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 const { RangePicker } = DatePicker
 const SOURCE_LABELS: Record<string, string> = { ble: '蓝牙', sim: '模拟器', manual: '手动' }
 const PLATFORM_LABELS: Record<string, string> = { h5: 'H5', android: 'Android', ios: 'iOS', console: 'A1 仪表' }
@@ -178,23 +178,19 @@ export default function Sessions() {
 
   return (
     <div>
-      <Title level={4} style={{ marginTop: 0, marginBottom: 20 }}>
-        训练记录
-      </Title>
-
       <Form
         form={form}
         layout="inline"
-        style={{ marginBottom: 20, background: '#fff', padding: 20, borderRadius: 12 }}
+        className="admin-filters"
         onFinish={(values) => fetchList(values)}
       >
-        <Form.Item name="gymId">
+        <Form.Item name="gymId" label="门店 ID">
           <Input placeholder="门店 ID" style={{ width: 180 }} allowClear />
         </Form.Item>
-        <Form.Item name="machineId">
+        <Form.Item name="machineId" label="器械 ID">
           <Input placeholder="器械 ID" style={{ width: 180 }} allowClear />
         </Form.Item>
-        <Form.Item name="userId">
+        <Form.Item name="userId" label="用户 ID">
           <Input placeholder="用户 ID" style={{ width: 180 }} allowClear />
         </Form.Item>
         <Form.Item name="a1Acceptance" valuePropName="checked">
