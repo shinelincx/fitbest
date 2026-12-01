@@ -46,3 +46,10 @@
 ## 2026-12-01 · 人脸质量检测模型
 
 - OpenCV Zoo YuNet `face_detection_yunet_2023mar.onnx`，固定提交 `48b10fa505aeb51fbd127fc60a5c660040e823b7`，文件 SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`。模型以 MIT 许可随服务发布，Java 通过 `org.openpnp:opencv:4.9.0-0` 调用 `FaceDetectorYN`。人脸数量和关键点来自模型，亮度、清晰度及姿态门槛由 Fitbest 判定。 [固定版本与许可](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet)
+
+## 2026-12-01 · 门禁扩展生产证据
+
+- 发布提交 `6b338efabd6dc2586d7a2becb4aab7309f2c121e`。第一次尝试的中央依赖仓库返回 HTTP 429。第二次通过构建测试、镜像冒烟和发布，生产配置密码校验阻止切换。恢复以活动发布的运行配置为基线，仅合并有效的门禁主密钥。Compose 核对全部其他参数后，由 GitHub 仓库公钥封装为 Secret 更新载荷。没有在验收记录保存凭据。 [发布提交](https://github.com/shinelincx/fitbest/commit/6b338efabd6dc2586d7a2becb4aab7309f2c121e) · [发布流水线](https://github.com/shinelincx/fitbest/actions/runs/46624492893) · [配置恢复](https://github.com/shinelincx/fitbest/actions/runs/46627661910)
+- 第三次尝试复用已通过验证的镜像，生产任务于 10:45:31 UTC 完成切换。服务端镜像摘要 `sha256:d5bec47864802f45d8b626bda4f0baa2d09a1cc96deefdea8f8740f34b911784`，Web 镜像摘要 `sha256:e8ad4a71f54939ad55cf280cd17a22a093c340059dab7bdaad48925c5f932ce4`。 [生产部署任务](https://github.com/shinelincx/fitbest/actions/runs/46624492893/job/142574500507)
+- 同一时点的线上只读核验确认运行版本、Flyway `20.8` 成功以及加密主密钥格式有效。海康应用未配置或启用，启用团队及绑定设备均为 0。照片公网源站与照片加密密钥缺失。记录只包含状态和计数。 [生产只读验收](https://github.com/shinelincx/fitbest/actions/runs/46629310348)
+- 公网健康为 `UP`，readiness 和前端入口为 200。后台新门禁脚本 `door-access-DzIBM250.js` 包含运营接口路径，手机入口脚本 `index-CrvTalYf.js` 包含照片质量接口路径。匿名应用配置、设备列表、照片质量接口返回 401。生产后台浏览器打开门禁入口后，地址确认保护中止后续页面操作。 [健康探针](https://cloud.thinkfiter.com/actuator/health) · [后台门禁入口](https://cloud.thinkfiter.com/fit-best/door-access) · [手机入口](https://cloud.thinkfiter.com/fitbest/)
