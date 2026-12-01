@@ -53,3 +53,5 @@ Fitbest 在当前工作区运行 `npm run test -- tests/strength-ownership.test.
 ## 导航与界面改版生产验收
 
 - 发布前主分支为 `baabffe1`，生产上一版应用为 `eccdc74c`，由流水线 46569264560 发布。验收范围为 Fitbest 手机和 HD 两个生产 Web/PWA 入口，使用临时浏览器资料和合成训练。 [发布基线](https://github.com/shinelincx/fitbest/actions/runs/46569264560) · [[wiki/主题/客户端与站点#计划与动作库的导航和界面优化]]
+
+- 首次发布的提交为 `6b7622e0`，流水线于 2026-11-30 22:06（太平洋时间）通过部署验证。在线导航和动作详情通过。离线冷启动与旧版 PWA 断网后的新入口未通过，两个站点均出现空白页。浏览器确认离线首页 HTML 已缓存，但模块脚本及样式请求失败。生产静态资源带 `Vary: Origin`，本地使用相同响应头后复现。拟限定在同源带指纹静态资源缓存查找中忽略该差异，随后构建、部署并重跑两端验收。 [首次发布流水线](https://github.com/shinelincx/fitbest/actions/runs/46585855508)

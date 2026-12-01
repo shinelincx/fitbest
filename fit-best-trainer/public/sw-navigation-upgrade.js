@@ -22,7 +22,8 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || !event.request.url.startsWith(assetRoot)) return
   // 待关闭的旧窗口仍可能按需加载其原有构建产物。
   event.respondWith((async () => {
-    const cached = await caches.match(event.request, { ignoreSearch: true })
+    // 同源带指纹资源内容固定。模块请求和预缓存的 Origin 请求头可能不同。
+    const cached = await caches.match(event.request, { ignoreSearch: true, ignoreVary: true })
     return cached ?? fetch(event.request)
   })())
 })
