@@ -1,0 +1,26 @@
+.fitbest-training-nav {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--sep);
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+}
+.fitbest-training-nav nav { display: flex; gap: 8px; }
+.fitbest-training-nav a, .fitbest-training-nav button, .fitbest-training-notice button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 2px 5px;
+  color: var(--acc);
+  font-weight: 600;
+}
+.fitbest-training-nav a[aria-current="page"] { text-decoration: underline; }
+.fitbest-training-notice { margin: 10px 12px; padding: 8px 12px; border: 1px solid var(--sep); border-radius: 10px; }
+.fitbest-training-source { padding: 12px 8px 32px; text-align: center; font-size: 12px; }
+body:not(.no-tabbar) { --tabbar-h: 0px; }

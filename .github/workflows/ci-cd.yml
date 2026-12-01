@@ -127,8 +127,12 @@ jobs:
           printf '%s\n' NODE_ENV=development HOST_PORT=18080 POSTGRES_PASSWORD=fitbest-ci > .env
           trap 'docker compose logs --tail=100' ERR
           docker compose up --no-build --wait --wait-timeout 120
-          for path in actuator/health fitbest/ fitbest-hd/ fit-best/ hyrox/ hyrox/HD/ btwe/ btwe/HD/ fitbestwebsite/ console/ console/device-login.html console/treadmill-a1.js console/treadmill-content.js api/v1/equipment-content; do
+          for path in actuator/health fitbest/ fitbest/openfit.html fitbest-hd/ fitbest-hd/openfit.html fit-best/ hyrox/ hyrox/HD/ btwe/ btwe/HD/ fitbestwebsite/ console/ console/device-login.html console/treadmill-a1.js console/treadmill-content.js api/v1/equipment-content; do
             curl --fail --silent --show-error "http://127.0.0.1:18080/$path" > /dev/null
+          done
+          for site in fitbest fitbest-hd; do
+            [[ $(curl --fail --silent --show-error --range 0-15 --output /dev/null --write-out '%{http_code}' \
+              "http://127.0.0.1:18080/$site/exercise-media/clip/0025.mp4") == 206 ]]
           done
           [[ $(curl --fail --silent --show-error --range 0-15 --output /dev/null --write-out '%{http_code}' \
             http://127.0.0.1:18080/console/media/rowing-pov.mp4) == 206 ]]

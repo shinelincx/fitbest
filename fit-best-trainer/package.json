@@ -20,6 +20,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@aparajita/capacitor-secure-storage": "8.0.1",
     "@capacitor-community/bluetooth-le": "^8.3.0",
     "@capacitor-community/keep-awake": "^8.0.1",
     "@capacitor/android": "^8.6.2",
@@ -31,6 +32,7 @@
     "@capacitor/filesystem": "^8.1.5",
     "@capacitor/haptics": "^8.0.2",
     "@capacitor/ios": "^8.6.2",
+    "@capacitor/local-notifications": "8.0.0",
     "@capacitor/share": "^8.0.3",
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.4",
@@ -42,6 +44,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "html5-qrcode": "2.3.8",
     "i18next": "^27.1.1",
+    "lean-qr": "2.7.4",
     "lucide-react": "^1.66.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -49,7 +52,8 @@
     "react-router-dom": "^7.18.5",
     "recharts": "^3.10.1",
     "tailwindcss": "^4.3.3",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "zustand": "5.0.15"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",

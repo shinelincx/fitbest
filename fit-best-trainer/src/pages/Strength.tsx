@@ -28,6 +28,11 @@ export default function Strength() {
         <p className="mt-1 text-xs text-text-sub">{t('插片式器械，连接智能插销自动记录')}</p>
       </header>
 
+      <nav aria-label={t('力量训练')} className="mt-4 flex gap-3">
+        <a href="./openfit.html#/plan" className="rounded-md border border-border bg-surface px-4 py-3 text-sm font-semibold text-primary">{t('训练计划')}</a>
+        <a href="./openfit.html#/library" className="rounded-md border border-border bg-surface px-4 py-3 text-sm font-semibold text-primary">{t('动作库')}</a>
+      </nav>
+
       <div className="reveal reveal-2 mt-4 grid grid-cols-2 gap-3 hd:lg:max-w-[440px] hd:lg:gap-4">
         <div className="rounded-md border border-border bg-surface p-4">
           <p className="text-[13px] text-text-sub">{t('本周训练')}</p>

@@ -1,0 +1,32 @@
+# S15 · OpenFit 计划与动作库依据
+
+## 来源版本
+
+- 用户指定本机 `D:/project/openfit`。仓库远端为 `lincx2026/openFit`，源码及许可使用 openGym 名称。核对提交 `50ab7f24e3c4ee70e7f26b3beb426f571e03414b` 的实现。盘点时业务源码、目录与许可文件无本机修改。 [OpenFit 固定版本](https://github.com/lincx2026/openFit/tree/50ab7f24e3c4ee70e7f26b3beb426f571e03414b)
+- 目标为 `D:/project/fitbest`，基线提交 `efb862f5080070f3043a3dc4ddc5fe4d1cba0b06`，工作区有其他在途改动。结论来自当前工作区下列路径，链接提供可对照的已提交基线。 [Fitbest 固定版本](https://github.com/shinelincx/fitbest/tree/efb862f5080070f3043a3dc4ddc5fe4d1cba0b06)
+
+## 代码路径
+
+- OpenFit 路由、模板编辑、排程、多周计划与动作库。 [App.jsx](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/frontend/src/App.jsx) · [页面目录](https://github.com/lincx2026/openFit/tree/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/frontend/src/views) · [sheets.jsx](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/frontend/src/sheets.jsx)
+- OpenFit 训练规则、状态、目录构建与后端路由。 [训练和动作函数目录](https://github.com/lincx2026/openFit/tree/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/frontend/src/lib) · [useStore.js](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/frontend/src/store/useStore.js) · [目录构建脚本](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/scripts/catalogue/build.mjs) · [api/server.js](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/api/server.js)
+- Fitbest 主客户端路由、力量入口、动作与插销配置、已有记录模型及持久化。 [App.tsx](https://github.com/shinelincx/fitbest/blob/efb862f5080070f3043a3dc4ddc5fe4d1cba0b06/fit-best-trainer/src/App.tsx) · [Strength.tsx](https://github.com/shinelincx/fitbest/blob/efb862f5080070f3043a3dc4ddc5fe4d1cba0b06/fit-best-trainer/src/pages/Strength.tsx) · [动作和插销配置](https://github.com/shinelincx/fitbest/tree/efb862f5080070f3043a3dc4ddc5fe4d1cba0b06/fit-best-trainer/src/mock) · [types.ts](https://github.com/shinelincx/fitbest/blob/efb862f5080070f3043a3dc4ddc5fe4d1cba0b06/fit-best-trainer/src/types.ts) · [api/index.ts](https://github.com/shinelincx/fitbest/blob/efb862f5080070f3043a3dc4ddc5fe4d1cba0b06/fit-best-trainer/src/api/index.ts)
+
+## 授权边界
+
+- OpenFit 原仓库代码许可、发行例外、图片与动画限制、ExerciseDB 原始文字来源及 OpenGym 自有目录文字说明。 [LICENSE](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/LICENSE) · [NOTICE.md](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/NOTICE.md) · [媒体通知](https://github.com/lincx2026/openFit/blob/50ab7f24e3c4ee70e7f26b3beb426f571e03414b/catalogue/media/NOTICE.md)
+- GNU AGPL v3 第 13 节说明提供修改版相应源码的网络交互义务。Gym visual 官网列出其媒体许可与限制。两份外部来源于 2026-11-30 核对。 [GNU AGPL v3](https://www.gnu.org/licenses/agpl-3.0.html#section13) · [Gym visual 许可](https://gymvisual.com/content/9-license)
+
+## 只读验证
+
+2026-11-30 在 Windows、Node `v24.16.0` 检查。`node scripts/catalogue/validate.mjs` 通过，共 6,554 条。加载生成模块得 5,632 个目录动作和 922 个别名。`check-locales.mjs` 通过，19 份语言包各有 3,615 个界面键。`check-source-strings.mjs --strict` 确认源码中的 2,961 条界面字符串皆存在于语言包。目录生成脚本的 `--check` 会逐字比较，Git 工作区 CRLF 导致直接比较失败。仅读取时在内存统一为 LF 后通过，未写入源仓库。
+
+纯逻辑冒烟以临时 Node 模块加载器注入空的 Vite 环境参数。验证搜索命中卧推 ID `0025`，计划文件导出、读取、合并后保留该动作 ID，多周计划启动、暂停、恢复、结束后还原原周排程。运行环境为纯 Node，浏览器路由、原生平台和在线同步未验。
+
+Fitbest 在当前工作区运行 `npm run test -- tests/strength-ownership.test.ts`，既有力量记录归属的 2 项用例通过。 [Fitbest 基线测试](https://github.com/shinelincx/fitbest/blob/efb862f5080070f3043a3dc4ddc5fe4d1cba0b06/fit-best-trainer/tests/strength-ownership.test.ts)
+
+## Fitbest 本地验收
+
+- 2026-11-30，Windows 及 Node `v24.16.0`。`tsc -b` 与 `npm test` 通过，20 个文件共 104 项。Vite `production`、`hd`、`native` 三种模式均生成 `openfit.html`。逐文件比较原始媒体，6,554 个 WebP 和 6,554 个 MP4 的内容一致，共 199,160,433 字节。 [Vite 配置](../../../fit-best-trainer/vite.config.ts) · [移植版本与声明](../../../fit-best-trainer/src/openfit/upstream/PORT.md)
+- Firefox 390 px 验证从力量训练打开动作库、搜索杠铃卧推和获取原动画，加载周入门计划、导出再导入 JSON，开练逐组勾选、刷新恢复，完成后在历史看到同一训练。另用单组卧推计划复验进阶，按每次增加 `2.5 kg` 的规则，从 `60 kg × 5` 达标后读到 `62.5 kg` 的下一次处方。 [客户端入口](../../../fit-best-trainer/src/openfit/main.jsx)
+- 双浏览器上下文覆盖游客确认并入和拒绝、第二端读取历史及修订号冲突。随后以两个浏览器上下文真实连接隔离的 Spring Boot、PostgreSQL 16 与 Redis 7，验证同账号两端分别编辑，恢复连线后修订号到 3 且保留五个训练日，另一账号的状态为空。PostgreSQL 集成测试 2 项通过，覆盖未授权访问、同修订并发、进行中状态不上传、媒体哈希校验及跨账号隔离。 [同步适配](../../../fit-best-trainer/src/openfit/upstream/frontend/src/store/useStore.js) · [PostgreSQL 集成测试](../../../fitbest-server/src/test/java/com/ifitbest/server/module/TrainingPlanPostgresTest.java)
+- 使用 Edge 运行产物的 `/fitbest/` 和 `/fitbest-hd/` 子路径，Service Worker 接管后切断网络。两端均可重开训练计划，读到保存的计划与已缓存的卧推图，并能开始训练。Android/iOS 真机、正式环境，以及原生媒体文件选择和通知未验。 [发布构建配置](../../../fit-best-trainer/vite.config.ts)

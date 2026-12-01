@@ -40,6 +40,7 @@ rowing-console-simulator/**
 !fit-best-trainer/tsconfig*.json
 !fit-best-trainer/vite.config.ts
 !fit-best-trainer/index.html
+!fit-best-trainer/openfit.html
 !hyrox-trainer/package.json
 !hyrox-trainer/package-lock.json
 !hyrox-trainer/tsconfig*.json

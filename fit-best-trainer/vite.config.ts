@@ -16,6 +16,10 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: './',
+    build: {
+      target: ['safari15', 'chrome100', 'firefox100', 'edge100'],
+      rolldownOptions: { input: ['index.html', 'openfit.html'] },
+    },
     server: {
       proxy: {
         '/fit-best/api/v1': {
@@ -68,6 +72,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
           globIgnores: ['sw-navigation-upgrade.js'],
           importScripts: ['sw-navigation-upgrade.js'],
@@ -78,6 +83,12 @@ export default defineConfig(({ mode }) => {
           // 旧版的带指纹资源留给仍在运行的训练窗口。
           cacheId: isHD ? 'fitbest-hd-navigation' : 'fitbest-navigation',
           runtimeCaching: [
+            {
+              urlPattern: ({ url }: { url: URL }) => url.origin === self.location.origin
+                && url.pathname.includes('/exercise-media/'),
+              handler: 'CacheFirst',
+              options: { cacheName: 'fitbest-exercise-media-v1', expiration: { maxEntries: 400, maxAgeSeconds: 30 * 86400 }, rangeRequests: true },
+            },
             {
               urlPattern: ({ request, url }: { request: Request; url: URL }) =>
                 request.mode === 'navigate' && url.origin === self.location.origin

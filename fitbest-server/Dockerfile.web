@@ -7,11 +7,18 @@ RUN set -eu; for app in fit-best-trainer hyrox-trainer btwe-trainer fit-best-adm
     done
 RUN node fitbest-server/deploy/build-web.mjs /bundle \
     && mv /bundle/console/media /console-media \
-    && find /console-media -exec touch -h -d @0 {} +
+    && find /console-media -exec touch -h -d @0 {} + \
+    && mkdir -p /openfit-assets/fitbest /openfit-assets/fitbest-hd \
+    && mv /bundle/fitbest/exercise-media /openfit-assets/fitbest/ \
+    && rm -r /bundle/fitbest-hd/exercise-media \
+    && cp -al /openfit-assets/fitbest/exercise-media /openfit-assets/fitbest-hd/ \
+    && find /openfit-assets -exec touch -h -d @0 {} +
 
 FROM ${NODE_IMAGE}
 # Keep unchanged simulator media reusable across releases, independently of the Web bundle.
 COPY --link --from=build /console-media/ /bundle/console/media/
+# Reuse one identical catalogue for the two Web entry points.
+COPY --link --from=build /openfit-assets/ /bundle/
 COPY --from=build /bundle /bundle
 COPY fitbest-server/deploy/publish-web.sh /publish-web.sh
 ENTRYPOINT ["sh", "/publish-web.sh"]
