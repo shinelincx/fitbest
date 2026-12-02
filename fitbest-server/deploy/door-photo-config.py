@@ -817,9 +817,27 @@ def pilot_readiness(project, pilot_account, deploy_path):
             'store_booking_open', EXISTS(SELECT 1 FROM store_reservation_rules rr WHERE rr.gym_id=s.id AND rr.enabled),
             'existing_store_rule', (SELECT json_build_object('matches_tested_entrance',rr.device_id=d.id,
                 'days_ahead',rr.days_ahead,'cutoff_minutes',rr.cutoff_minutes,'early_minutes',rr.early_minutes,
-                'weekly_slot_count',jsonb_array_length(rr.weekly),'exception_count',jsonb_array_length(rr.exceptions))
+                'weekly_slot_count',jsonb_array_length(rr.weekly),'exception_count',jsonb_array_length(rr.exceptions),
+                'weekly_exact',(SELECT count(DISTINCT (q.day,q.start_at))=60 AND bool_and(q.day BETWEEN 1 AND 5
+                    AND q.start_at BETWEEN time '08:00' AND time '19:00' AND extract(minute FROM q.start_at)=0
+                    AND extract(second FROM q.start_at)=0 AND q.end_at=q.start_at+interval '1 hour' AND q.capacity=30)
+                    FROM jsonb_to_recordset(rr.weekly) AS x(day integer, "start" time, "end" time, capacity integer)
+                    CROSS JOIN LATERAL (SELECT x.day,x."start" AS start_at,x."end" AS end_at,x.capacity) q))
                 FROM store_reservation_rules rr WHERE rr.gym_id=s.id),
             'existing_device_acceptance', EXISTS(SELECT 1 FROM store_reservation_device_checks dc WHERE dc.device_id=d.id),
+            'recorded_min_lead_minutes', (SELECT dc.min_lead_minutes FROM store_reservation_device_checks dc WHERE dc.device_id=d.id),
+            'registered_early_entry', (SELECT dc.early_entry_verified
+                FROM store_reservation_device_checks dc WHERE dc.device_id=d.id),
+            'open_saved_by_admin', EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=s.id AND a.admin_id IS NOT NULL
+                AND a.action='reservation.rules.save' AND a.payload->>'enabled'='true'
+                AND a.created_at>=(now() AT TIME ZONE 'UTC')-interval '2 hours'),
+            'final_pilot', (SELECT json_build_object('expired',b.ends_at<=now(),'entered',b.entered_at IS NOT NULL,
+                'cancelled',b.state='cancelled','door_state',g.state,'allows_access',g.allowed OR g.effective_allowed,
+                'remote_group_present',g.remote_group IS NOT NULL,'vendor_plan_registered',
+                EXISTS(SELECT 1 FROM store_reservation_vendor_plans p WHERE p.team=d.auth_team_no AND p.plan_id=g.reservation_plan_id))
+                FROM store_reservations b JOIN door_access_grants g ON g.reservation_id=b.id
+                WHERE b.user_id=u.id AND b.gym_id=s.id AND b.device_id=d.id
+                  AND b.starts_at='2026-12-02 20:24:00+08'::timestamptz AND b.ends_at='2026-12-02 20:36:00+08'::timestamptz),
             'verified_phone', EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=u.id AND i.type='phone' AND i.verified_at IS NOT NULL),
             'member_face_ready', f.state='approved' AND f.consent_at IS NOT NULL
                 AND (m.remote_face_key IS NOT NULL OR (f.photo IS NOT NULL AND f.photo_until>now())),
