@@ -407,7 +407,7 @@ class DoorAccessCloud {
 
     private void deletePlanResource(Site site, String path, String id) {
         try {
-            business(site, "GET", path, Map.of("id", id));
+            business(site, "POST", path, Map.of("id", new BigInteger(id)));
         } catch (Failure failure) {
             if (failure.code != 206003) throw failure;
         }

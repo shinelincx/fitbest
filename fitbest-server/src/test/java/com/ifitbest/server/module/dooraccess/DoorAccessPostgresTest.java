@@ -251,6 +251,16 @@ class DoorAccessPostgresTest {
             var bookings = new ObjectMapper().readTree(call(HttpMethod.GET, root, token, null).getBody());
             assertThat(bookings.path(0).path("state").asText()).isEqualTo("confirmed");
             assertThat(bookings.path(0).path("entered_at").isNull()).isFalse();
+
+            db.update("UPDATE door_access_grants SET expires_at=now()-interval '1 second' WHERE reservation_id=?", UUID.fromString(id));
+            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
+                "dataType", 5, "operateType", 2, "sendStatus", 1)));
+            step(user);
+            step(user);
+            assertThat(state(user)).isEqualTo("revoked");
+            db.update("UPDATE store_reservation_vendor_plans SET ends_at=now()-interval '1 second',cleanup_after=now() WHERE team=?", team);
+            sync.purgeReservationPlans();
+            assertThat(db.queryForObject("SELECT count(*) FROM store_reservation_vendor_plans WHERE team=?", Integer.class, team)).isZero();
         } finally {
             FAKE.requiredGroupDoor.set(null);
             FAKE.reservationEvents.set(List.of());
@@ -704,6 +714,9 @@ class DoorAccessPostgresTest {
                     }
                     yield detail;
                 }
+                case "/time/v1/plan/del", "/time/v1/plan/holiday/group/del" ->
+                    "POST".equals(exchange.getRequestMethod()) && body != null && body.path("id").isIntegralNumber()
+                        && body.path("id").asLong() == (path.endsWith("/group/del") ? 731 : 735) ? true : "unexpected";
                 case "/issue/v1/authorityConfig/detail" -> Map.of("timePlanId", 735,
                     "deviceResponseVOList", List.of(Map.of("deviceSerial", reservationGroup.get().path("devices").path(0).path("id").asText())),
                     "personResponseVOList", List.of(Map.of("subjectNo", "PERSON-TEST")));
