@@ -5,7 +5,7 @@ on:
       operation:
         required: true
         type: choice
-        options: [prepare, verify, diagnose, vendor_contract, retry_existing_face]
+        options: [prepare, verify, diagnose, vendor_contract, retry_existing_face, vendor_device]
       actions_key:
         type: string
       actions_key_id:
@@ -54,7 +54,7 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
           script=fitbest-server/deploy/door-photo-config.py
           remote_operation=probe
-          if [[ $OPERATION == diagnose || $OPERATION == vendor_contract || $OPERATION == retry_existing_face ]]; then
+          if [[ $OPERATION == diagnose || $OPERATION == vendor_contract || $OPERATION == retry_existing_face || $OPERATION == vendor_device ]]; then
             remote_operation="$OPERATION"
           fi
           ssh -i "$work/key" -p "$deploy_port" -o BatchMode=yes -o StrictHostKeyChecking=yes \

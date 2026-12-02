@@ -72,7 +72,7 @@ def diagnose(project):
     postgres = container(project, "postgres")
     sql = """
         SELECT json_build_object(
-            'grant_state', g.state, 'attempts', g.attempts,
+            'grant_state', g.state, 'attempts', g.attempts, 'device_scoped', g.device_id IS NOT NULL,
             'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id, false),
             'retry_in_seconds', CASE WHEN g.state IN ('queued','syncing','partial','failed','revoking')
                 THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (g.next_attempt-now()))))::int END,
@@ -98,7 +98,8 @@ def diagnose(project):
         JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
         JOIN door_access_requests r ON r.id=m.face_id
         WHERE g.reservation_id IS NULL AND g.allowed AND s.name='厦门'
-        ORDER BY r.created_at DESC LIMIT 1
+        ORDER BY (substring(g.failure from '[0-9]{6}')='120002') DESC NULLS LAST,
+            r.created_at DESC, g.next_attempt DESC LIMIT 6
     """
     evidence = output(
         "docker", "exec", postgres, "sh", "-c",
@@ -121,7 +122,7 @@ def diagnose(project):
         from time import sleep
         sleep(8)
     print(json.dumps({
-        "revision": revision, "delivery": json.loads(evidence) if evidence else None,
+        "revision": revision, "deliveries": [json.loads(line) for line in evidence.splitlines()],
         "verified_app_number_saved": application_credentials(server, postgres).get("appNo") == "__UNI__E32B021",
         "image_cache_bytes": before, "bytes_added_in_sample": cached_bytes() - before,
     }))
@@ -141,14 +142,12 @@ def application_credentials(server, postgres):
         .decrypt(sealed[:12], sealed[12:], None))
 
 
-def check_vendor_contract(project):
+def vendor_client(app):
     from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
     import urllib.parse
     import urllib.request
 
-    server = container(project, "fitbest-server")
-    postgres = container(project, "postgres")
-    app = application_credentials(server, postgres)
     if not app["internal"]:
         raise RuntimeError("The vendor probe requires the scoped internal application.")
     base = "https://open-api.hikiot.com"
@@ -159,8 +158,7 @@ def check_vendor_contract(project):
     with urllib.request.urlopen(auth, timeout=8) as response:
         token_reply = json.load(response)
     if token_reply.get("code") != 0:
-        print(json.dumps({"exchange_code": token_reply.get("code")}))
-        return
+        raise RuntimeError("The exchange endpoint did not grant an application token.")
     headers = {
         "Content-Type": "application/json",
         "App-Access-Token": token_reply["data"]["appAccessToken"],
@@ -169,6 +167,42 @@ def check_vendor_contract(project):
     app_key = serialization.load_der_private_key(base64.b64decode(app["appSecret"]), password=None)
     numbers = app_key.private_numbers()
     width = (app_key.key_size + 7) // 8
+
+    def encrypt(value):
+        message = urllib.parse.quote_plus(value).encode()
+        encoded = b""
+        for start in range(0, len(message), width - 11):
+            part = message[start:start + width - 11]
+            padded = b"\x00\x01" + b"\xff" * (width - len(part) - 3) + b"\x00" + part
+            encoded += pow(int.from_bytes(padded, "big"), numbers.d, numbers.public_numbers.n).to_bytes(width, "big")
+        return base64.b64encode(encoded).decode()
+
+    def request(path, params, method="GET"):
+        url, body = base + path, None
+        if method == "GET":
+            query = urllib.parse.urlencode(sorted(params.items()))
+            if app["encrypted"] and query:
+                query = urllib.parse.urlencode({"querySecret": encrypt(query)})
+            if query:
+                url += "?" + query
+        else:
+            payload = json.dumps(params, separators=(",", ":"), ensure_ascii=False)
+            body = (json.dumps({"bodySecret": encrypt(payload)}) if app["encrypted"] else payload).encode()
+        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=8) as response:
+            result = json.load(response)
+        rows = result.get("data")
+        if result.get("code") == 0 and isinstance(rows, str) and rows and app["encrypted"]:
+            encoded = base64.b64decode(rows)
+            decoded = b"".join(app_key.decrypt(encoded[i:i+width], padding.PKCS1v15()) for i in range(0, len(encoded), width))
+            result["data"] = json.loads(urllib.parse.unquote_plus(decoded.decode()))
+        return result
+    return request
+
+
+def check_vendor_contract(project):
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    request = vendor_client(application_credentials(server, postgres))
     team_sql = """
         SELECT DISTINCT t.auth_team_no FROM door_access_teams t
         JOIN gyms g ON g.org_id=t.org_id
@@ -184,28 +218,58 @@ def check_vendor_contract(project):
         raise RuntimeError("Could not identify the one authorized pilot team.")
     for name, params in (("missing_app_no", {"page": 1, "size": 50}),
                          ("verified_app_no", {"appNo": "__UNI__E32B021", "page": 1, "size": 50})):
-        query = urllib.parse.urlencode(sorted(params.items()))
-        if app["encrypted"]:
-            message = urllib.parse.quote_plus(query).encode()
-            if len(message) > width - 11:
-                raise RuntimeError("Vendor probe request exceeded one encryption block.")
-            padded = b"\x00\x01" + b"\xff" * (width - len(message) - 3) + b"\x00" + message
-            block = pow(int.from_bytes(padded, "big"), numbers.d, numbers.public_numbers.n).to_bytes(width, "big")
-            query = urllib.parse.urlencode({"querySecret": base64.b64encode(block).decode()})
-        request = urllib.request.Request(base + "/issue/v1/authorityConfig/page?" + query, headers=headers)
-        with urllib.request.urlopen(request, timeout=8) as response:
-            result = json.load(response)
+        result = request("/issue/v1/authorityConfig/page", params)
         rows = result.get("data")
-        if result.get("code") == 0 and isinstance(rows, str) and app["encrypted"]:
-            from cryptography.hazmat.primitives.asymmetric import padding
-            encoded = base64.b64decode(rows)
-            decoded = b"".join(app_key.decrypt(encoded[i:i+width], padding.PKCS1v15()) for i in range(0, len(encoded), width))
-            rows = json.loads(urllib.parse.unquote_plus(decoded.decode()))
         matching_team = isinstance(rows, list) and bool(rows) and all(row.get("teamNo") == teams[0] for row in rows)
         print(json.dumps({
             "probe": name, "code": result.get("code"), "returned_count": result.get("count"),
             "returned_rows_belong_to_pilot_team": matching_team,
         }))
+
+
+def device_diagnosis(project):
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    request = vendor_client(application_credentials(server, postgres))
+    sql = """
+        SELECT json_build_object('serial', d.serial, 'team', d.auth_team_no, 'door_nos',
+            (SELECT array_agg(p.door_no ORDER BY p.door_no) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled))
+        FROM door_access_devices d JOIN gyms g ON g.id=d.gym_id
+        JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+        WHERE g.name='厦门' AND d.name='厦门运动馆' AND d.enabled AND d.managed
+    """
+    selected = output(
+        "docker", "exec", postgres, "sh", "-c",
+        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+        "door-photo", sql,
+    ).decode().splitlines()
+    if len(selected) != 1:
+        raise RuntimeError("Expected exactly one configured pilot device.")
+    site = json.loads(selected[0])
+    serial = site["serial"]
+    device = request("/device/v1/info", {"deviceSerial": serial})
+    found = device.get("data")
+    print(json.dumps({
+        "device_info_code": device.get("code"), "configured_serial_length": len(serial),
+        "device_info_matches_serial": isinstance(found, dict) and found.get("deviceSerial") == serial,
+        "configured_door_count": len(site["door_nos"] or []),
+    }))
+    for name, params in (("by_device", {"deviceSerial": serial}), ("team_door_list", {})):
+        result = request("/device/acs/v1/doorList", params)
+        data = result.get("data")
+        rows = data if isinstance(data, list) else []
+        matching = [row for row in rows if row.get("deviceSerial") == serial]
+        print(json.dumps({
+            "door_lookup": name, "code": result.get("code"), "matched_device_doors": len(matching),
+            "configured_doors_match": bool(matching) and sorted(row.get("doorNo") for row in matching) == site["door_nos"],
+            "door_has_distinct_resource_id": bool(matching) and all(row.get("id") and str(row["id"]) != serial for row in matching),
+        }))
+    plans = request("/time/v1/plan/list", {"page": 1, "size": 20})
+    plan_rows = plans.get("data")
+    print(json.dumps({
+        "time_plan_code": plans.get("code"), "time_plan_count": len(plan_rows) if isinstance(plan_rows, list) else None,
+        "has_default_time_plan": isinstance(plan_rows, list) and any(row.get("isDefault") in [1, True, "1"] for row in plan_rows),
+    }))
 
 
 def retry_existing_face(project):
@@ -312,6 +376,8 @@ try:
         diagnose(sys.argv[3])
     elif operation == "vendor_contract":
         check_vendor_contract(sys.argv[3])
+    elif operation == "vendor_device":
+        device_diagnosis(sys.argv[3])
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
