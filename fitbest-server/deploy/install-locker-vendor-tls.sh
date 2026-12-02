@@ -61,6 +61,28 @@ drop_added=false
 cleanup() {
   local result=$?
   if (( result != 0 )) && $changed; then
+    if $restarted; then
+      python3 - <<'PY'
+import re
+from pathlib import Path
+from subprocess import DEVNULL, PIPE, run
+entries = run(["journalctl","-u","emqx.service","--since","2 minutes ago","-o","cat","--no-pager"],
+              stdout=PIPE,stderr=DEVNULL,universal_newlines=True,timeout=8).stdout.splitlines()
+files = sorted(Path("/var/log/emqx").glob("emqx.log*"),key=lambda path:path.stat().st_mtime)[-2:]
+for path in files:
+    if path.is_file() and not path.name.endswith(".gz"):
+        with path.open("rb") as stream:
+            stream.seek(max(0,path.stat().st_size-200000))
+            entries.extend(stream.read().decode("utf-8","replace").splitlines())
+seen = set()
+for line in entries:
+    if not any(label in line for label in ("sh002-tls-check","fitbest_sh002_monitor","fitbest-sh002-monitor")):
+        continue
+    signals = re.findall(r'(?:msg|reason|exception)"?\s*[:=]\s*"?([A-Za-z0-9_]{3,80})',line)
+    seen.update(signals)
+print("Scoped EMQX diagnostics:", " ".join(sorted(seen)) or "no matching diagnostic")
+PY
+    fi
     cp -p -- "$work/emqx.conf" "$conf"
     cp -p -- "$work/acl.conf" "$acl"
     if $drop_added; then rm -f -- "$drop"; systemctl daemon-reload; fi
@@ -172,7 +194,8 @@ PY
 fi
 
 for _ in $(seq 1 15); do
-  if ss -Hln -t "( sport = :$port )" | awk -v expected="$gateway:$port" '$4==expected {found=1} END {exit !found}'; then break; fi
+  if emqx ctl status </dev/null 2>/dev/null | grep -Eq '5\.8\.9.*started' &&
+     ss -Hln -t "( sport = :$port )" | awk -v expected="$gateway:$port" '$4==expected {found=1} END {exit !found}'; then break; fi
   sleep 1
 done
 bound=$(ss -Hln -t "( sport = :$port )" | awk '{print $4}')
