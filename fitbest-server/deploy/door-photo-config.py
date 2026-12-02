@@ -418,7 +418,7 @@ def vendor_receipt(project, pilot_account):
     for scoped_person, qualified in ((True, True), (True, False), (False, True), (False, False)):
         device_filter = {"deviceSerial": expected_door} if qualified else {"deviceSerials": [delivery["serial"]]}
         filters = {**device_filter, "startDate": "2026-12-02 15:40:00", "endDate": "2026-12-02 15:55:00",
-                   "page": 1, "size": 20}
+                   "authResults": [1], "accessTypes": [2, 4], "page": 1, "size": 20}
         if scoped_person:
             filters["personNos"] = [delivery["person"]]
         try:
