@@ -74,6 +74,9 @@ def diagnose(project):
         SELECT json_build_object(
             'grant_state', g.state, 'attempts', g.attempts,
             'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id, false),
+            'retry_in_seconds', CASE WHEN g.state IN ('queued','syncing','partial','failed','revoking')
+                THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (g.next_attempt-now()))))::int END,
+            'vendor_error_code', substring(g.failure from '[0-9]{6}'),
             'failure_kind', CASE
                 WHEN g.failure IS NULL THEN null
                 WHEN position('400014' IN g.failure)>0 THEN 'vendor_parameter_validation'
