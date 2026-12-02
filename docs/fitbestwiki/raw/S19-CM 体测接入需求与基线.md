@@ -22,3 +22,9 @@
 ## 2026-12-01 · 首轮用户确认
 
 - 用户回复「全部按建议」，确认逐台设备验证、本人测量、可选完整生日与仅称重降级、删除及注销口径、本人和平台管理员查看范围。
+
+## 2026-12-01 · 生产发布与复验
+
+- `main` 提交 `64853de2f84c907a2a9b39a0a70f37ff37ede581` 的构建、镜像发布和生产部署均通过。部署日志在太平洋时间 19:44:40 标记目标版本已验证，任务在 19:44:43 完成。 [部署流水线](https://github.com/shinelincx/fitbest/actions/runs/46802859677) · [部署日志](https://github.com/shinelincx/fitbest/actions/runs/46802859677/job/143196776183)
+- 19:45 公网健康返回 `UP`。OpenAPI 包含全部六个根路径乐福接口、成员绑定及用户端和后台查询。裸请求的双端查询各返回 401，后台兼容前缀同样返回 401。合成设备注册在缺凭据时返回业务 403，携带合成凭据但未登记时返回业务 402，未写入数据。 [健康探针](https://cloud.thinkfiter.com/actuator/health) · [线上 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs)
+- 用户端入口加载 `index-Cu6jdGVy.js`，后台加载 `index-CmXJmwd8.js` 和 `body-measurements-CH6N1Kqj.js`。Firefox 对手机和后台体测路由分别观察到登录跳转。 [手机入口](https://cloud.thinkfiter.com/fitbest/#/profile/body-measurements) · [后台入口](https://cloud.thinkfiter.com/fit-best/body-measurements)
