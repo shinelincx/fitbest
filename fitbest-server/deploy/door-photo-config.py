@@ -989,12 +989,15 @@ def run_reservation_pilot(project, pilot_account, operation):
 def pilot_hardware_receipt(project, pilot_account):
     import re
     import urllib.error
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
     from time import sleep
 
     postgres = container(project, "postgres")
     server = container(project, "fitbest-server")
     sql = """
         SELECT json_build_object('person',m.remote_person,'serial',d.serial,'plan',g.reservation_plan_id,
+            'booking_id',b.id,'booking_state',b.state,'cancelled',b.cancelled_at IS NOT NULL,
             'photo_path','/api/v1/door-access/photo/' || m.face_id::text,
             'card',(SELECT c.card_no FROM door_access_requests c WHERE c.id=m.card_id AND c.user_id=u.id AND c.org_id=s.org_id),
             'door',d.serial || '-' || (SELECT min(p.door_no)::text FROM door_access_points p
@@ -1024,7 +1027,29 @@ def pilot_hardware_receipt(project, pilot_account):
     row = json.loads(rows[0])
     if not row["door"] or not row["person"]:
         raise RuntimeError("The exact door point or person was unavailable.")
-    print(json.dumps({key: row[key] for key in ("entered", "door_state", "plan_registered")}))
+    print(json.dumps({key: row[key] for key in ("entered", "booking_state", "cancelled", "door_state", "plan_registered")}))
+    cancel_path = "/me/store-reservations/" + row["booking_id"] + "/cancel"
+    cancel_calls = []
+    logs_readable = 0
+    for path in Path("/var/log/nginx").glob("*access*.log"):
+        try:
+            with path.open("rb") as log:
+                logs_readable += 1
+                log.seek(max(0, path.stat().st_size - 8 * 1024 * 1024))
+                for line in log:
+                    if cancel_path.encode() not in line:
+                        continue
+                    match = re.search(rb'\[([^\]]+)\] "POST (\S+) HTTP/[0-9.]+" (\d{3}) ', line)
+                    if not match or not match[2].split(b"?", 1)[0].endswith(cancel_path.encode()):
+                        continue
+                    try:
+                        local = datetime.strptime(match[1].decode(), "%d/%b/%Y:%H:%M:%S %z").astimezone(timezone(timedelta(hours=8)))
+                    except ValueError:
+                        continue
+                    cancel_calls.append({"time_beijing": local.isoformat(), "http_status": int(match[3])})
+        except OSError:
+            continue
+    print(json.dumps({"readable_http_logs": logs_readable, "pilot_cancel_calls": cancel_calls[-12:]}))
     request = vendor_client(application_credentials(server, postgres))
 
     def read(path, fields, method="GET"):
