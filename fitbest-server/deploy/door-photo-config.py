@@ -1190,7 +1190,7 @@ def pilot_hardware_receipt(project, pilot_account):
                         "card_sending": card.get("isSending") if type(card.get("isSending")) in (bool,int) else None})
     print(json.dumps({"permission_readback_code": permissions.get("code"), "exact_target_credential_status": summary}))
     events = read("/issue/v1/event/person/page", {"deviceSerial": row["door"], "personNos": [row["person"]],
-                  "startDate": "2026-12-02 19:26:00", "endDate": row["end_query"], "accessTypes": [2, 4],
+                  "startDate": "2026-12-02 20:15:00", "endDate": row["end_query"], "accessTypes": [2, 4],
                   "page": 1, "size": 20}, "POST")
     observed = []
     for event in (events.get("data") or []):
