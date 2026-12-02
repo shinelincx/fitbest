@@ -75,7 +75,12 @@ class DeploymentTest(unittest.TestCase):
                 executable.chmod(0o755)
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", DOCKER_LOG=str(path / "docker.log"))
             config = path / ".env"
-            config.write_text("POSTGRES_PASSWORD=original\n")
+            config.write_text("POSTGRES_PASSWORD=original\nFITBEST_LOCKER_MQTT_PROTOCOL=vendor\n")
+            broker = path / ".fitbest-locker-broker"
+            broker.mkdir()
+            (broker / "app.env").write_text("FITBEST_LOCKER_MQTT_URI=ssl://legacy:8883\n")
+            overlay = broker / "vendor.env"
+            overlay.write_text("FITBEST_LOCKER_MQTT_URI=ssl://vendor:28883\nFITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES=false\n")
             for run, fail in (("1", False), ("2", True)):
                 archive = path / f"upload-{run}.tar"
                 with tarfile.open(archive, "w") as tar:
@@ -87,6 +92,9 @@ class DeploymentTest(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, not fail, result.stderr)
                 self.assertEqual((path / ".fitbest-current").resolve(), path / ".fitbest-releases/1-1")
                 self.assertFalse(archive.exists())
+            released_env = (path / ".fitbest-current" / ".env").read_text()
+            self.assertIn(overlay.read_text(), released_env)
+            self.assertNotIn("ssl://legacy:8883", released_env)
             docker_calls = (path / "docker.log").read_text()
             self.assertIn(f"runtime-file={path / '.fitbest-releases/1-1/.env'}", docker_calls)
             self.assertIn("image inspect ghcr.io/example/test-server:sha-test ghcr.io/example/test-web:sha-test", docker_calls)

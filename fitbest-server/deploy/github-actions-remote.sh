@@ -17,7 +17,7 @@ fi
 locker_env="$path/.fitbest-locker-broker/app.env"
 vendor_env="$path/.fitbest-locker-broker/vendor.env"
 # The host-only overlay is created after the app network proves the vendor TLS route.
-locker_protocol=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?FITBEST_LOCKER_MQTT_PROTOCOL[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\3/p' "$release/.env" | tail -n 1)
+locker_protocol=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?FITBEST_LOCKER_MQTT_PROTOCOL[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\2/p' "$release/.env" | tail -n 1)
 if [[ -r $vendor_env ]]; then
   cat "$vendor_env" >> "$release/.env"
 elif [[ -r $locker_env && $locker_protocol != vendor && $locker_protocol != '"vendor"' && $locker_protocol != "'vendor'" ]]; then
