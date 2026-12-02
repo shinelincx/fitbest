@@ -327,6 +327,8 @@ def vendor_receipt(project, pilot_account):
             (SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text AND a.user_id=g.user_id
              AND a.category='delivery' AND a.outcome='syncing' ORDER BY a.created_at DESC LIMIT 1)),
             'state', g.state, 'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id,false),
+            'reservation_enabled', COALESCE((SELECT r.enabled FROM store_reservation_rules r WHERE r.gym_id=s.id),false),
+            'reservation_device_accepted', EXISTS(SELECT 1 FROM store_reservation_device_checks c WHERE c.device_id=d.id),
             'photo_request', m.face_id, 'remote_face_key', m.remote_face_key,
             'other_effective_face', EXISTS(
                 SELECT 1 FROM door_access_grants active JOIN gyms active_gym ON active_gym.id=active.gym_id
@@ -350,7 +352,8 @@ def vendor_receipt(project, pilot_account):
         print(json.dumps({"matched_pilot_deliveries": len(result)}))
         return
     delivery = json.loads(result[0])
-    print(json.dumps({key: delivery[key] for key in ("state", "face_active", "failure_code")}))
+    print(json.dumps({key: delivery[key] for key in
+                      ("state", "face_active", "failure_code", "reservation_enabled", "reservation_device_accepted")}))
     request = vendor_client(application_credentials(server, postgres))
     device_serial = {"deviceSerial": delivery["serial"]}
     for path, payload, method, probe in (
