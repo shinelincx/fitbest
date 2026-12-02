@@ -836,6 +836,119 @@ def pilot_readiness(project, pilot_account):
     print(json.dumps(json.loads(result[0])))
 
 
+def run_reservation_pilot(project, pilot_account, operation):
+    postgres = container(project, "postgres")
+    if operation != "pilot_booking_status":
+        server = container(project, "fitbest-server")
+        released = output(
+            "docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', server
+        ).decode().strip()
+        if released != "6a5607b4cf946c2c6623d6b3cf7566c8af897fd1":
+            raise RuntimeError("The revised entrance and event code is not active.")
+    target_scope = """
+        SELECT u.id AS account_id, s.id AS gym_id, s.org_id, s.timezone, d.id AS device_id, d.serial
+        FROM users u CROSS JOIN gyms s JOIN door_access_devices d ON d.gym_id=s.id AND d.org_id=s.org_id
+        JOIN door_access_teams t ON t.org_id=s.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+        JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_person IS NOT NULL
+            AND m.remote_team=t.auth_team_no
+        JOIN door_access_requests f ON f.id=m.face_id AND f.user_id=u.id AND f.org_id=s.org_id
+            AND f.state='approved' AND f.consent_at IS NOT NULL AND f.kind='face'
+            AND ((m.remote_face_id=f.id AND m.remote_face_key IS NOT NULL) OR (f.photo IS NOT NULL AND f.photo_until>now()))
+        JOIN door_access_requests c ON c.id=m.card_id AND c.user_id=u.id AND c.org_id=s.org_id
+            AND c.state='approved' AND c.kind='card' AND c.card_no IS NOT NULL
+        JOIN door_access_card_claims cc ON cc.org_id=s.org_id AND cc.user_id=u.id AND cc.card_no=c.card_no
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active'
+          AND s.name='厦门' AND s.status='active' AND s.timezone='Asia/Shanghai'
+          AND d.name='厦门运动馆' AND d.enabled AND d.managed
+          AND (SELECT count(*) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled)=1
+          AND NOT EXISTS(SELECT 1 FROM store_reservation_rules rr WHERE rr.gym_id=s.id AND rr.enabled)
+          AND EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=u.id AND i.type='phone'
+              AND i.verified_at IS NOT NULL AND i.identifier ~ '^1[3-9][0-9]{9}$')
+    """
+    if operation == "pilot_booking_status":
+        sql = "WITH target AS MATERIALIZED (" + target_scope + ")" + """
+            SELECT json_build_object('ordinary_state',
+                (SELECT json_build_object('allowed',g.allowed,'state',g.state,'group_present',g.remote_group IS NOT NULL,
+                    'manually_confirmed',g.effective_allowed,'next_retry_seconds',
+                    GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (g.next_attempt-now()))))::int)
+                 FROM door_access_grants g WHERE g.user_id=target.account_id AND g.gym_id=target.gym_id
+                    AND g.device_id=target.device_id AND g.reservation_id IS NULL),
+                'pilot_booking', (SELECT json_build_object('starts_at',b.starts_at AT TIME ZONE 'Asia/Shanghai',
+                    'ends_at',b.ends_at AT TIME ZONE 'Asia/Shanghai','booking_state',b.state,
+                    'entered_at',b.entered_at AT TIME ZONE 'Asia/Shanghai','door_state',g.state,
+                    'face_state',g.face_state,'card_state',g.card_state,'has_time_plan',g.reservation_plan_id IS NOT NULL,
+                    'has_group',g.remote_group IS NOT NULL,'has_batch',g.batch_no IS NOT NULL,
+                    'remote_error_code', substring(g.failure from '[0-9]{6}'),
+                    'no_pending_delivery',g.failure='海康无待下发任务，尚无对应设备确认',
+                    'failure', CASE WHEN g.failure IN ('部分凭证未获设备确认','设备尚未确认撤销','海康权限制定门店不可用',
+                        '海康尚未准备好可用预约凭证','海康权限组与该次预约的人员、入口或时间窗不匹配',
+                        '海康时间计划与预约时间窗不匹配') THEN g.failure END)
+                 FROM store_reservations b JOIN door_access_grants g ON g.reservation_id=b.id
+                 WHERE b.user_id=target.account_id AND b.gym_id=target.gym_id AND b.device_id=target.device_id
+                    AND b.created_at>now()-interval '2 hours'
+                 ORDER BY b.created_at DESC LIMIT 1))
+            FROM target WHERE (SELECT count(*) FROM target)=1;
+        """
+    else:
+        sql = "BEGIN;\nSELECT pg_advisory_xact_lock(1161943131);\n" + """
+            WITH worker AS MATERIALIZED (SELECT pg_try_advisory_xact_lock(1161943120) AS available),
+            target AS MATERIALIZED (""" + target_scope + """ FOR UPDATE OF u),
+            eligible AS MATERIALIZED (
+                SELECT target.*, g.id AS ordinary_id, g.allowed, g.state, g.remote_group
+                FROM target JOIN door_access_grants g ON g.user_id=target.account_id AND g.gym_id=target.gym_id
+                    AND g.device_id=target.device_id AND g.reservation_id IS NULL AND g.remote_device=target.serial
+                WHERE (SELECT available FROM worker) AND (SELECT count(*) FROM target)=1
+                  AND NOT EXISTS(SELECT 1 FROM door_access_grants other WHERE other.user_id=target.account_id
+                    AND other.gym_id=target.gym_id AND other.id<>g.id
+                    AND (other.allowed OR other.effective_allowed OR other.remote_group IS NOT NULL))
+                  AND NOT EXISTS(SELECT 1 FROM store_reservations b WHERE b.user_id=target.account_id
+                    AND b.ends_at>now() AND b.state<>'cancelled')
+                FOR UPDATE OF g
+            ),
+        """
+        if operation == "pilot_revoke_ordinary":
+            sql += """
+                scheduled AS (
+                    UPDATE door_access_grants g SET allowed=false, state='revoking', revision=g.revision+1,
+                        failure=NULL, attempts=0, next_attempt=now()
+                    FROM eligible e WHERE g.id=e.ordinary_id AND e.allowed AND e.remote_group IS NOT NULL
+                    RETURNING g.id
+                )
+                SELECT json_build_object('worker_available',(SELECT available FROM worker),
+                    'eligible_pilot',(SELECT count(*) FROM eligible), 'ordinary_revoke_scheduled',EXISTS(SELECT 1 FROM scheduled));
+            """
+        else:
+            sql += """
+                sample AS MATERIALIZED (
+                    SELECT gen_random_uuid() AS booking_id, eligible.*,
+                        date_trunc('minute',now())+interval '9 minutes' AS opens, date_trunc('minute',now())+interval '21 minutes' AS ends
+                    FROM eligible WHERE NOT allowed AND state='revoked' AND remote_group IS NULL
+                ),
+                booking AS (
+                    INSERT INTO store_reservations(id,user_id,gym_id,device_id,starts_at,ends_at,opens_at,timezone,cutoff_minutes)
+                    SELECT booking_id,account_id,gym_id,device_id,opens,ends,opens,timezone,5 FROM sample
+                    RETURNING id,user_id,gym_id,device_id,starts_at,ends_at
+                ),
+                grant_job AS (
+                    INSERT INTO door_access_grants(id,user_id,gym_id,device_id,reservation_id,allowed,expires_at,face_state,card_state)
+                    SELECT id,user_id,gym_id,device_id,id,true,ends_at,'queued','queued' FROM booking
+                    RETURNING id
+                )
+                SELECT json_build_object('worker_available',(SELECT available FROM worker),
+                    'eligible_pilot',(SELECT count(*) FROM sample), 'reservation_queued',EXISTS(SELECT 1 FROM grant_job),
+                    'opens_beijing',(SELECT starts_at AT TIME ZONE 'Asia/Shanghai' FROM booking),
+                    'ends_beijing',(SELECT ends_at AT TIME ZONE 'Asia/Shanghai' FROM booking));
+            """
+        sql += "\nCOMMIT;\n"
+    replies = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account, input=sql.encode()).decode().splitlines()
+    rows = [json.loads(line) for line in replies if line.startswith("{")]
+    if len(rows) != 1:
+        raise RuntimeError("Expected one scoped pilot status record.")
+    print(json.dumps(rows[0]))
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -913,6 +1026,8 @@ try:
         recheck_released_pilot(sys.argv[3], sys.argv[4])
     elif operation == "pilot_readiness":
         pilot_readiness(sys.argv[3], sys.argv[4])
+    elif operation in {"pilot_revoke_ordinary", "pilot_create_booking", "pilot_booking_status"}:
+        run_reservation_pilot(sys.argv[3], sys.argv[4], operation)
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
