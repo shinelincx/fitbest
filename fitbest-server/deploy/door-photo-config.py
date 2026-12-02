@@ -803,7 +803,7 @@ def recheck_released_pilot(project, pilot_account):
     print(json.dumps(json.loads(result)))
 
 
-def pilot_readiness(project, pilot_account):
+def pilot_readiness(project, pilot_account, deploy_path):
     server = container(project, "fitbest-server")
     revision = output(
         "docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', server
@@ -857,6 +857,28 @@ def pilot_readiness(project, pilot_account):
     }
     evidence["runtime_contains_receipt_and_mobile_feedback_fix"] = revision == "75a2208f7356d6b22d120972fa099ddae2291852"
     evidence["runtime_revision"] = revision
+    target = deploy_path / ".fitbest-releases" / "46874615273-1"
+    pull_script = os.fsencode(target / "pull-ghcr-images.py")
+    pulling = False
+    for proc in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            if pull_script in proc.read_bytes().split(b"\\0"):
+                pulling = True
+                break
+        except OSError:
+            pass
+    image_tag = "sha-75a2208f7356d6b22d120972fa099ddae2291852"
+    evidence["rollout"] = {
+        "release_uploaded": (target / "docker-compose.yml").is_file(),
+        "image_pull_running": pulling,
+        "server_image_ready": subprocess.run(
+            ["docker", "image", "inspect", f"ghcr.io/shinelincx/fitbest-server:{image_tag}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8).returncode == 0,
+        "web_image_ready": subprocess.run(
+            ["docker", "image", "inspect", f"ghcr.io/shinelincx/fitbest-web:{image_tag}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8).returncode == 0,
+        "release_pointer_active": (deploy_path / ".fitbest-current").resolve() == target.resolve(),
+    }
     print(json.dumps(evidence))
 
 
@@ -1478,7 +1500,7 @@ try:
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
     elif operation == "pilot_readiness":
-        pilot_readiness(sys.argv[3], sys.argv[4])
+        pilot_readiness(sys.argv[3], sys.argv[4], Path(sys.argv[2]))
     elif operation == "pilot_stage_rule":
         pilot_stage_rule(sys.argv[3])
     elif operation in {"pilot_revoke_ordinary", "pilot_create_booking", "pilot_booking_status", "pilot_cancel_unready"}:
