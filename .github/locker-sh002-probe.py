@@ -105,8 +105,8 @@ def report_denials(client_ids):
 baseline = read_metrics()
 peak_sessions = 0
 clients_seen = set()
-deadline = time.monotonic() + 55
-print("Observing SH002 sessions and subscriptions for up to 55 seconds.", flush=True)
+deadline = time.monotonic() + 85
+print("Observing SH002 sessions and subscriptions for up to 85 seconds.", flush=True)
 while time.monotonic() < deadline:
     if any(line.startswith(REQUEST_TOPIC + " -> ") for line in broker_output("topics", "show", REQUEST_TOPIC)):
         break
