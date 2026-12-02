@@ -33,7 +33,7 @@ config = Path("/etc/emqx/emqx.conf").read_text(encoding="utf-8")
 assert "# Fitbest SH002 TCP pilot" in config and str(acl) in config and "no_match = deny" in config
 assert original.count("{deny, all}.") == 1 and original.rstrip().endswith("{deny, all}.")
 topics = ("box", "cabinet", "time-limit", "user")
-topic_filter = ", ".join('{eq, "/device/{}/000000"}'.format(name) for name in topics)
+topic_filter = ", ".join('{eq, "/device/%s/000000"}' % name for name in topics)
 rule = '{allow, {username, "fitbest-sh002-cabinet"}, subscribe, [' + topic_filter + ']}.\n'
 if rule in original:
     print("Firmware subscription allowlist is already configured.")
