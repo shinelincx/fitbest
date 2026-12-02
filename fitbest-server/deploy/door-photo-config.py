@@ -159,8 +159,8 @@ def check_vendor_contract(project):
     ).decode().splitlines()
     if len(teams) != 1:
         raise RuntimeError("Could not identify the one authorized pilot team.")
-    for name, params in (("missing_app_no", {"page": 1, "size": 20}),
-                         ("document_example", {"appNo": "__UNI__E32B021", "page": 1, "size": 20})):
+    for name, params in (("missing_app_no", {"page": 1, "size": 50}),
+                         ("verified_app_no", {"appNo": "__UNI__E32B021", "page": 1, "size": 50})):
         query = urllib.parse.urlencode(sorted(params.items()))
         if app["encrypted"]:
             message = urllib.parse.quote_plus(query).encode()
