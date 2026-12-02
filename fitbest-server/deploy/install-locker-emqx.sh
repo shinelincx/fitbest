@@ -50,7 +50,7 @@ EOF
   {
     printf 'node.cookie = "%s"\n' "$(openssl rand -hex 32)"
     cat <<'EOF'
-node.name = "emqx@fitbest-locker-emqx"
+node.name = "emqx@fitbest-locker-emqx.internal"
 node.data_dir = "/opt/emqx/data"
 cluster.discovery_strategy = manual
 telemetry.enable = false
@@ -96,8 +96,8 @@ if [[ -z $mounted_name ]]; then
     image="docker.m.daocloud.io/emqx/emqx@sha256:$digest"
     docker pull "$image"
   fi
-  docker run -d --name "$broker" --hostname "$broker" --network "$network" \
-    -e "EMQX_NODE__NAME=emqx@$broker" \
+  docker run -d --name "$broker" --hostname "$broker.internal" --network "$network" --network-alias "$broker.internal" \
+    -e "EMQX_NODE__NAME=emqx@$broker.internal" \
     --label "com.fitbest.locker-emqx.digest=sha256:$digest" --restart unless-stopped \
     --mount "type=bind,src=$state/config/emqx.conf,dst=/opt/emqx/etc/emqx.conf,readonly" \
     --mount "type=bind,src=$state/config/broker,dst=/opt/emqx/etc/fitbest-locker,readonly" \

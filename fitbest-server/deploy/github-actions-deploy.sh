@@ -32,5 +32,6 @@ ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$archive" "$DEPLOY_
 
 if [[ -n ${FITBEST_LOCKER_PILOT_GYM_CODE:-} ]]; then
   [[ $FITBEST_LOCKER_PILOT_GYM_CODE =~ ^[A-Za-z0-9_-]{1,24}$ ]]
-  ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_LOCKER_PILOT_GYM_CODE"     < fitbest-server/deploy/verify-locker-production.sh
+  ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_LOCKER_PILOT_GYM_CODE" \
+    < fitbest-server/deploy/verify-locker-production.sh
 fi
