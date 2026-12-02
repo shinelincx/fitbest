@@ -829,7 +829,7 @@ def pilot_readiness(project, pilot_account, deploy_path):
             'registered_early_entry', (SELECT dc.early_entry_verified
                 FROM store_reservation_device_checks dc WHERE dc.device_id=d.id),
             'open_saved_by_admin', EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=s.id AND a.admin_id IS NOT NULL
-                AND a.action='reservation.rules.save' AND a.payload->>'enabled'='true'
+                AND a.action='reservation.rules.save' AND a.payload->'changes'->>'enabled'='true'
                 AND a.created_at>=(now() AT TIME ZONE 'UTC')-interval '2 hours'),
             'final_pilot', (SELECT json_build_object('expired',b.ends_at<=now(),'entered',b.entered_at IS NOT NULL,
                 'cancelled',b.state='cancelled','door_state',g.state,'allows_access',g.allowed OR g.effective_allowed,
