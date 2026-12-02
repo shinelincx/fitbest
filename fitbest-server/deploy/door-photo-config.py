@@ -105,7 +105,25 @@ def diagnose(project):
         'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
         "door-photo", sql,
     ).decode().strip()
-    print(json.dumps({"revision": revision, "delivery": json.loads(evidence) if evidence else None}))
+    caches = list(Path("/tmp").glob("fitbest-image-*"))
+    def cached_bytes():
+        total = 0
+        for cache in caches:
+            for entry in cache.rglob("*"):
+                try:
+                    if entry.is_file():
+                        total += entry.stat().st_size
+                except FileNotFoundError:
+                    pass
+        return total
+    before = cached_bytes()
+    if caches:
+        from time import sleep
+        sleep(8)
+    print(json.dumps({
+        "revision": revision, "delivery": json.loads(evidence) if evidence else None,
+        "image_cache_bytes": before, "bytes_added_in_sample": cached_bytes() - before,
+    }))
 
 
 def check_vendor_contract(project):
