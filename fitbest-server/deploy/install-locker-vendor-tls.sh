@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+path=$1 project=$2
+[[ $path =~ ^/[a-zA-Z0-9_./-]+$ && $path != *..* && $path != / ]]
+[[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+pilot=/etc/emqx/fitbest-sh002-pilot
+state=/etc/emqx/fitbest-sh002-monitor
+conf=$(readlink -f /etc/emqx/emqx.conf)
+acl=$pilot/acl.conf
+app_state=$path/.fitbest-locker-broker
+port=28883
+user=fitbest-sh002-monitor
+marker='# Fitbest SH002 private TLS monitor'
+[[ -d $pilot && -f $conf && -f $acl && -d $app_state ]]
+systemctl is-active --quiet emqx.service
+emqx ctl status </dev/null | grep -E '5\.8\.9'
+grep -Fq '# Fitbest SH002 TCP pilot' "$conf"
+grep -Fq 'no_match = deny' "$conf"
+grep -Fxq '{deny, all}.' "$acl"
+
+mapfile -t network < <(docker network inspect fitbest-net | python3 -c '
+import ipaddress,json,sys
+addresses=[]
+for row in json.load(sys.stdin)[0]["IPAM"]["Config"]:
+    net=ipaddress.ip_network(row["Subnet"])
+    if net.version == 4:
+        assert net.is_private and ipaddress.ip_address(row["Gateway"]) in net
+        addresses.append((str(net),row["Gateway"]))
+assert len(addresses)==1
+print(*addresses[0],sep="\n")
+')
+[[ ${#network[@]} == 2 ]]
+subnet=${network[0]} gateway=${network[1]}
+mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$project" \
+  --filter label=com.docker.compose.service=fitbest-server)
+[[ ${#api[@]} == 1 ]]
+api_pid=$(docker inspect --format '{{.State.Pid}}' "${api[0]}")
+[[ $api_pid =~ ^[1-9][0-9]*$ ]]
+docker inspect "${api[0]}" --format '{{with index .NetworkSettings.Networks "fitbest-net"}}{{.IPAddress}}{{end}}' |
+  grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+
+work=$(mktemp -d)
+changed=false
+restarted=false
+drop=/etc/systemd/system/emqx.service.d/fitbest-sh002-monitor.conf
+drop_added=false
+cleanup() {
+  local result=$?
+  if (( result != 0 )) && $changed; then
+    cp -p -- "$work/emqx.conf" "$conf"
+    cp -p -- "$work/acl.conf" "$acl"
+    if $drop_added; then rm -f -- "$drop"; systemctl daemon-reload; fi
+    if $restarted; then systemctl restart emqx.service; fi
+    echo 'Restored prior EMQX configuration after the TLS check failed.' >&2
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+main_pid=$(systemctl show -p MainPID --value emqx.service)
+group=$(ps -o egroup= -p "$main_pid" | xargs)
+[[ -n $group ]]
+install -d -m 750 -o root -g "$group" "$state"
+if [[ ! -f $state/server.crt ]]; then
+  openssl rand -hex 32 > "$state/password"
+  salt=$(openssl rand -hex 16)
+  hash=$(printf '%s%s' "$(<"$state/password")" "$salt" | sha256sum | cut -d ' ' -f1)
+  printf 'user_id,password_hash,salt,is_superuser\n%s,%s,%s,false\n' "$user" "$hash" "$salt" > "$state/monitor.csv"
+  cat > "$work/ca.cnf" <<'CA'
+[req]
+distinguished_name=dn
+x509_extensions=ca
+prompt=no
+[dn]
+CN=Fitbest SH002 Monitor CA
+[ca]
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+CA
+  openssl req -new -x509 -nodes -newkey rsa:3072 -sha256 -days 1825 -config "$work/ca.cnf" \
+    -keyout "$state/ca.key" -out "$state/ca.crt" > "$work/openssl.log" 2>&1
+  openssl req -new -nodes -newkey rsa:2048 -subj '/CN=Fitbest SH002 Monitor' \
+    -keyout "$state/server.key" -out "$work/server.csr" >> "$work/openssl.log" 2>&1
+  cat > "$work/server.cnf" <<CERT
+[server]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=IP:$gateway
+CERT
+  openssl x509 -req -in "$work/server.csr" -CA "$state/ca.crt" -CAkey "$state/ca.key" -CAcreateserial \
+    -sha256 -days 397 -extfile "$work/server.cnf" -extensions server -out "$state/server.crt" \
+    >> "$work/openssl.log" 2>&1
+  chgrp "$group" "$state/server.key" "$state/server.crt" "$state/monitor.csv"
+  chmod 640 "$state/server.key" "$state/server.crt" "$state/monitor.csv"
+fi
+[[ -s $state/password && -s $state/ca.crt && -s $state/ca.key && -s $state/monitor.csv ]]
+openssl x509 -in "$state/server.crt" -noout -checkend 2592000 >/dev/null
+openssl x509 -in "$state/server.crt" -noout -text | grep -Fq "IP Address:$gateway"
+
+if ! grep -Fxq "$marker" "$conf"; then
+  if ss -Hln -t "( sport = :$port )" | grep -q .; then
+    echo 'The dedicated TLS port is already in use.' >&2
+    exit 1
+  fi
+  [[ ! -e $drop ]]
+  cp -p -- "$conf" "$work/emqx.conf"
+  cp -p -- "$acl" "$work/acl.conf"
+  changed=true
+  cat >> "$conf" <<HOCON
+
+$marker
+listeners.ssl.fitbest_sh002_monitor {
+  bind = "$gateway:$port"
+  max_connections = 12
+  ssl_options {
+    certfile = "$state/server.crt"
+    keyfile = "$state/server.key"
+    verify = verify_none
+    fail_if_no_peer_cert = false
+  }
+  authentication = [{
+    enable = true
+    mechanism = password_based
+    backend = built_in_database
+    user_id_type = username
+    password_hash_algorithm { name = sha256, salt_position = suffix }
+    bootstrap_file = "$state/monitor.csv"
+    bootstrap_type = hash
+  }]
+}
+HOCON
+  python3 - "$acl" "$subnet" "$user" <<'PY'
+import sys
+from pathlib import Path
+path, subnet, name = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+base = path.read_text()
+assert base.count("{deny, all}.") == 1 and "fitbest-sh002-monitor" not in base
+principal = '{\'and\', [{username, "' + name + '"}, {ipaddr, "' + subnet + '"}]}'
+rules = (
+    '{allow, ' + principal + ', {publish, [{retain, false}]}, [{eq, "/device/forward/000000"}]}.\n'
+    '{allow, ' + principal + ', subscribe, [{eq, "fitbest/lockers/reply/pilot/000000"}]}.\n'
+)
+path.write_text(base.replace("{deny, all}.", rules + "{deny, all}."))
+PY
+  if ! emqx check_config </dev/null >"$state/schema-check.log" 2>&1; then
+    grep -Eo 'failed_to_check_schema|validation_error|unknown_fields|invalid_authorization_[a-z_]+|syntax_error' \
+      "$state/schema-check.log" | sort -u || true
+    exit 1
+  fi
+  install -d -m 755 "$(dirname "$drop")"
+  drop_added=true
+  printf '[Unit]\nAfter=docker.service\nWants=docker.service\n' | install -m 644 /dev/stdin "$drop"
+  systemctl daemon-reload
+  restarted=true
+  systemctl restart emqx.service
+fi
+
+for _ in $(seq 1 15); do
+  if ss -Hln -t "( sport = :$port )" | awk -v expected="$gateway:$port" '$4==expected {found=1} END {exit !found}'; then break; fi
+  sleep 1
+done
+bound=$(ss -Hln -t "( sport = :$port )" | awk '{print $4}')
+[[ $bound == "$gateway:$port" ]]
+nsenter -t "$api_pid" -n python3 - "$state" "$gateway" "$port" "$user" <<'PY'
+import json
+from pathlib import Path
+import socket
+import ssl
+import struct
+import sys
+import time
+import uuid
+
+state = Path(sys.argv[1])
+host, port, user = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+password = (state / "password").read_text().strip()
+tls = ssl.create_default_context(cafile=str(state / "ca.crt"))
+reply = "fitbest/lockers/reply/pilot/000000"
+
+def field(text):
+    value = text.encode()
+    return struct.pack("!H", len(value)) + value
+
+def frame(kind, data):
+    size = len(data)
+    length = bytearray()
+    while size >= 128:
+        length.append((size & 127) | 128)
+        size >>= 7
+    return bytes([kind]) + length + data
+
+def receive(stream):
+    head = stream.read(1)
+    if not head:
+        raise EOFError("MQTT closed")
+    size = 0
+    for shift in range(0, 28, 7):
+        flag, = stream.read(1)
+        size += (flag & 127) << shift
+        if flag < 128:
+            assert size < 1048576
+            return head[0], stream.read(size)
+    raise ValueError("Invalid packet")
+
+def connect(conn, secret):
+    client_id = "sh002-tls-check-" + uuid.uuid4().hex[:9]
+    flags = 194 if secret else 2
+    payload = field("MQTT") + bytes([4, flags, 0, 20]) + field(client_id)
+    if secret:
+        payload += field(user) + field(secret)
+    conn.sendall(frame(16, payload))
+
+for invalid in (None, "incorrect"):
+    with socket.create_connection((host,port),timeout=5) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
+        connect(conn, invalid)
+        kind, data = receive(stream)
+        assert kind == 32 and data[1] in (4,5)
+with socket.create_connection((host,port),timeout=4) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
+    connect(conn,password)
+    assert receive(stream) == (32,b"\0\0")
+    conn.sendall(frame(130,b"\0\1"+field("#")+b"\0"))
+    assert receive(stream) == (144,b"\0\1\x80")
+    conn.sendall(frame(130,b"\0\2"+field(reply)+b"\0"))
+    assert receive(stream) == (144,b"\0\2\0")
+    print("Validated private TLS trust and name, MQTT authentication, exact reply authorization and wildcard denial.")
+for attempt in range(4):
+    try:
+        with socket.create_connection((host,port),timeout=7) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
+            connect(conn,password)
+            assert receive(stream) == (32,b"\0\0")
+            conn.sendall(frame(130,b"\0\1"+field(reply)+b"\0"))
+            assert receive(stream) == (144,b"\0\1\0")
+            request_id = str(uuid.uuid4())
+            request = dict(method="get",url="/cabinet/get/state",data="{}",uuid=request_id,backTopic=reply)
+            conn.sendall(frame(48,field("/device/forward/000000")+json.dumps(request).encode()))
+            kind, payload = receive(stream)
+            assert kind == 48 and payload.startswith(field(reply))
+            data = json.loads(payload[len(field(reply)):])
+            assert data.get("uuid") == request_id and data.get("code") == 0
+            print("Authenticated SH002 returned a successful read-only cabinet state from the application network.")
+            break
+    except socket.timeout:
+        time.sleep(3)
+else:
+    raise SystemExit("SH002 did not return a cabinet state through the TLS channel")
+PY
+
+overlay=$(mktemp "$app_state/.vendor-env.XXXXXX")
+{
+  printf 'FITBEST_LOCKER_MQTT_PROTOCOL=vendor\n'
+  printf 'FITBEST_LOCKER_MQTT_URI=ssl://%s:%s\n' "$gateway" "$port"
+  printf 'FITBEST_LOCKER_MQTT_USERNAME=%s\n' "$user"
+  printf 'FITBEST_LOCKER_MQTT_PASSWORD=%s\n' "$(<"$state/password")"
+  printf 'FITBEST_LOCKER_MQTT_CA_BASE64=%s\n' "$(base64 -w0 "$state/ca.crt")"
+  printf 'FITBEST_LOCKER_MQTT_REQUEST_TOPIC=/device/forward/{device}\n'
+  printf 'FITBEST_LOCKER_MQTT_REPLY_TOPIC=fitbest/lockers/reply/pilot/{device}\n'
+  printf 'FITBEST_LOCKER_MQTT_VENDOR_GET_QUERY=true\n'
+  printf 'FITBEST_LOCKER_MQTT_ALLOW_LOCAL_PLAINTEXT=false\nFITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES=false\n'
+  printf 'FITBEST_LOCKER_VERIFIED_DEVICE_ACTIONS=\nFITBEST_LOCKER_ALLOW_SENSITIVE_MQTT=false\n'
+} > "$overlay"
+mv -f -- "$overlay" "$app_state/vendor.env"
+echo 'Prepared the production read-only vendor runtime overlay.'

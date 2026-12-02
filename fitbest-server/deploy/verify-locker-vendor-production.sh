@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+path=$1 project=$2 phase=$3
+[[ $path =~ ^/[a-zA-Z0-9_./-]+$ && $path != *..* && $path != / ]]
+[[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && ( $phase == bind || $phase == verify ) ]]
+mapfile -t postgres < <(docker ps -q --filter "label=com.docker.compose.project=$project" \
+  --filter label=com.docker.compose.service=postgres)
+mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$project" \
+  --filter label=com.docker.compose.service=fitbest-server)
+[[ ${#postgres[@]} == 1 && ${#api[@]} == 1 ]]
+[[ -L $path/.fitbest-current && -r $path/.fitbest-locker-broker/vendor.env ]]
+docker inspect --format 'Running API image: {{.Config.Image}}' "${api[0]}"
+docker exec "${api[0]}" sh -c '
+  test "$FITBEST_LOCKER_MQTT_PROTOCOL" = vendor &&
+  case "$FITBEST_LOCKER_MQTT_URI" in ssl://*:28883) ;; *) exit 1;; esac &&
+  test "$FITBEST_LOCKER_MQTT_USERNAME" = fitbest-sh002-monitor &&
+  test -n "$FITBEST_LOCKER_MQTT_CA_BASE64" &&
+  test "$FITBEST_LOCKER_MQTT_ALLOW_LOCAL_PLAINTEXT" = false &&
+  test "$FITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES" = false &&
+  test -z "$FITBEST_LOCKER_VERIFIED_DEVICE_ACTIONS"
+'
+printf 'Active application configuration verified in read-only vendor TLS mode.\n'
+pg() {
+  docker exec -i "${postgres[0]}" sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' sh "$@"
+}
+
+if [[ $phase == bind ]]; then
+  pg <<'SQL'
+BEGIN;
+DO $$
+DECLARE
+  store uuid;
+  cabinet uuid;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM flyway_schema_history WHERE version='29' AND success) THEN
+    RAISE EXCEPTION 'Locker V29 not deployed';
+  END IF;
+  SELECT id INTO STRICT store FROM gyms WHERE code='SH002';
+  IF EXISTS (SELECT 1 FROM locker_cabinets WHERE device_key='000000' AND gym_id<>store) THEN
+    RAISE EXCEPTION 'Device code already assigned to another store';
+  END IF;
+  SELECT id INTO cabinet FROM locker_cabinets WHERE gym_id=store AND device_key='000000' FOR UPDATE;
+  IF cabinet IS NULL THEN
+    SELECT id INTO STRICT cabinet FROM locker_cabinets
+      WHERE gym_id=store AND device_key='fitbest-pilot-sh002-test' AND NOT enabled AND NOT verified
+      FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM locker_uses u JOIN locker_compartments b ON b.id=u.compartment_id
+        WHERE b.cabinet_id=cabinet) OR
+      EXISTS (SELECT 1 FROM locker_device_records WHERE cabinet_id=cabinet) OR
+      EXISTS (SELECT 1 FROM locker_device_operations WHERE cabinet_id=cabinet) THEN
+      RAISE EXCEPTION 'Pilot placeholder has real usage or history';
+    END IF;
+    UPDATE locker_compartments SET dedicated=false WHERE cabinet_id=cabinet;
+    UPDATE locker_cabinets SET device_key='000000',name='SH002 真机储物柜'
+      WHERE id=cabinet;
+  END IF;
+  IF EXISTS (SELECT 1 FROM locker_cabinets WHERE id=cabinet AND (enabled OR verified)) THEN
+    RAISE EXCEPTION 'Pilot cabinet has device writes enabled';
+  END IF;
+END
+$$;
+COMMIT;
+SQL
+  printf 'Bound the existing disabled SH002 pilot entry to device 000000.\n'
+fi
+
+for _ in $(seq 1 26); do
+  ready=$(pg -At <<'SQL'
+SELECT EXISTS (
+  SELECT 1 FROM locker_cabinets c JOIN gyms g ON g.id=c.gym_id WHERE g.code='SH002'
+    AND c.device_key='000000' AND NOT c.enabled AND NOT c.verified
+    AND c.last_seen_at > clock_timestamp()-interval '45 seconds'
+    AND c.device_state IS NOT NULL AND c.device_state_error IS NULL
+    AND c.device_state_at > clock_timestamp()-interval '45 seconds'
+    AND c.inventory_at > clock_timestamp()-interval '45 seconds' AND c.inventory_error IS NULL
+    AND (SELECT count(*) FROM locker_compartments WHERE cabinet_id=c.id AND present
+        AND observed_at=c.inventory_at AND vendor_box_id IS NOT NULL)=6
+    AND c.records_at > clock_timestamp()-interval '3 minutes' AND c.records_error IS NULL
+    AND EXISTS (SELECT 1 FROM locker_device_records WHERE cabinet_id=c.id)
+    AND NOT EXISTS (SELECT 1 FROM locker_device_operations WHERE cabinet_id=c.id)
+);
+SQL
+)
+  if [[ $ready == t ]]; then break; fi
+  sleep 4
+done
+
+pg -P pager=off <<'SQL'
+SELECT
+  c.device_key, c.device_state, c.last_seen_at AT TIME ZONE 'UTC' last_seen_utc,
+  c.inventory_at AT TIME ZONE 'UTC' inventory_utc, c.records_at AT TIME ZONE 'UTC' record_sync_utc,
+  c.inventory_error, c.device_state_error, c.records_error, c.lock_state_error,
+  c.enabled, c.verified,
+  (SELECT count(*) FROM locker_compartments b WHERE b.cabinet_id=c.id AND b.present AND b.observed_at=c.inventory_at) boxes,
+  (SELECT count(*) FROM locker_device_records r WHERE r.cabinet_id=c.id) device_records,
+  (SELECT count(*) FROM locker_device_operations o WHERE o.cabinet_id=c.id) device_writes
+FROM locker_cabinets c JOIN gyms g ON g.id=c.gym_id
+WHERE g.code='SH002' AND c.device_key='000000';
+SQL
+
+[[ $ready == t ]]
+clients=$(emqx ctl clients list </dev/null 2>/dev/null || true)
+grep -Eq 'Client[(]fitbest-locker-[0-9a-f-]+, username=fitbest-sh002-monitor, .*connected=true' <<< "$clients"
+grep -Eq 'username=fitbest-sh002-cabinet, .*connected=true' <<< "$clients"
+for route in actuator/health/readiness fit-best/store-lockers; do
+  binding=$(docker port "${api[0]}" 8080/tcp | head -n1)
+  port=${binding##*:}
+  [[ $port =~ ^[0-9]+$ ]]
+  curl -fsS --max-time 10 "http://127.0.0.1:$port/$route" >/dev/null
+done
+printf 'Accepted SH002 cabinet state, six current boxes and synchronized opening records through production.\n'

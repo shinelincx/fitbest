@@ -1,0 +1,58 @@
+name: SH002 production locker TLS and acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Production SH002 release phase
+        required: true
+        type: choice
+        options: [prepare, bind, verify]
+
+permissions:
+  contents: read
+concurrency:
+  group: fitbest-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  locker:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+      DEPLOY_COMPOSE_PROJECT: ${{ vars.DEPLOY_COMPOSE_PROJECT }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      PHASE: ${{ inputs.phase }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the approved SH002 production phase
+        shell: bash
+        run: |
+          set -euo pipefail
+          port=${DEPLOY_PORT:-22}
+          [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && $port =~ ^[0-9]+$ ]]
+          [[ $DEPLOY_PATH =~ ^/[a-zA-Z0-9_./-]+$ && $DEPLOY_PATH != *..* && $DEPLOY_PATH != / ]]
+          [[ $DEPLOY_COMPOSE_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+          case "$PHASE" in
+            prepare) script=fitbest-server/deploy/install-locker-vendor-tls.sh ;;
+            bind|verify) script=fitbest-server/deploy/verify-locker-vendor-production.sh ;;
+            *) exit 1 ;;
+          esac
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
+          args=(-i "$work/key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o "UserKnownHostsFile=$work/known_hosts")
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          remote="/root/.fitbest-sh002-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.sh"
+          scp "${args[@]}" -P "$port" "$script" "$target:$remote"
+          ssh "${args[@]}" -p "$port" "$target" \
+            "trap 'rm -f -- \"$remote\"' EXIT; bash '$remote' '$DEPLOY_PATH' '$DEPLOY_COMPOSE_PROJECT' '$PHASE' </dev/null"
