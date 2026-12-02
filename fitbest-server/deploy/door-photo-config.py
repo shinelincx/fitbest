@@ -64,6 +64,37 @@ def effective_env(directory, value):
     return json.loads(config)["services"]["server"]["environment"]
 
 
+def diagnose(project):
+    postgres = container(project, "postgres")
+    sql = """
+        SELECT json_build_object(
+            'grant_state', g.state, 'attempts', g.attempts,
+            'remote_person_known', m.remote_person IS NOT NULL,
+            'remote_face_present', m.remote_face_key IS NOT NULL,
+            'on_current_face', COALESCE(m.remote_face_id=m.face_id, false),
+            'approved_face_with_photo', r.state='approved' AND r.photo IS NOT NULL AND r.photo_until>now(),
+            'bound_device_known', g.remote_device IS NOT NULL,
+            'remote_group_known', g.remote_group IS NOT NULL,
+            'issue_attempted', g.attempted_at IS NOT NULL,
+            'issue_batch_known', g.batch_no IS NOT NULL,
+            'application_enabled', EXISTS (SELECT 1 FROM door_access_application WHERE enabled)
+        )
+        FROM door_access_grants g
+        JOIN gyms s ON s.id=g.gym_id
+        JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
+        JOIN door_access_requests r ON r.id=m.face_id
+        WHERE g.reservation_id IS NULL AND g.failure LIKE '%400014%'
+            AND s.name='厦门'
+        ORDER BY r.created_at DESC LIMIT 1
+    """
+    evidence = output(
+        "docker", "exec", postgres, "sh", "-c",
+        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+        "door-photo", sql,
+    ).decode().strip()
+    print(evidence if evidence else '{"matching_failure":false}')
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -125,6 +156,8 @@ try:
     operation = sys.argv[1]
     if operation == "probe":
         probe(Path(sys.argv[2]), sys.argv[3])
+    elif operation == "diagnose":
+        diagnose(sys.argv[3])
     elif operation in {"prepare", "verify"}:
         check(operation, json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))
     else:
