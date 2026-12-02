@@ -1,0 +1,45 @@
+name: Inspect production locker TCP listener
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+    steps:
+      - name: Read broker listeners and connection counts
+        run: |
+          set -euo pipefail
+          [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && ${DEPLOY_PORT:-22} =~ ^[0-9]+$ ]]
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
+          ssh -i "$work/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o "UserKnownHostsFile=$work/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST" bash -s <<'SH'
+          set -euo pipefail
+          ss -ltnp | grep -E '(:1883|:8883)([[:space:]]|$)' || true
+          docker ps --format '{{.Names}} {{.Image}} {{.Ports}}' | grep -Ei 'emqx|mosquitto|1883|8883' || true
+          for id in $(docker ps -q); do
+            item=$(docker inspect -f '{{.Name}} {{.Config.Image}}' "$id")
+            case "$item" in
+              *emqx*)
+                printf '\nBroker %s\n' "$item"
+                docker exec "$id" emqx ctl status 2>/dev/null || true
+                docker exec "$id" emqx ctl listeners 2>/dev/null || true
+                docker exec "$id" emqx ctl clients list 2>/dev/null | awk '/^Client\(/ {n++} END {print "Observable sessions:",n+0}' || true
+                ;;
+            esac
+          done
+          SH
