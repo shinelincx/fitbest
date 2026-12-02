@@ -58,11 +58,32 @@ changed=false
 restarted=false
 drop=/etc/systemd/system/emqx.service.d/fitbest-sh002-monitor.conf
 drop_added=false
+trace_dir=
+trace_ip=
 cleanup() {
   local result=$?
+  if [[ -n $trace_dir ]]; then
+    emqx ctl trace stop ip_address "$trace_ip" </dev/null >/dev/null 2>&1 || true
+    if (( result != 0 )); then
+      python3 - "$trace_dir" <<'TRACE' || true
+import re,sys
+from pathlib import Path
+lines=[]
+for path in Path(sys.argv[1]).glob("tls.log*"):
+    lines.extend(path.read_text(errors="replace").splitlines())
+for label in ("mqtt_packet_received","CONNECT(","CONNACK","authentication","ssl_error","socket_force_closed","peername"):
+    print("Scoped trace",label,sum(label in row for row in lines))
+reasons=set()
+for row in lines:
+    reasons.update(re.findall(r'(?:msg|reason|exception)"?\s*[:=]\s*"?([A-Za-z0-9_]{3,80})',row))
+print("Scoped trace events:", " ".join(sorted(reasons)) or "none")
+TRACE
+    fi
+    rm -rf -- "$trace_dir"
+  fi
   if (( result != 0 )) && $changed; then
     if $restarted; then
-      python3 - <<'PY'
+      python3 - <<'PY' || true
 import re
 from pathlib import Path
 from subprocess import DEVNULL, PIPE, run
@@ -204,6 +225,11 @@ mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$proj
 [[ ${#api[@]} == 1 ]]
 api_pid=$(docker inspect --format '{{.State.Pid}}' "${api[0]}")
 [[ $api_pid =~ ^[1-9][0-9]*$ ]]
+trace_ip=$(docker inspect "${api[0]}" --format '{{with index .NetworkSettings.Networks "fitbest-net"}}{{.IPAddress}}{{end}}')
+[[ $trace_ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+trace_dir=$(mktemp -d /var/lib/emqx/fitbest-sh002-trace.XXXXXX)
+chown "$(ps -o euid= -p "$(systemctl show -p MainPID --value emqx.service)" | xargs):$group" "$trace_dir"
+emqx ctl trace start ip_address "$trace_ip" "$trace_dir/tls.log" all text </dev/null | grep -F 'successfully' || true
 nsenter -t "$api_pid" -n python3 - "$state" "$gateway" "$port" "$user" <<'PY'
 import json
 from pathlib import Path
@@ -218,6 +244,7 @@ state = Path(sys.argv[1])
 host, port, user = sys.argv[2], int(sys.argv[3]), sys.argv[4]
 password = (state / "password").read_text().strip()
 tls = ssl.create_default_context(cafile=str(state / "ca.crt"))
+tls.options |= getattr(ssl, "OP_NO_TLSv1_3", 0)
 reply = "fitbest/lockers/reply/pilot/000000"
 
 def field(text):
@@ -246,12 +273,24 @@ def receive(stream):
     raise ValueError("Invalid packet")
 
 def connect(conn, secret):
-    client_id = "sh002-tls-check-" + uuid.uuid4().hex[:9]
+    client_id = "sh002-tls-" + uuid.uuid4().hex[:9]
     flags = 194 if secret else 2
     payload = field("MQTT") + bytes([4, flags, 0, 20]) + field(client_id)
     if secret:
         payload += field(user) + field(secret)
     conn.sendall(frame(16, payload))
+
+for _ in range(5):
+    try:
+        with socket.create_connection((host,port),timeout=5) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
+            connect(conn,password)
+            assert receive(stream) == (32,b"\0\0")
+            print("Validated MQTT CONNECT with the private TLS account.", flush=True)
+            break
+    except (EOFError, ConnectionResetError, socket.timeout):
+        time.sleep(2)
+else:
+    raise SystemExit("No MQTT CONNACK received for the private TLS account")
 
 for invalid in (None, "incorrect"):
     with socket.create_connection((host,port),timeout=5) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
