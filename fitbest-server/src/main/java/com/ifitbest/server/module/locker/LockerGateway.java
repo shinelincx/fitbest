@@ -8,7 +8,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 interface LockerGateway {
     boolean configured();
+    default boolean vendorProtocol() { return false; }
+    default boolean deviceWritesEnabled() { return !vendorProtocol(); }
 
     JsonNode request(String device, UUID requestId, String method, String path,
                      Map<String, Object> body, Instant expiresAt);
+
+    default JsonNode requestPayload(String device, UUID requestId, String method, String path,
+                                    JsonNode payload, Instant expiresAt) {
+        return null;
+    }
 }

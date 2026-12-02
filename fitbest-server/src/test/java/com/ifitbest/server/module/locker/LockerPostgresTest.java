@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +29,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -41,6 +43,8 @@ class LockerPostgresTest {
     @Autowired JdbcTemplate db;
     @Autowired StoreLockers lockers;
     @Autowired LockerObservations observations;
+    @Autowired TransactionTemplate transactions;
+    @Autowired LockerDevicePhoto photos;
     @Autowired ObjectMapper json;
     @Autowired JwtCodec jwt;
     @Autowired TestRestTemplate http;
@@ -94,6 +98,8 @@ class LockerPostgresTest {
     void clearFixtures() {
         db.update("DELETE FROM locker_operations WHERE use_id IN (SELECT id FROM locker_uses WHERE gym_id=?)", gym);
         db.update("DELETE FROM locker_uses WHERE gym_id=?", gym);
+        db.update("DELETE FROM locker_device_records WHERE cabinet_id IN (SELECT id FROM locker_cabinets WHERE gym_id=?)", gym);
+        db.update("DELETE FROM locker_device_operations WHERE cabinet_id IN (SELECT id FROM locker_cabinets WHERE gym_id=?)", gym);
         db.update("DELETE FROM locker_compartments WHERE cabinet_id IN (SELECT id FROM locker_cabinets WHERE gym_id=?)", gym);
         db.update("DELETE FROM locker_cabinets WHERE gym_id=?", gym);
         db.update("DELETE FROM store_reservations WHERE gym_id=?", gym);
@@ -113,6 +119,60 @@ class LockerPostgresTest {
             VALUES (?,?,?,?,now()+interval '5 minutes',now()+interval '65 minutes',now()-interval '5 minutes','UTC',0)
             """,id,owner,gym,entrance);
         return id;
+    }
+
+    @Test
+    void vendorBoxAndRecordSyncSurvivesMissingLockRouteAndKeepsExistingBoxIdentity() {
+        lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,false));
+        when(gateway.vendorProtocol()).thenReturn(true);
+        var list=json.createObjectNode().put("code",0);
+        var payload=list.putArray("data");
+        for (int lock : List.of(1,3)) {
+            payload.addObject().put("boxId","V" + lock).put("lockId",lock).put("boxName","箱格" + lock)
+                .put("state","0").putNull("useUserId");
+        }
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/box/list"),anyMap(),any(Instant.class)))
+            .thenReturn(list);
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/lock/state"),anyMap(),any(Instant.class)))
+            .thenReturn(json.createObjectNode().put("code",500).put("msg","The resource [/lock/state] is not found."));
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/cabinet/get/state"),anyMap(),any(Instant.class)))
+            .thenReturn(json.createObjectNode().put("code",0).put("data","开启"));
+        var history=json.createObjectNode().put("code",0);
+        history.putArray("data").addObject().put("recordId","event-1").put("boxId","V1").put("handleType","存入");
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/record/list"),anyMap(),any(Instant.class)))
+            .thenReturn(history);
+
+        var sync=lockers.sync(admin,gym,cabinet);
+        assertThat(sync).isEqualTo(new LockerObservations.SyncResult(true,true,false,true,true));
+        lockers.syncDeviceRecords(admin,gym,cabinet,LocalDate.of(2026,12,1),LocalDate.of(2026,12,2),0);
+        assertThat(db.queryForList("SELECT id FROM locker_compartments WHERE cabinet_id=? AND lock_no=1",UUID.class,cabinet))
+            .containsExactly(box);
+        assertThat(db.queryForObject("SELECT dedicated FROM locker_compartments WHERE cabinet_id=? AND lock_no=3",
+            Boolean.class,cabinet)).isFalse();
+        assertThat(db.queryForObject("SELECT present FROM locker_compartments WHERE id=?",Boolean.class,second)).isFalse();
+        assertThat((List<?>) lockers.adminView(admin,gym,0,0).get("deviceRecords")).hasSize(1);
+        assertThat(db.queryForObject("SELECT lock_state_error FROM locker_cabinets WHERE id=?",String.class,cabinet))
+            .isEqualTo("当前固件未提供该接口");
+        assertThatThrownBy(() -> lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,true)))
+            .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void deviceCommandTimeoutIsAuditedAndCannotBeReplayed() {
+        lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,false));
+        when(gateway.vendorProtocol()).thenReturn(true);
+        when(gateway.deviceWritesEnabled()).thenReturn(true);
+        var commands=new LockerDeviceControls(db,transactions,gateway,photos,json,device + ":OPEN",false);
+        UUID request=UUID.randomUUID();
+        var input=new LockerDeviceControls.Input(request,"OPEN",List.of(1),null,"现场确认目标后测试");
+        var result=commands.execute(actor,gym,cabinet,input,null);
+        assertThat(result.state()).isEqualTo("unknown");
+        assertThat(commands.execute(actor,gym,cabinet,input,null)).isEqualTo(result);
+        verify(gateway,times(1)).requestPayload(eq(device),eq(request),eq("POST"),eq("/box/open"),any(),any(Instant.class));
+        assertThat(commands.unresolved(cabinet)).isTrue();
+        commands.reconcile(actor,gym,cabinet,request,"现场核实并记录");
+        assertThat(commands.unresolved(cabinet)).isFalse();
+        assertThat(commands.audit(gym)).singleElement().satisfies(row -> assertThat(row.get("reconciled_at")).isNotNull());
     }
 
     @Test

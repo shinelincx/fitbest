@@ -593,3 +593,43 @@ test('门店预约规则按店保存最晚预约分钟数', async ({ page }) => 
     ...initial, cutoffMinutes: 45, weekly: [{ day: 1, start: '18:00', end: '19:00', capacity: 1 }],
   })
 })
+
+test('储物柜锁状态缺失时仍可同步箱格并查看双来源记录', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  await page.route('**/admin/gyms', route => route.fulfill({ json: [{ id: 'gym-1', name: '试点门店', orgName: '测试组织' }] }))
+  let synced = false
+  await page.route('**/admin/lockers/gyms/gym-1?*', route => route.fulfill({ json: {
+    mqttConfigured: true, vendorProtocol: true, writesConfigured: false,
+    cabinets: [{ id: 'cabinet-1', name: '真机柜', device_key: '000000', online: synced, enabled: false,
+      device_state: synced ? '开启' : null, lock_state_error: synced ? '当前固件未提供该接口' : null }],
+    boxes: synced ? [{ id: 'box-1', cabinet_id: 'cabinet-1', cabinet_name: '真机柜', lock_no: 1, present: true,
+      dedicated: false, vendor_box_name: '一号格', online: true, vendor_state: '0' }] : [],
+    operations: [],
+    deviceRecords: synced ? [{ record_id: 'record-1', cabinet_id: 'cabinet-1', cabinet_name: '真机柜', lock_no: 1,
+      kind: '存入', verification: '人脸', reported_time: '2026-12-02 15:00:00' }] : [],
+    controlAudit: [],
+  } }))
+  await page.route('**/admin/lockers/gyms/gym-1/cabinets/cabinet-1/sync', route => {
+    synced = true
+    return route.fulfill({ json: { connected: true, boxes: true, locks: false, state: true, records: true } })
+  })
+  await page.route('**/admin/lockers/gyms/gym-1/cabinets/cabinet-1/actions', route => route.fulfill({ json: [
+    { id: 'OPEN', label: '开箱', readOnly: false, lockSelection: true, enabled: false, photo: false, example: '' },
+  ] }))
+
+  await page.goto('/fit-best/store-lockers')
+  await page.getByRole('button', { name: '测试连接并同步' }).click()
+  await expect(page.getByText('当前固件未提供该接口')).toBeVisible()
+  await expect(page.getByText('一号格')).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认并开放存物' })).toBeDisabled()
+  await page.getByRole('button', { name: '开柜与处置记录' }).click()
+  await expect(page.getByRole('heading', { name: 'Fitbest 存取与处置记录' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '柜机开箱记录' })).toBeVisible()
+  await expect(page.getByText('record-1')).toBeVisible()
+  await page.getByRole('button', { name: '设备操作', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '设备操作 · 真机柜' })
+  await dialog.getByRole('combobox').click()
+  await page.getByText('开箱 · 待验收或配置').click()
+  await expect(dialog.getByRole('button', { name: '提交指令' })).toBeDisabled()
+})

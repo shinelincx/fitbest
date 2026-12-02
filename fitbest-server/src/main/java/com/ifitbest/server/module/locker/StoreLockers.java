@@ -5,6 +5,8 @@ import static com.ifitbest.server.common.error.BizException.conflict;
 import static com.ifitbest.server.common.error.BizException.forbidden;
 import static com.ifitbest.server.common.error.BizException.notFound;
 
+import java.io.IOException;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +16,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
 
@@ -32,11 +35,15 @@ class StoreLockers {
         """.strip();
 
     private static final String BOXES = """
-        SELECT b.id,b.lock_no,c.id cabinet_id,c.name cabinet_name,c.contact,c.enabled,c.verified,c.last_seen_at,
+        SELECT b.id,b.lock_no,c.id cabinet_id,c.name cabinet_name,c.contact,c.enabled,c.verified,c.last_seen_at,c.device_key,
           coalesce(%s,false) online,(%s) gym_active,
-          b.vendor_state,b.vendor_occupied,b.unlocked,b.door_closed,b.observed_at,
+          b.vendor_state,b.vendor_occupied,b.unlocked,b.door_closed,b.observed_at,b.lock_observed_at,
+          b.dedicated,b.present,b.vendor_box_name,b.vendor_box_id,
           u.id use_id,u.user_id,u.started_at,u.reservation_id,p.nickname,
-          coalesce(%s AND b.vendor_state=c.free_state AND b.vendor_occupied=false
+          coalesce(%s AND b.dedicated AND b.present
+             AND b.observed_at>=clock_timestamp()-make_interval(secs => %d)
+             AND b.lock_observed_at>=clock_timestamp()-make_interval(secs => %d)
+             AND b.vendor_state=c.free_state AND b.vendor_occupied=false
              AND b.unlocked=false AND b.door_closed=true,false) ready,
           o.kind last_kind,
           CASE WHEN o.state='pending' AND o.expires_at<=clock_timestamp() THEN 'unknown' ELSE o.state END last_result
@@ -47,7 +54,7 @@ class StoreLockers {
         LEFT JOIN LATERAL (SELECT kind,state,expires_at FROM locker_operations
                            WHERE use_id=u.id ORDER BY started_at DESC,id DESC LIMIT 1) o ON true
         WHERE c.gym_id=?
-        """.formatted(ONLINE, GYM_OPEN, ONLINE);
+        """.formatted(ONLINE, GYM_OPEN, ONLINE, LockerObservations.FRESH_SECONDS, LockerObservations.FRESH_SECONDS);
 
     private static final String OWNED = """
         SELECT u.id,u.gym_id,u.compartment_id,u.reservation_id,u.ended_at,u.end_reason,c.id cabinet_id,
@@ -60,12 +67,15 @@ class StoreLockers {
     private final TransactionTemplate transaction;
     private final LockerGateway gateway;
     private final LockerObservations observations;
+    private final LockerDeviceControls controls;
 
-    StoreLockers(JdbcTemplate db, TransactionTemplate transaction, LockerGateway gateway, LockerObservations observations) {
+    StoreLockers(JdbcTemplate db, TransactionTemplate transaction, LockerGateway gateway, LockerObservations observations,
+                 LockerDeviceControls controls) {
         this.db = db;
         this.transaction = transaction;
         this.gateway = gateway;
         this.observations = observations;
+        this.controls = controls;
     }
 
     record CabinetInput(String name, String deviceKey, String freeState, String contact, List<Integer> locks) {}
@@ -95,11 +105,11 @@ class StoreLockers {
             .orElseThrow(() -> notFound("该门店暂无可查看的储物服务"));
         boolean inside = yes(place.get("can_store"));
         var rows = db.queryForList(BOXES + """
-            AND (c.enabled OR u.user_id=?) ORDER BY c.name,c.id,b.lock_no
+            AND (c.enabled AND b.dedicated OR u.user_id=?) ORDER BY c.name,c.id,b.lock_no
             """, gym, user);
         List<MobileBox> boxes = rows.stream().map(row -> {
             boolean mine = user.equals(row.get("user_id"));
-            boolean connected = gateway.configured() && yes(row.get("verified")) && yes(row.get("online"));
+            boolean connected = remoteOpenConfigured((String)row.get("device_key")) && yes(row.get("verified")) && yes(row.get("online"));
             String state = mine ? "mine" : row.get("use_id") != null ? "occupied"
                 : connected && yes(row.get("ready")) && yes(row.get("gym_active")) ? "available" : "unavailable";
             return new MobileBox(id(row,"id"), (String) row.get("cabinet_name"), (Integer) row.get("lock_no"), state,
@@ -120,7 +130,7 @@ class StoreLockers {
             if (existing != null) return existing;
             Window window = window(user, gym);
             var row = one(BOXES + " AND b.id=?", "箱格不存在", gym, box);
-            if (!gateway.configured() || !yes(row.get("verified")) || !yes(row.get("enabled"))
+            if (!remoteOpenConfigured((String)row.get("device_key")) || !yes(row.get("verified")) || !yes(row.get("enabled"))
                     || !yes(row.get("gym_active")) || !yes(row.get("ready")) || row.get("use_id") != null) {
                 throw conflict("箱格暂不可用，请刷新后选择其他箱格");
             }
@@ -147,7 +157,7 @@ class StoreLockers {
             active(owned);
             idle(use);
             if (!yes(owned.get("gym_active"))) throw conflict("门店当前关闭，取物资格仍保留，请联系门店");
-            if (!gateway.configured() || !yes(owned.get("verified")) || !yes(owned.get("online"))) {
+            if (!remoteOpenConfigured((String)owned.get("device_key")) || !yes(owned.get("verified")) || !yes(owned.get("online"))) {
                 throw conflict("柜机暂不可远程开柜，请联系门店");
             }
             Window window = "add".equals(kind) ? window(user,gym) : null;
@@ -183,7 +193,7 @@ class StoreLockers {
     private CommandResult execute(Command command) {
         if (!command.dispatch()) return new CommandResult(command.use(),command.id(),command.state());
         String state = "not_opened";
-        if (now().isBefore(command.deadline()) && allowedAtDispatch(command)) {
+        if (remoteOpenConfigured(command.device()) && now().isBefore(command.deadline()) && allowedAtDispatch(command)) {
             int lock = command.lock();
             var reply = gateway.request(command.device(),command.id(),"POST","/box/open",
                 Map.of("type",0,"boxList",List.of(lock),"startLock",lock,"endLock",lock),command.deadline().toInstant());
@@ -254,7 +264,7 @@ class StoreLockers {
             boolean closed = yes(db.queryForObject("""
                 SELECT coalesce((
                   SELECT o.kind='pickup' AND o.state='opened' AND b.door_closed IS TRUE AND b.unlocked IS FALSE
-                     AND b.observed_at>o.completed_at
+                     AND b.lock_observed_at>o.completed_at
                   FROM locker_operations o JOIN locker_uses u ON u.id=o.use_id
                   JOIN locker_compartments b ON b.id=u.compartment_id
                   WHERE o.use_id=? ORDER BY o.started_at DESC,o.id DESC LIMIT 1
@@ -267,9 +277,19 @@ class StoreLockers {
     }
 
     Map<String,Object> adminView(AdminPayload admin, UUID gym, int offset) {
+        return adminView(admin,gym,offset,0);
+    }
+
+    Map<String,Object> adminView(AdminPayload admin, UUID gym, int offset, int deviceOffset) {
+        return adminView(admin,gym,offset,deviceOffset,0);
+    }
+
+    Map<String,Object> adminView(AdminPayload admin, UUID gym, int offset, int deviceOffset, int auditOffset) {
         scope(admin,gym,false);
         var cabinets = db.queryForList("""
-            SELECT c.id,c.name,c.device_key,c.free_state,c.contact,c.enabled,c.verified,c.last_seen_at,coalesce(%s,false) online
+            SELECT c.id,c.name,c.device_key,c.free_state,c.contact,c.enabled,c.verified,c.last_seen_at,
+                c.inventory_at,c.inventory_error,c.device_state,c.device_state_at,c.device_state_error,
+                c.lock_state_at,c.lock_state_error,c.records_at,c.records_error,coalesce(%s,false) online
             FROM locker_cabinets c WHERE c.gym_id=? ORDER BY c.name,c.id
             """.formatted(ONLINE),gym);
         var boxes = db.queryForList(BOXES + " ORDER BY c.name,c.id,b.lock_no",gym);
@@ -282,37 +302,168 @@ class StoreLockers {
             JOIN users p ON p.id=u.user_id WHERE u.gym_id=?
             ORDER BY o.started_at DESC,o.id DESC LIMIT 30 OFFSET ?
             """,gym,Math.max(0,offset));
-        return Map.of("mqttConfigured",gateway.configured(),"cabinets",cabinets,"boxes",boxes,"operations",operations);
+        var deviceRecords = db.queryForList("""
+            SELECT r.record_id,c.id cabinet_id,c.name cabinet_name,r.vendor_box_id,
+              coalesce(r.lock_no,b.lock_no) lock_no,r.box_name,r.kind,r.verification,r.vendor_user_name,
+              r.reported_time,r.imported_at
+            FROM locker_device_records r JOIN locker_cabinets c ON c.id=r.cabinet_id
+            LEFT JOIN LATERAL (
+              SELECT min(lock_no) lock_no FROM locker_compartments b
+              WHERE b.cabinet_id=c.id AND b.vendor_box_id=r.vendor_box_id HAVING count(*)=1
+            ) b ON true
+            WHERE c.gym_id=?
+            ORDER BY r.reported_time DESC NULLS LAST,r.imported_at DESC,c.id,r.record_id LIMIT 30 OFFSET ?
+            """, gym, Math.max(0,deviceOffset));
+        return Map.of("mqttConfigured",gateway.configured(),"vendorProtocol",gateway.vendorProtocol(),
+            "writesConfigured",remoteWritesConfigured(),"cabinets",cabinets,"boxes",boxes,
+            "operations",operations,"deviceRecords",deviceRecords,"controlAudit",controls.audit(gym,auditOffset));
     }
 
     UUID register(AdminPayload admin, UUID gym, CabinetInput input) {
         scope(admin,gym,true);
+        var config = validateConfig(input);
+        return action(() -> {
+            UUID cabinet = UUID.randomUUID();
+            db.update("INSERT INTO locker_cabinets(id,gym_id,name,device_key,free_state,contact) VALUES(?,?,?,?,?,?)",
+                cabinet,gym,config.name(),config.deviceKey(),config.freeState(),config.contact());
+            saveDedicated(cabinet,config.locks());
+            return cabinet;
+        });
+    }
+
+    void edit(AdminPayload admin, UUID gym, UUID cabinet, CabinetInput input) {
+        scope(admin,gym,true);
+        var config = validateConfig(input);
+        action(() -> {
+            lockGym(gym);
+            var current = one("""
+                SELECT device_key,verified,enabled,last_seen_at,records_at,free_state,
+                  EXISTS(SELECT 1 FROM locker_device_records r WHERE r.cabinet_id=locker_cabinets.id) has_records
+                FROM locker_cabinets
+                WHERE id=? AND gym_id=? FOR UPDATE
+                ""","柜机不存在",cabinet,gym);
+            if (!config.deviceKey().equals(current.get("device_key"))
+                    && (current.get("last_seen_at") != null || current.get("records_at") != null
+                        || yes(current.get("has_records")) || yes(current.get("verified")))) {
+                throw conflict("已产生设备观察的柜机不能修改设备标识");
+            }
+            if (yes(current.get("enabled")) && !config.freeState().equals(current.get("free_state"))) {
+                throw conflict("修改空闲状态值前请暂停存物");
+            }
+            for (var row : db.queryForList("""
+                SELECT b.lock_no FROM locker_compartments b JOIN locker_uses u ON u.compartment_id=b.id
+                WHERE b.cabinet_id=? AND u.ended_at IS NULL
+                """,cabinet)) {
+                if (!config.locks().contains(row.get("lock_no"))) throw conflict("不能移出正在使用的专用箱格");
+            }
+            var prior = db.queryForList("""
+                SELECT lock_no FROM locker_compartments WHERE cabinet_id=? AND dedicated ORDER BY lock_no
+                """,Integer.class,cabinet);
+            if (yes(current.get("enabled")) && !prior.equals(config.locks())) {
+                throw conflict("调整专用箱格前请暂停存物");
+            }
+            db.update("UPDATE locker_cabinets SET name=?,device_key=?,free_state=?,contact=? WHERE id=? AND gym_id=?",
+                config.name(),config.deviceKey(),config.freeState(),config.contact(),cabinet,gym);
+            if (!prior.equals(config.locks())) {
+                db.update("UPDATE locker_cabinets SET verified=false WHERE id=?",cabinet);
+                db.update("UPDATE locker_compartments SET dedicated=false WHERE cabinet_id=?",cabinet);
+                saveDedicated(cabinet,config.locks());
+            }
+            return null;
+        });
+    }
+
+    LockerObservations.SyncResult sync(AdminPayload admin, UUID gym, UUID cabinet) {
+        scope(admin,gym,false);
+        var row = one("SELECT device_key FROM locker_cabinets WHERE id=? AND gym_id=?","柜机不存在",cabinet,gym);
+        if (!gateway.configured()) throw conflict("尚未配置储物柜 MQTT 连接");
+        return observations.sync(cabinet,(String) row.get("device_key"));
+    }
+
+    LockerObservations.RecordsResult syncDeviceRecords(AdminPayload admin, UUID gym, UUID cabinet,
+                                                        LocalDate start, LocalDate end, int page) {
+        scope(admin,gym,false);
+        var row = one("SELECT device_key FROM locker_cabinets WHERE id=? AND gym_id=?","柜机不存在",cabinet,gym);
+        if (!gateway.configured() || !gateway.vendorProtocol()) throw conflict("尚未配置厂家 MQTT 协议");
+        boolean invalidRange = (start == null) != (end == null) ||
+            start != null && end != null && (start.isAfter(end) || end.toEpochDay()-start.toEpochDay()>30);
+        if (invalidRange || page < 0 || page > 10000) throw badRequest("请填写不超过 31 天的记录日期和有效页码");
+        return observations.syncRecords(cabinet,(String) row.get("device_key"),start,end,page);
+    }
+
+    List<LockerDeviceControls.ActionInfo> deviceActions(AdminPayload admin, UUID gym, UUID cabinet) {
+        scope(admin,gym,true);
+        var row = one("SELECT device_key FROM locker_cabinets WHERE id=? AND gym_id=?","柜机不存在",cabinet,gym);
+        return controls.actions((String) row.get("device_key"));
+    }
+
+    LockerDeviceControls.Result deviceAction(AdminPayload admin, UUID gym, UUID cabinet,
+                                              LockerDeviceControls.Input input, LockerDevicePhoto.Image image) {
+        scope(admin,gym,true);
+        return controls.execute(UUID.fromString(admin.aid()),gym,cabinet,input,image);
+    }
+
+    LockerDeviceControls.Result devicePhoto(AdminPayload admin, UUID gym, UUID cabinet, LockerDeviceControls.Input input,
+                                             MultipartFile file) throws IOException {
+        scope(admin,gym,true);
+        return controls.execute(UUID.fromString(admin.aid()),gym,cabinet,input,LockerDevicePhoto.Image.from(file));
+    }
+
+    void reconcileDeviceAction(AdminPayload admin, UUID gym, UUID cabinet, UUID request, String note, boolean verified) {
+        scope(admin,gym,true);
+        if (!verified) throw badRequest("请先现场核实设备状态和影响范围");
+        controls.reconcile(UUID.fromString(admin.aid()),gym,cabinet,request,note);
+    }
+
+    private CabinetInput validateConfig(CabinetInput input) {
         String name = text(input.name(),100,"柜机名称");
         String device = text(input.deviceKey(),80,"设备标识");
         String free = text(input.freeState(),40,"空闲状态值");
         String contact = text(input.contact(),160,"门店协助联系方式");
         if (!device.matches("[A-Za-z0-9_-]+")) throw badRequest("设备标识仅可使用字母、数字、下划线和短横");
-        List<Integer> numbers = input.locks();
-        if (numbers == null || numbers.isEmpty() || numbers.size()>200 ||
+        List<Integer> numbers = input.locks() == null ? List.of() : input.locks();
+        if (numbers.size()>200 ||
                 numbers.stream().anyMatch(no -> no == null || no<1 || no>999999999) ||
                 numbers.stream().distinct().count()!=numbers.size()) throw badRequest("请输入不重复的专用箱格锁号");
-        return action(() -> {
-            UUID cabinet = UUID.randomUUID();
-            db.update("INSERT INTO locker_cabinets(id,gym_id,name,device_key,free_state,contact) VALUES(?,?,?,?,?,?)",
-                cabinet,gym,name,device,free,contact);
-            numbers.forEach(n -> db.update("INSERT INTO locker_compartments(id,cabinet_id,lock_no) VALUES(?,?,?)",
-                UUID.randomUUID(),cabinet,n));
-            return cabinet;
-        });
+        return new CabinetInput(name,device,free,contact,numbers.stream().sorted().toList());
+    }
+
+    private void saveDedicated(UUID cabinet, List<Integer> locks) {
+        locks.forEach(number -> db.update("""
+            INSERT INTO locker_compartments(id,cabinet_id,lock_no,dedicated) VALUES(?,?,?,true)
+            ON CONFLICT (cabinet_id,lock_no) DO UPDATE SET dedicated=true
+            """, UUID.randomUUID(),cabinet,number));
+    }
+
+    private boolean remoteWritesConfigured() {
+        return gateway.configured() && (!gateway.vendorProtocol() || gateway.deviceWritesEnabled());
+    }
+
+    private boolean remoteOpenConfigured(String device) {
+        return remoteWritesConfigured() && (!gateway.vendorProtocol() || controls.openApproved(device));
     }
 
     void mode(AdminPayload admin, UUID gym, UUID cabinet, CabinetMode mode) {
         scope(admin,gym,true);
-        if (mode.enabled() && (!mode.verified() || !gateway.configured())) {
+        if (mode.enabled() && (!mode.verified() || !remoteWritesConfigured())) {
             throw conflict("完成设备联调并配置 MQTT 后，才能开放存物");
         }
         transaction.executeWithoutResult(status -> {
             lockGym(gym);
+            var row = one("SELECT device_key FROM locker_cabinets WHERE id=? AND gym_id=?","柜机不存在",cabinet,gym);
+            if (mode.enabled() && !remoteOpenConfigured((String)row.get("device_key"))) {
+                throw conflict("该柜机的开箱操作尚未通过真机验收");
+            }
+            if (mode.enabled() && controls.unresolved(cabinet)) {
+                throw conflict("请先核实该柜机未完成的设备指令");
+            }
+            if (mode.enabled() && gateway.vendorProtocol() && !yes(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM locker_compartments
+                  WHERE cabinet_id=? AND dedicated AND present AND unlocked IS NOT NULL AND door_closed IS NOT NULL
+                    AND lock_observed_at>=clock_timestamp()-make_interval(secs => ?))
+                """,Boolean.class,cabinet,LockerObservations.FRESH_SECONDS))) {
+                throw conflict("待专用箱格取得有效门位和锁状态后再开放存物");
+            }
             if (db.update("UPDATE locker_cabinets SET enabled=?,verified=? WHERE id=? AND gym_id=?",
                     mode.enabled(),mode.verified(),cabinet,gym) == 0) throw notFound("柜机不存在");
         });

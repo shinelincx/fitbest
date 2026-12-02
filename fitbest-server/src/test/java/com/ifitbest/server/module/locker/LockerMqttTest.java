@@ -22,6 +22,47 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 class LockerMqttTest {
     @Test
     @EnabledIfEnvironmentVariable(named="FITBEST_LOCKER_TEST_MQTT_URI", matches=".+")
+    void vendorInquiryCorrelatesAResponseWithoutDeviceIdAndBlocksWritesByDefault() throws Exception {
+        String broker=System.getenv("FITBEST_LOCKER_TEST_MQTT_URI");
+        var json=new ObjectMapper();
+        String device="vendor-" + UUID.randomUUID();
+        var gateway=new LockerMqtt(json,broker,"","","","","",true,"vendor",false,true);
+        var worker=new MqttAsyncClient(broker,"fake-" + device,new MemoryPersistence());
+        var observed=new AtomicReference<JsonNode>();
+        try {
+            worker.connect(new MqttConnectionOptions()).waitForCompletion(3000);
+            IMqttMessageListener receiver = (topic,message) -> {
+                var packet=json.readTree(message.getPayload());
+                observed.set(packet);
+                String reply=packet.path("backTopic").asText();
+                var response=json.createObjectNode().put("uuid",UUID.randomUUID().toString()).put("code",500);
+                worker.publish(reply,new MqttMessage(json.writeValueAsBytes(response)));
+                response.put("uuid",packet.path("uuid").asText()).put("code",0);
+                worker.publish(reply,new MqttMessage(json.writeValueAsBytes(response)));
+            };
+            worker.subscribe(new MqttSubscription[]{new MqttSubscription("/device/forward/" + device,0)},
+                null,null,new IMqttMessageListener[]{receiver},new MqttProperties()).waitForCompletion(3000);
+
+            UUID id=UUID.randomUUID();
+            var result=gateway.request(device,id,"GET","/record/list",Map.of("pageNO","2"),Instant.now().plusSeconds(5));
+            assertThat(result).isNotNull();
+            assertThat(result.path("code").asInt()).isZero();
+            assertThat(observed.get().path("method").asText()).isEqualTo("get");
+            assertThat(observed.get().path("url").asText()).isEqualTo("/record/list?pageNO=2");
+            assertThat(observed.get().path("data").asText()).isEqualTo("{}");
+            assertThat(observed.get().path("backTopic").asText()).isEqualTo("fitbest/lockers/reply/pilot/" + device);
+            assertThat(observed.get().has("requestId")).isFalse();
+            assertThat(gateway.request(device,UUID.randomUUID(),"POST","/box/open",Map.of(),Instant.now().plusSeconds(2))).isNull();
+            assertThat(observed.get().path("uuid").asText()).isEqualTo(id.toString());
+        } finally {
+            gateway.close();
+            if (worker.isConnected()) worker.disconnect().waitForCompletion(3000);
+            worker.close(true);
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named="FITBEST_LOCKER_TEST_MQTT_URI", matches=".+")
     void emqxRoundTripUsesConfiguredTopicsSingleBoxAndCorrelatedEvidence() throws Exception {
         String broker=System.getenv("FITBEST_LOCKER_TEST_MQTT_URI");
         var json=new ObjectMapper();

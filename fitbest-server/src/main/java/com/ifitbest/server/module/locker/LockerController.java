@@ -1,5 +1,7 @@
 package com.ifitbest.server.module.locker;
 
+import java.io.IOException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -10,7 +12,9 @@ import com.ifitbest.server.common.auth.CurrentAdmin;
 import com.ifitbest.server.common.auth.CurrentUser;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/v1/me/lockers")
@@ -69,8 +73,10 @@ class LockerAdminController {
 
     @GetMapping
     Map<String,Object> view(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
-                            @RequestParam(defaultValue="0") int offset) {
-        return lockers.adminView(admin,gym,offset);
+                            @RequestParam(defaultValue="0") int offset,
+                            @RequestParam(defaultValue="0") int deviceOffset,
+                            @RequestParam(defaultValue="0") int auditOffset) {
+        return lockers.adminView(admin,gym,offset,deviceOffset,auditOffset);
     }
 
     @PostMapping("/cabinets")
@@ -78,6 +84,55 @@ class LockerAdminController {
     Map<String,UUID> register(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
                               @RequestBody StoreLockers.CabinetInput input) {
         return Map.of("id",lockers.register(admin,gym,input));
+    }
+
+    @PutMapping("/cabinets/{cabinet}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void edit(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym, @PathVariable UUID cabinet,
+              @RequestBody StoreLockers.CabinetInput input) {
+        lockers.edit(admin,gym,cabinet,input);
+    }
+
+    @PostMapping("/cabinets/{cabinet}/sync")
+    LockerObservations.SyncResult sync(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
+                                       @PathVariable UUID cabinet) {
+        return lockers.sync(admin,gym,cabinet);
+    }
+
+    record RecordRange(LocalDate start, LocalDate end, int page) {}
+
+    @PostMapping("/cabinets/{cabinet}/records/sync")
+    LockerObservations.RecordsResult syncRecords(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
+                                                  @PathVariable UUID cabinet, @RequestBody RecordRange range) {
+        return lockers.syncDeviceRecords(admin,gym,cabinet,range.start(),range.end(),range.page());
+    }
+
+    @GetMapping("/cabinets/{cabinet}/actions")
+    List<LockerDeviceControls.ActionInfo> actions(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
+                                                   @PathVariable UUID cabinet) {
+        return lockers.deviceActions(admin,gym,cabinet);
+    }
+
+    @PostMapping("/cabinets/{cabinet}/actions")
+    LockerDeviceControls.Result execute(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
+                                        @PathVariable UUID cabinet, @RequestBody LockerDeviceControls.Input input) {
+        return lockers.deviceAction(admin,gym,cabinet,input,null);
+    }
+
+    @PostMapping(value="/cabinets/{cabinet}/actions/photo", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    LockerDeviceControls.Result upload(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
+                                        @PathVariable UUID cabinet, @RequestPart("input") LockerDeviceControls.Input input,
+                                        @RequestPart("file") MultipartFile file) throws IOException {
+        return lockers.devicePhoto(admin,gym,cabinet,input,file);
+    }
+
+    record Reconciliation(String note, boolean onsiteVerified) {}
+
+    @PostMapping("/cabinets/{cabinet}/actions/{request}/reconcile")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void reconcile(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym, @PathVariable UUID cabinet,
+                   @PathVariable UUID request, @RequestBody Reconciliation input) {
+        lockers.reconcileDeviceAction(admin,gym,cabinet,request,input.note(),input.onsiteVerified());
     }
 
     @PutMapping("/cabinets/{cabinet}/mode")

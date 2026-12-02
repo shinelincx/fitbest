@@ -15,7 +15,10 @@ if [[ ! -L $path/.fitbest-current && -f $path/.env ]] && ! cmp -s "$path/.env" "
 fi
 
 locker_env="$path/.fitbest-locker-broker/app.env"
-if [[ -r $locker_env ]]; then
+# A vendor deployment supplies credentials for its own trusted MQTT route.
+# The private-broker bootstrap is still used by existing Fitbest-mode releases.
+locker_protocol=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?FITBEST_LOCKER_MQTT_PROTOCOL[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\3/p' "$release/.env" | tail -n 1)
+if [[ -r $locker_env && $locker_protocol != vendor && $locker_protocol != '"vendor"' && $locker_protocol != "'vendor'" ]]; then
   cat "$locker_env" >> "$release/.env"
 fi
 export FITBEST_IMAGE_NAMESPACE="$namespace" FITBEST_RELEASE_TAG="$tag"
