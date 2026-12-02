@@ -31,6 +31,18 @@ jobs:
           set -euo pipefail
           ss -ltnp | grep -E '(:1883|:8883)([[:space:]]|$)' || true
           docker ps --format '{{.Names}} {{.Image}} {{.Ports}}' | grep -Ei 'emqx|mosquitto|1883|8883' || true
+          for p in $(ss -ltnp | awk '$4 ~ /:(1883|8883)$/' | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u); do
+            printf 'Public listener executable: '
+            readlink "/proc/$p/exe" || true
+            sed -n 's|.*/\([^/]*\.service\)$|Public listener systemd unit: \1|p' "/proc/$p/cgroup" | sort -u || true
+          done
+          if command -v emqx >/dev/null; then
+            printf 'Host EMQX executable: '
+            command -v emqx
+            emqx ctl status 2>/dev/null || true
+            emqx ctl listeners 2>/dev/null || true
+            emqx ctl clients list 2>/dev/null | awk '/^Client\(/ {n++} END {print "Observable host sessions:",n+0}' || true
+          fi
           for id in $(docker ps -q); do
             item=$(docker inspect -f '{{.Name}} {{.Config.Image}}' "$id")
             case "$item" in
