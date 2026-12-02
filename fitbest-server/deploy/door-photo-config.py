@@ -969,7 +969,6 @@ def run_reservation_pilot(project, pilot_account, operation):
 
 
 def pilot_plan_diagnosis(project, pilot_account, repair):
-    from datetime import time
     import re
     from uuid import UUID
 
@@ -1029,8 +1028,8 @@ def pilot_plan_diagnosis(project, pilot_account, repair):
         periods = day.get("periodList") or []
         return (day.get("holidayStartDate") == row["opens"][:10] == row["ends"][:10] == day.get("holidayEndDate")
             and isinstance(periods, list) and len(periods) == 1 and isinstance(periods[0], dict)
-            and time.fromisoformat(periods[0].get("startTime", "")) == time.fromisoformat(row["opens"][11:])
-            and time.fromisoformat(periods[0].get("endTime", "")) == time.fromisoformat(row["ends"][11:]))
+            and periods[0].get("startTime") in (row["opens"][11:], row["opens"][11:]+":00")
+            and periods[0].get("endTime") in (row["ends"][11:], row["ends"][11:]+":00"))
 
     holiday_read = request("/time/v1/plan/holiday/group/detail", {"id": holiday_id, "showDetail": "true"})
     holiday_details = holiday_read.get("data")
@@ -1152,4 +1151,8 @@ try:
 except RuntimeError as error:
     raise SystemExit(str(error)) from None
 except Exception as error:
+    if "operation" in globals() and operation in {"pilot_plan_diagnosis", "pilot_plan_repair"}:
+        import traceback
+        print(json.dumps({"pilot_probe_error_location": [str(frame.name) + ":" + str(frame.lineno)
+                        for frame in traceback.extract_tb(error.__traceback__) if frame.filename == "<stdin>"]}))
     raise SystemExit(f"Photo configuration check failed ({type(error).__name__}).") from None
