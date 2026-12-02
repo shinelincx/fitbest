@@ -313,6 +313,7 @@ def retry_existing_face(project):
 
 def inspect_failed_group(project, pilot_account):
     import re
+    from uuid import UUID
 
     server = container(project, "fitbest-server")
     postgres = container(project, "postgres")
@@ -386,13 +387,31 @@ def inspect_failed_group(project, pilot_account):
                     "device_count": len(devices), "device_fields": list(devices[0]) if len(devices) == 1 else [],
                     "person_count": len(people), "person_fields": list(people[0]) if len(people) == 1 else [],
                     "serial_matches": serial_matches, "person_matches": person_matches,
+                    "readback_has_door_number": len(devices) == 1 and devices[0].get("deviceSerial") in expected - {row["serial"]},
                 }), flush=True)
                 return serial_matches and person_matches
+
+            def requeue():
+                grant_id = str(UUID(grant))
+                session.stdin.write(
+                    "UPDATE door_access_grants SET next_attempt=now() "
+                    "WHERE id='" + grant_id + "' AND allowed AND state='failed' "
+                    "AND failure='海康接口错误 120002' AND next_attempt>now() RETURNING 'brought-forward';\n"
+                    "COMMIT;\nSELECT 'queue-checked';\n"
+                )
+                session.stdin.flush()
+                result = []
+                for line in session.stdout:
+                    if line.strip() == "queue-checked":
+                        break
+                    result.append(line.strip())
+                print(json.dumps({"normal_worker_retry_brought_forward": "brought-forward" in result}), flush=True)
 
             for group in groups["data"]:
                 if group.get("configDesc") == description:
                     print('{"approved_group_probe":"existing_group_found"}', flush=True)
-                    readback(str(group["id"]))
+                    if readback(str(group["id"])):
+                        requeue()
                     return
             doors = request("/device/acs/v1/doorList", {"deviceSerial": row["serial"]})
             door_rows = doors.get("data")
@@ -430,6 +449,7 @@ def inspect_failed_group(project, pilot_account):
                         print(json.dumps({"unverified_new_group_reverted": deleted.get("code") == 0}))
                         raise RuntimeError("The group readback did not match the one approved person and device.")
                     print(json.dumps({"group_readback_verified": True, "verified_target_shape": shape}))
+                    requeue()
                     return
                 if code != 120002:
                     return
