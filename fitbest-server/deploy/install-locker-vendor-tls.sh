@@ -233,7 +233,11 @@ def connect(conn, secret):
 for invalid in (None, "incorrect"):
     with socket.create_connection((host,port),timeout=5) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
         connect(conn, invalid)
-        kind, data = receive(stream)
+        try:
+            kind, data = receive(stream)
+        except (EOFError, ConnectionResetError):
+            # An EMQX listener may close a failed CONNECT without sending CONNACK.
+            continue
         assert kind == 32 and data[1] in (4,5)
 with socket.create_connection((host,port),timeout=4) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
     connect(conn,password)
