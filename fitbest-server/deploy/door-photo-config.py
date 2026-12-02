@@ -105,6 +105,60 @@ def diagnose(project):
     print(json.dumps({"revision": revision, "delivery": json.loads(evidence) if evidence else None}))
 
 
+def check_vendor_contract(project):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import urllib.parse
+    import urllib.request
+
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    entries = json.loads(output("docker", "inspect", "--format", "{{json .Config.Env}}", server))
+    runtime = dict(line.split("=", 1) for line in entries if "=" in line)
+    sql = "SELECT encode(credentials,'hex') FROM door_access_application WHERE id=1 AND enabled"
+    sealed = bytes.fromhex(output(
+        "docker", "exec", postgres, "sh", "-c",
+        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+        "door-photo", sql,
+    ).decode().strip())
+    app = json.loads(AESGCM(base64.b64decode(runtime["FITBEST_HIKIOT_CONFIG_KEY"]))
+        .decrypt(sealed[:12], sealed[12:], None))
+    if not app["internal"]:
+        raise RuntimeError("The vendor probe requires the scoped internal application.")
+    base = "https://open-api.hikiot.com"
+    auth = urllib.request.Request(
+        base + "/auth/exchangeAppToken", data=json.dumps({k: app[k] for k in ("appKey", "appSecret")}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(auth, timeout=8) as response:
+        token_reply = json.load(response)
+    if token_reply.get("code") != 0:
+        print(json.dumps({"exchange_code": token_reply.get("code")}))
+        return
+    headers = {
+        "Content-Type": "application/json",
+        "App-Access-Token": token_reply["data"]["appAccessToken"],
+        "User-Access-Token": app["developerToken"],
+    }
+    app_key = serialization.load_der_private_key(base64.b64decode(app["appSecret"]), password=None)
+    numbers = app_key.private_numbers()
+    width = (app_key.key_size + 7) // 8
+    for name, params in (("missing_app_no", {"page": 1, "size": 20}),
+                         ("document_example", {"appNo": "__UNI__E32B021", "page": 1, "size": 20})):
+        query = urllib.parse.urlencode(sorted(params.items()))
+        if app["encrypted"]:
+            message = urllib.parse.quote_plus(query).encode()
+            if len(message) > width - 11:
+                raise RuntimeError("Vendor probe request exceeded one encryption block.")
+            padded = b"\x00\x01" + b"\xff" * (width - len(message) - 3) + b"\x00" + message
+            block = pow(int.from_bytes(padded, "big"), numbers.d, numbers.public_numbers.n).to_bytes(width, "big")
+            query = urllib.parse.urlencode({"querySecret": base64.b64encode(block).decode()})
+        request = urllib.request.Request(base + "/issue/v1/authorityConfig/page?" + query, headers=headers)
+        with urllib.request.urlopen(request, timeout=8) as response:
+            result = json.load(response)
+        print(json.dumps({"probe": name, "code": result.get("code"), "returned_count": result.get("count")}))
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -168,6 +222,8 @@ try:
         probe(Path(sys.argv[2]), sys.argv[3])
     elif operation == "diagnose":
         diagnose(sys.argv[3])
+    elif operation == "vendor_contract":
+        check_vendor_contract(sys.argv[3])
     elif operation in {"prepare", "verify"}:
         check(operation, json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))
     else:
