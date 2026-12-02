@@ -63,12 +63,15 @@ jobs:
             [[ $PILOT_ACCOUNT =~ ^[A-Za-z0-9_.-]{1,64}$ ]]
             pilot_args=("$PILOT_ACCOUNT")
           fi
+          remote_status=0
           ssh -i "$work/key" -p "$deploy_port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$work/known_hosts" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" \
-            python3 - "$remote_operation" "$DEPLOY_PATH" "$DEPLOY_PROJECT" "${pilot_args[@]}" < "$script" > "$work/probe.json"
+            python3 - "$remote_operation" "$DEPLOY_PATH" "$DEPLOY_PROJECT" "${pilot_args[@]}" < "$script" > "$work/probe.json" || remote_status=$?
           if [[ $remote_operation != probe ]]; then
             cat "$work/probe.json"
+            exit "$remote_status"
           else
+            [[ $remote_status == 0 ]]
             python3 "$script" "$OPERATION" "$work/probe.json"
           fi
       - name: Upload sealed Actions secret payload

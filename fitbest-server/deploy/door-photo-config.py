@@ -370,9 +370,30 @@ def inspect_failed_group(project, pilot_account):
             if groups.get("code") != 0 or not isinstance(groups.get("data"), list) or groups.get("count", 51) > 50:
                 print(json.dumps({"approved_group_probe": "existing_group_check_failed", "code": groups.get("code")}))
                 return
-            if any(group.get("configDesc") == description for group in groups["data"]):
-                print('{"approved_group_probe":"existing_group_found"}')
-                return
+
+            def readback(group):
+                reply = request("/issue/v1/authorityConfig/detail", {"id": group})
+                detail = reply.get("data")
+                devices = detail.get("deviceResponseVOList", []) if isinstance(detail, dict) else []
+                people = detail.get("personResponseVOList", []) if isinstance(detail, dict) else []
+                door_nums = row["door_numbers"] or []
+                expected = {row["serial"], *[row["serial"] + "-" + str(n) for n in door_nums]}
+                serial_matches = len(devices) == 1 and devices[0].get("deviceSerial") in expected
+                person_matches = len(people) == 1 and row["person"] in (people[0].get("personNo"), people[0].get("subjectNo"))
+                print(json.dumps({
+                    "vendor_detail_code": reply.get("code"),
+                    "detail_fields": list(detail) if isinstance(detail, dict) else [],
+                    "device_count": len(devices), "device_fields": list(devices[0]) if len(devices) == 1 else [],
+                    "person_count": len(people), "person_fields": list(people[0]) if len(people) == 1 else [],
+                    "serial_matches": serial_matches, "person_matches": person_matches,
+                }), flush=True)
+                return serial_matches and person_matches
+
+            for group in groups["data"]:
+                if group.get("configDesc") == description:
+                    print('{"approved_group_probe":"existing_group_found"}', flush=True)
+                    readback(str(group["id"]))
+                    return
             doors = request("/device/acs/v1/doorList", {"deviceSerial": row["serial"]})
             door_rows = doors.get("data")
             if doors.get("code") != 0 or not isinstance(door_rows, list) or len(door_rows) != 1:
@@ -404,12 +425,7 @@ def inspect_failed_group(project, pilot_account):
                     group = str(result.get("data", ""))
                     if not group.isdigit():
                         raise RuntimeError("The vendor returned an unrecognized permission group identifier.")
-                    detail = request("/issue/v1/authorityConfig/detail", {"id": group}).get("data")
-                    devices = detail.get("deviceResponseVOList", []) if isinstance(detail, dict) else []
-                    people = detail.get("personResponseVOList", []) if isinstance(detail, dict) else []
-                    scoped = (len(devices) == 1 and devices[0].get("deviceSerial") in {row["serial"], candidates[1][1]}
-                              and len(people) == 1 and people[0].get("personNo") == row["person"])
-                    if not scoped:
+                    if not readback(group):
                         deleted = request("/issue/v1/authorityConfig/delete", {"id": group})
                         print(json.dumps({"unverified_new_group_reverted": deleted.get("code") == 0}))
                         raise RuntimeError("The group readback did not match the one approved person and device.")
