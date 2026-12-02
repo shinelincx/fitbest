@@ -796,6 +796,46 @@ def recheck_released_pilot(project, pilot_account):
     print(json.dumps(json.loads(result)))
 
 
+def pilot_readiness(project, pilot_account):
+    postgres = container(project, "postgres")
+    sql = """
+        SELECT json_build_object(
+            'store_active', s.status='active',
+            'expected_timezone', s.timezone='Asia/Shanghai',
+            'pinned_door_count', (SELECT count(*) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled),
+            'store_booking_open', EXISTS(SELECT 1 FROM store_reservation_rules rr WHERE rr.gym_id=s.id AND rr.enabled),
+            'verified_phone', EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=u.id AND i.type='phone' AND i.verified_at IS NOT NULL),
+            'member_face_ready', f.state='approved' AND f.consent_at IS NOT NULL
+                AND (m.remote_face_key IS NOT NULL OR (f.photo IS NOT NULL AND f.photo_until>now())),
+            'member_bound_nfc', c.state='approved' AND c.card_no IS NOT NULL
+                AND EXISTS(SELECT 1 FROM door_access_card_claims cc WHERE cc.org_id=s.org_id AND cc.user_id=u.id AND cc.card_no=c.card_no),
+            'approved_nfc_in_org', EXISTS(SELECT 1 FROM door_access_requests x WHERE x.org_id=s.org_id
+                AND x.user_id=u.id AND x.kind='card' AND x.state='approved' AND x.card_no IS NOT NULL),
+            'approved_nfc_without_org', EXISTS(SELECT 1 FROM door_access_requests x WHERE x.org_id IS NULL
+                AND x.user_id=u.id AND x.kind='card' AND x.state='approved' AND x.card_no IS NOT NULL),
+            'ordinary_pilot_grant', (SELECT json_build_object('allowed',g.allowed,'state',g.state,'has_group',g.remote_group IS NOT NULL)
+                FROM door_access_grants g WHERE g.user_id=u.id AND g.gym_id=s.id AND g.device_id=d.id AND g.reservation_id IS NULL),
+            'other_active_target_grants', (SELECT count(*) FROM door_access_grants g
+                WHERE g.user_id=u.id AND g.gym_id=s.id AND (g.allowed OR g.effective_allowed)
+                  AND (g.device_id IS DISTINCT FROM d.id OR g.reservation_id IS NOT NULL)),
+            'future_pilot_bookings', (SELECT count(*) FROM store_reservations b
+                WHERE b.user_id=u.id AND b.state<>'cancelled' AND b.ends_at>now())
+        )
+        FROM users u CROSS JOIN gyms s JOIN door_access_devices d ON d.gym_id=s.id AND d.org_id=s.org_id
+        JOIN door_access_teams t ON t.org_id=s.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+        LEFT JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id
+        LEFT JOIN door_access_requests f ON f.id=m.face_id LEFT JOIN door_access_requests c ON c.id=m.card_id
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active'
+          AND s.name='厦门' AND d.name='厦门运动馆' AND d.enabled AND d.managed;
+    """
+    result = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account, input=sql.encode()).decode().splitlines()
+    if len(result) != 1:
+        raise RuntimeError("Could not match exactly one pilot identity and terminal.")
+    print(json.dumps(json.loads(result[0])))
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -871,6 +911,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "pilot_readiness":
+        pilot_readiness(sys.argv[3], sys.argv[4])
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
