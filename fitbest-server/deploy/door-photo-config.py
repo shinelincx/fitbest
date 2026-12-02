@@ -862,7 +862,7 @@ def pilot_readiness(project, pilot_account, deploy_path):
     pulling = False
     for proc in Path("/proc").glob("[0-9]*/cmdline"):
         try:
-            if pull_script in proc.read_bytes().split(b"\\0"):
+            if pull_script in proc.read_bytes().split(bytes(1)):
                 pulling = True
                 break
         except OSError:
