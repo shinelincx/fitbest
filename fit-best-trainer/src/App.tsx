@@ -58,7 +58,7 @@ export default function App() {
             <Route path="/profile" element={<Profile />} />
             <Route path="/profile/edit" element={<AccountPage><EditProfile /></AccountPage>} />
             <Route path="/profile/body-measurements/:id?" element={<AccountPage><BodyMeasurements /></AccountPage>} />
-            <Route path="/profile/door-access" element={supportsDoorAccess ? <AccountPage><DoorAccess /></AccountPage> : <Navigate to="/profile" replace />} />
+            <Route path="/profile/door-access/:section?" element={supportsDoorAccess ? <AccountPage><DoorAccess /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/store-reservations" element={supportsDoorAccess ? <AccountPage requireLogin><StoreReservations /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/store-lockers" element={supportsDoorAccess ? <AccountPage requireLogin><StoreLockers /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/goals" element={<AccountPage><EditProfile goals /></AccountPage>} />
@@ -73,7 +73,7 @@ export default function App() {
             <Route path="/profile/install" element={isNative ? <Navigate to="/profile/settings" replace /> : <Install />} />
             <Route
               path="/profile/identities"
-              element={isNative ? <Navigate to="/profile/settings" replace /> : <AccountPage><Identities /></AccountPage>}
+              element={isNative && !supportsDoorAccess ? <Navigate to="/profile/settings" replace /> : <AccountPage requireLogin><Identities /></AccountPage>}
             />
             <Route path="/profile/notifications" element={<Notifications />} />
             <Route path="/profile/data" element={<Data />} />

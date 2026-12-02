@@ -18,14 +18,29 @@ const native = Capacitor.isNativePlatform()
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.trim() ||
   (native ? 'https://cloud.thinkfiter.com/fit-best/api/v1' : '/fit-best/api/v1')
 
+async function nativeMultipart(form: FormData) {
+  return Promise.all(Array.from(form.entries(), async ([key, part]) => {
+    if (typeof part === 'string') return { key, type: 'string', value: part }
+    const value = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result).split(',')[1])
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(part)
+    })
+    return { key, type: 'base64File', value, fileName: part.name, contentType: part.type || 'application/octet-stream' }
+  }))
+}
+
 async function fetchApi(url: string, options: RequestInit): Promise<Response> {
-  if (!native || options.body instanceof FormData) return fetch(url, options)
+  if (!native || (options.body instanceof FormData && Capacitor.getPlatform() !== 'android')) return fetch(url, options)
   options.signal?.throwIfAborted()
+  const form = options.body instanceof FormData ? options.body : null
   const response = await CapacitorHttp.request({
     url,
     method: options.method,
-    headers: options.headers as Record<string, string>,
-    data: typeof options.body === 'string' ? JSON.parse(options.body) : undefined,
+    headers: { ...options.headers as Record<string, string>, ...(form && { 'Content-Type': 'multipart/form-data' }) },
+    ...(form && { dataType: 'formData' }),
+    data: form ? await nativeMultipart(form) : typeof options.body === 'string' ? JSON.parse(options.body) : undefined,
     connectTimeout: 10_000,
     readTimeout: 10_000,
   })

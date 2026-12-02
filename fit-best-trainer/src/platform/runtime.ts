@@ -2,7 +2,7 @@ import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
 
 export const isNative = Capacitor.isNativePlatform()
-export const supportsDoorAccess = !isNative && import.meta.env.VITE_BUILD !== 'hd'
+export const supportsDoorAccess = (!isNative || Capacitor.getPlatform() === 'android') && import.meta.env.VITE_BUILD !== 'hd'
 export const isAndroid = Capacitor.getPlatform() === 'android'
 export const NATIVE_BACKGROUND_EVENT = 'fitbest:native-background'
 export const NATIVE_FOREGROUND_EVENT = 'fitbest:native-foreground'

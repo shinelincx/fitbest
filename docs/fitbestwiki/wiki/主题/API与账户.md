@@ -1,6 +1,6 @@
 ---
 type: topic
-updated: 2026-12-01
+updated: 2026-12-02
 sources:
   - "[[raw/S01-系统设计方案]]"
   - "[[raw/S02-服务端与契约]]"
@@ -183,3 +183,8 @@ Issue #11 后续确认由独立 H5 自动出码，FitBest 手机端扫码并确�
 **已实现。** V20.4 为删除键增加验收标记，单条删除和批量清空均保护验收训练的客户端编号与服务端记录编号。普通备份解析排除标记数据，个人纪录、周报和连续训练复用普通统计集合。手机、后台筛选及验收 CSV 使用精确秒数和米数。门店及机构查询按验收记录所属门店校验。PostgreSQL 与 Redis 隔离测试已复现旧版恢复返回 200 和门店漏查，修复后验证两种编号恢复均返回 410、所属门店可查、其他门店不可查；手机备份回归和两个 Web 端的 TypeScript 检查通过。 [Issue #12](https://github.com/shinelincx/fitbest/issues/12)
 
 **生产补强已通过。** 2026-11-30（太平洋时间）发布提交 29d7d27 和 V20.4。新版使用正式 OSS 及两个隔离训练账号复验三类媒体发布下架、60 秒及 100 米的单条记录、挑战计分、补传去重和删除后的备份恢复拒绝。验收写入已关闭，临时账号和样片已清理，生产服务状态为 UP。Windows 本地 Firefox 的既有器械门店表单测试在基线及修复后单独重跑均可复现失败，发布 CI 的 17 项后台浏览器测试通过。 [[raw/S06-构建与部署#2026-11-30 · Issue 12 数据隔离补强生产复验]] · [验收运行](https://github.com/shinelincx/fitbest/actions/runs/46426102401)
+
+### 体测完整生日（待服务端支持）
+现有个人资料仅支持出生年份。已请求服务端支持按 YYYY-MM-DD 保存、回显完整生日，并在 CM 绑定响应中返回同一日期；历史账号缺少月日时保留缺项。接口与真机联调待验收。[服务端工单 #16](https://github.com/shinelincx/fitbest/issues/16) · [CM 接入 #14](https://github.com/shinelincx/fitbest/issues/14)
+
+2026-12-02 复核：远端 main 已支持个人资料完整生日编辑与保存，CM 绑定从用户档案读取生日。生产 OpenAPI 的 UpdateMeBody 和 CM Binding 均有 birthDate。此前仅支持年份的判断适用于旧本地版本。真机保存后重新扫码待验。[线上契约](https://cloud.thinkfiter.com/v3/api-docs)
