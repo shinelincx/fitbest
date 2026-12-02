@@ -1050,12 +1050,12 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
             if (detail.get("code") != 0 or owned.get("timePlanName") != name or owned.get("isDefault") != 0
                 or not matches_window(owned.get("timePlanHolidayGroupVO"))):
                 raise RuntimeError("The specific plan could not be verified as the original rehearsal resource.")
-            removed = request("/time/v1/plan/del", {"id": plan_id})
+            removed = request("/time/v1/plan/del", {"id": int(plan_id)}, "POST")
             print(json.dumps({"pilot_plan_removed": removed.get("code")==0, "vendor_code": removed.get("code")}))
             if removed.get("code") != 0:
                 return
         if holidays:
-            removed = request("/time/v1/plan/holiday/group/del", {"id": holiday_id})
+            removed = request("/time/v1/plan/holiday/group/del", {"id": int(holiday_id)}, "POST")
             print(json.dumps({"pilot_holiday_removed": removed.get("code")==0, "vendor_code": removed.get("code")}))
         return
     if not repair and plans is not None and len(plans) == 1:
