@@ -365,6 +365,7 @@ def vendor_receipt(project, pilot_account):
         if valid_shape:
             recent = Counter()
             log_files = 0
+            photo_downloads = []
             ticket_request = (expected_path + "?" + url.query).encode()
             for path in Path("/var/log/nginx").glob("*access*.log"):
                 try:
@@ -377,9 +378,14 @@ def vendor_receipt(project, pilot_account):
                             found = re.search(rb'"(GET|HEAD) [^"]* HTTP/[0-9.]+" ([0-9]{3}) ', line)
                             if found:
                                 recent[(found[1] + b" " + found[2]).decode()] += 1
+                                if found[1] == b"GET":
+                                    metadata = re.search(rb'\[([0-9]{2}/[A-Za-z]{3}/[0-9]{4}:[\d:]+ [+-]\d{4})\] "GET [^"]+" \d{3} (\d+)', line)
+                                    if metadata:
+                                        photo_downloads.append({"time": metadata[1].decode(), "bytes": int(metadata[2])})
                 except OSError:
                     continue
-            print(json.dumps({"readable_nginx_access_logs": log_files, "exact_ticket_request_counts": recent}))
+            print(json.dumps({"readable_nginx_access_logs": log_files, "exact_ticket_request_counts": recent,
+                              "matching_downloads": photo_downloads[-10:]}))
             try:
                 with urllib.request.urlopen(urllib.request.Request(url.geturl()), timeout=8) as response:
                     photo_http = response.status
@@ -390,6 +396,11 @@ def vendor_receipt(project, pilot_account):
                                       "photo_content_type_is_jpeg": response.headers.get_content_type() == "image/jpeg"}))
             except urllib.error.HTTPError as error:
                 photo_http = error.code
+            if photo_http == 200 and not delivery["face_active"] and not delivery["other_effective_face"]:
+                result = request("/team/v1/person/faceDetect", {"image": url.geturl()}, "POST")
+                score = (result["data"] or {}).get("totalQuality") if isinstance(result.get("data"), dict) else None
+                print(json.dumps({"vendor_face_check_code": result.get("code"),
+                                  "face_meets_vendor_reference_score": score >= 0.6 if isinstance(score, (int, float)) else None}))
         print(json.dumps({
             "remote_face_photo_ref_matches": valid_shape,
             "remote_face_ticket_expired": valid_shape and int(ticket[0][:10]) <= time.time(),
