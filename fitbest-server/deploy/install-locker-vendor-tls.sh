@@ -40,6 +40,18 @@ api_pid=$(docker inspect --format '{{.State.Pid}}' "${api[0]}")
 [[ $api_pid =~ ^[1-9][0-9]*$ ]]
 docker inspect "${api[0]}" --format '{{with index .NetworkSettings.Networks "fitbest-net"}}{{.IPAddress}}{{end}}' |
   grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+mapfile -t postgres < <(docker ps -q --filter "label=com.docker.compose.project=$project" +  --filter label=com.docker.compose.service=postgres)
+[[ ${#postgres[@]} == 1 ]]
+inactive=$(docker exec -i "${postgres[0]}" sh -c +  'exec psql -X -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT NOT EXISTS (SELECT 1 FROM locker_cabinets WHERE enabled OR verified)
+   AND NOT EXISTS (SELECT 1 FROM locker_uses WHERE ended_at IS NULL);
+SQL
+)
+if [[ $inactive != t ]]; then
+  echo 'Withheld the protocol switch because an existing cabinet or active use depends on the current wiring.' >&2
+  exit 1
+fi
+echo 'Verified that switching the application protocol will not interrupt an existing enabled cabinet or active storage use.'
 
 work=$(mktemp -d)
 changed=false
