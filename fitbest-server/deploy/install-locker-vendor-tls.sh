@@ -5,6 +5,8 @@ umask 077
 path=$1 project=$2
 [[ $path =~ ^/[a-zA-Z0-9_./-]+$ && $path != *..* && $path != / ]]
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+exec 9>/run/fitbest-sh002-monitor.lock
+flock -n 9
 pilot=/etc/emqx/fitbest-sh002-pilot
 state=/etc/emqx/fitbest-sh002-monitor
 conf=$(readlink -f /etc/emqx/emqx.conf)
@@ -36,8 +38,6 @@ subnet=${network[0]} gateway=${network[1]}
 mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$project" \
   --filter label=com.docker.compose.service=fitbest-server)
 [[ ${#api[@]} == 1 ]]
-api_pid=$(docker inspect --format '{{.State.Pid}}' "${api[0]}")
-[[ $api_pid =~ ^[1-9][0-9]*$ ]]
 docker inspect "${api[0]}" --format '{{with index .NetworkSettings.Networks "fitbest-net"}}{{.IPAddress}}{{end}}' |
   grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
 mapfile -t postgres < <(docker ps -q --filter "label=com.docker.compose.project=$project" +  --filter label=com.docker.compose.service=postgres)
@@ -177,6 +177,10 @@ for _ in $(seq 1 15); do
 done
 bound=$(ss -Hln -t "( sport = :$port )" | awk '{print $4}')
 [[ $bound == "$gateway:$port" ]]
+mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$project" +  --filter label=com.docker.compose.service=fitbest-server)
+[[ ${#api[@]} == 1 ]]
+api_pid=$(docker inspect --format '{{.State.Pid}}' "${api[0]}")
+[[ $api_pid =~ ^[1-9][0-9]*$ ]]
 nsenter -t "$api_pid" -n python3 - "$state" "$gateway" "$port" "$user" <<'PY'
 import json
 from pathlib import Path

@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: fitbest-${{ github.ref }}
+  group: ${{ inputs.phase == 'prepare' && 'fitbest-locker-native-prepare' || format('fitbest-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
   locker:
