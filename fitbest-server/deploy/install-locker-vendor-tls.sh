@@ -40,9 +40,9 @@ mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$proj
 [[ ${#api[@]} == 1 ]]
 docker inspect "${api[0]}" --format '{{with index .NetworkSettings.Networks "fitbest-net"}}{{.IPAddress}}{{end}}' |
   grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
-mapfile -t postgres < <(docker ps -q --filter "label=com.docker.compose.project=$project" +  --filter label=com.docker.compose.service=postgres)
+mapfile -t postgres < <(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=postgres)
 [[ ${#postgres[@]} == 1 ]]
-inactive=$(docker exec -i "${postgres[0]}" sh -c +  'exec psql -X -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+inactive=$(docker exec -i "${postgres[0]}" sh -c 'exec psql -X -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 SELECT NOT EXISTS (SELECT 1 FROM locker_cabinets WHERE enabled OR verified)
    AND NOT EXISTS (SELECT 1 FROM locker_uses WHERE ended_at IS NULL);
 SQL
@@ -177,7 +177,7 @@ for _ in $(seq 1 15); do
 done
 bound=$(ss -Hln -t "( sport = :$port )" | awk '{print $4}')
 [[ $bound == "$gateway:$port" ]]
-mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$project" +  --filter label=com.docker.compose.service=fitbest-server)
+mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=fitbest-server)
 [[ ${#api[@]} == 1 ]]
 api_pid=$(docker inspect --format '{{.State.Pid}}' "${api[0]}")
 [[ $api_pid =~ ^[1-9][0-9]*$ ]]
