@@ -970,6 +970,7 @@ def run_reservation_pilot(project, pilot_account, operation):
 
 def pilot_plan_diagnosis(project, pilot_account, operation):
     import re
+    from time import sleep
     from uuid import UUID
     repair = operation == "pilot_plan_repair"
 
@@ -1001,7 +1002,12 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
     row = json.loads(rows[0])
     name = "FB-R-" + UUID(bytes=hashlib.md5("|".join(row[key] for key in ("team", "opens", "ends")).encode()).digest(), version=3).hex[:20]
     print(json.dumps({"team_face_registered": row["has_face"], "team_card_registered": row["has_card"]}))
-    request = vendor_client(application_credentials(server, postgres))
+    vendor_request = vendor_client(application_credentials(server, postgres))
+
+    def request(*args, **kwargs):
+        if operation == "pilot_plan_cleanup":
+            sleep(2)
+        return vendor_request(*args, **kwargs)
 
     def matches_window(holiday):
         if not isinstance(holiday, dict):
