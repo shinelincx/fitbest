@@ -994,7 +994,9 @@ def pilot_hardware_receipt(project, pilot_account):
     postgres = container(project, "postgres")
     server = container(project, "fitbest-server")
     sql = """
-        SELECT json_build_object('person',m.remote_person,'serial',d.serial,
+        SELECT json_build_object('person',m.remote_person,'serial',d.serial,'plan',g.reservation_plan_id,
+            'photo_path','/api/v1/door-access/photo/' || m.face_id::text,
+            'card',(SELECT c.card_no FROM door_access_requests c WHERE c.id=m.card_id AND c.user_id=u.id AND c.org_id=s.org_id),
             'door',d.serial || '-' || (SELECT min(p.door_no)::text FROM door_access_points p
                                       WHERE p.device_id=d.id AND p.enabled HAVING count(*)=1),
             'issue_batch',(SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text
@@ -1047,14 +1049,30 @@ def pilot_hardware_receipt(project, pilot_account):
                    for item in batch_rows if item.get("personNo")==row["person"]
                    and item.get("deviceSerial") in (row["serial"], row["door"])]
         print(json.dumps({"receipt_for": kind, "vendor_code": batch.get("code"),
-                          "returned_count": len(batch_rows), "matches": matches}))
+                          "returned_count": len(batch_rows), "matches": matches,
+                          "batch_row_shape": [{"type": item.get("dataType"), "operation": item.get("operateType"),
+                            "status": item.get("sendStatus"), "has_person": bool(item.get("personNo")),
+                            "device_exact": item.get("deviceSerial") in (row["serial"], row["door"])}
+                            for item in batch_rows[:5]]}))
     permissions = read("/issue/v1/personDevice/page", {"personNos": [row["person"]],
                        "deviceSerials": [row["serial"], row["door"]], "page": 1, "size": 20}, "POST")
     current = permissions.get("data")
     current = current if isinstance(current, list) else []
-    summary = [{key: (item.get(key) or {}).get("infoStatus") for key in ("userVO", "faceVO", "cardVO")}
-               for item in current if item.get("personNo")==row["person"]
-               and item.get("deviceSerial") in (row["serial"], row["door"])]
+    summary = []
+    for item in current:
+        if item.get("personNo")!=row["person"] or item.get("deviceSerial") not in (row["serial"], row["door"]):
+            continue
+        face = item.get("faceVO") or {}
+        card = item.get("cardVO") or {}
+        doors = [door for door in (item.get("doorVOList") or []) if door.get("resourceSerial")==row["door"]]
+        summary.append({**{key: (item.get(key) or {}).get("infoStatus") for key in ("userVO", "faceVO", "cardVO")},
+                        "face_photo_path_matches": bool(row["photo_path"]) and row["photo_path"]+"?" in str(face.get("dataTypeDetail")),
+                        "card_detail_type": type(card.get("dataTypeDetail")).__name__,
+                        "card_exact_match": bool(row["card"]) and str(card.get("dataTypeDetail"))==str(row["card"]),
+                        "exact_door_count": len(doors),
+                        "door_field_names": sorted(doors[0]) if len(doors)==1 else [],
+                        "door_plan_matches": len(doors)==1 and bool(row["plan"])
+                            and str(doors[0].get("timePlanId"))==str(row["plan"])})
     print(json.dumps({"permission_readback_code": permissions.get("code"), "exact_target_credential_status": summary}))
     events = read("/issue/v1/event/person/page", {"deviceSerial": row["door"], "personNos": [row["person"]],
                   "startDate": "2026-12-02 19:26:00", "endDate": row["end_query"], "accessTypes": [2, 4],
