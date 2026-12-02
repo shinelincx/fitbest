@@ -14,7 +14,11 @@ KEY = "FITBEST_DOOR_ACCESS_PHOTO_KEY"
 ORIGIN = "FITBEST_DOOR_ACCESS_PUBLIC_ORIGIN"
 EXPECTED_ORIGIN = "https://cloud.thinkfiter.com"
 EXPECTED_REVISION = "8fa7afb61c1c69a43f61985082a4c049ab9ec399"
-RESERVATION_PILOT_RELEASES = {"6a5607b4cf946c2c6623d6b3cf7566c8af897fd1", "dfc0e39e92422dc05a0e5498b5c4df58e94049ee"}
+RESERVATION_PILOT_RELEASES = {
+    "6a5607b4cf946c2c6623d6b3cf7566c8af897fd1",
+    "dfc0e39e92422dc05a0e5498b5c4df58e94049ee",
+    "2b980d6a832102f0599ba0da38e5b009d362031d",
+}
 
 
 def output(*command, **options):
@@ -798,6 +802,10 @@ def recheck_released_pilot(project, pilot_account):
 
 
 def pilot_readiness(project, pilot_account):
+    server = container(project, "fitbest-server")
+    revision = output(
+        "docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', server
+    ).decode().strip()
     postgres = container(project, "postgres")
     sql = """
         SELECT json_build_object(
@@ -834,7 +842,10 @@ def pilot_readiness(project, pilot_account):
         "door-pilot", pilot_account, input=sql.encode()).decode().splitlines()
     if len(result) != 1:
         raise RuntimeError("Could not match exactly one pilot identity and terminal.")
-    print(json.dumps(json.loads(result[0])))
+    evidence = json.loads(result[0])
+    evidence["runtime_contains_rehearsal_release"] = revision in RESERVATION_PILOT_RELEASES
+    evidence["runtime_contains_time_plan_fix"] = revision == "2b980d6a832102f0599ba0da38e5b009d362031d"
+    print(json.dumps(evidence))
 
 
 def run_reservation_pilot(project, pilot_account, operation):
