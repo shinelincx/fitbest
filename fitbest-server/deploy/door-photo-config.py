@@ -998,6 +998,9 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
             'opens',to_char(b.opens_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD"T"HH24:MI'),
             'ends',to_char(b.ends_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD"T"HH24:MI'),
             'has_card',m.remote_card_key IS NOT NULL,'has_face',m.remote_face_key IS NOT NULL,
+            'grant',g.id,'plan',g.reservation_plan_id,'person',m.remote_person,
+            'door',d.serial || '-' || (SELECT min(p.door_no)::text FROM door_access_points p
+                                      WHERE p.device_id=d.id AND p.enabled HAVING count(*)=1),
             'can_prepare',b.state='confirmed' AND b.opens_at>now()+interval '2 minutes'
                 AND g.allowed AND g.remote_group IS NULL AND g.batch_no IS NULL
                 AND g.state='failed' AND g.failure='海康接口错误 400014',
@@ -1019,10 +1022,11 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
     row = json.loads(rows[0])
     name = "FB-R-" + UUID(bytes=hashlib.md5("|".join(row[key] for key in ("team", "opens", "ends")).encode()).digest(), version=3).hex[:20]
     print(json.dumps({"team_face_registered": row["has_face"], "team_card_registered": row["has_card"]}))
-    vendor_request = vendor_client(application_credentials(server, postgres))
+    application = application_credentials(server, postgres)
+    vendor_request = vendor_client(application)
 
     def request(*args, **kwargs):
-        if operation == "pilot_plan_cleanup":
+        if operation in {"pilot_plan_cleanup", "pilot_plan_diagnosis"}:
             sleep(2)
         return vendor_request(*args, **kwargs)
 
@@ -1095,7 +1099,23 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
                                          for day in weekdays if isinstance(day, dict)] if isinstance(weekdays, list) else None,
                 "holiday_group_kind": type(group).__name__,
                 "holiday_days_count": len(group["holidayList"]) if isinstance(group, dict) and isinstance(group.get("holidayList"), list) else None,
+                "holiday_window_matches": matches_window(group),
             }))
+    if operation == "pilot_plan_diagnosis":
+        groups = request("/issue/v1/authorityConfig/page", {"page": 1, "size": 50, "appNo": application["appNo"]})
+        data = groups.get("data")
+        matched = [g for g in data if g.get("configName") == "FB" + row["grant"].replace("-", "")[:16]
+                   and g.get("configDesc") == "Fitbest " + row["grant"]] if isinstance(data, list) else []
+        print(json.dumps({"group_list_code": groups.get("code"), "matching_groups_on_first_page": len(matched)}))
+        if len(matched) == 1:
+            reply = request("/issue/v1/authorityConfig/detail", {"id": matched[0]["id"]})
+            details = reply.get("data") or {}
+            people = details.get("personResponseVOList") or []
+            devices = details.get("deviceResponseVOList") or []
+            print(json.dumps({"group_detail_code": reply.get("code"),
+                              "group_plan_matches": str(details.get("timePlanId")) == str(row["plan"]),
+                              "group_person_matches": len(people) == 1 and row["person"] in (people[0].get("personNo"), people[0].get("subjectNo")),
+                              "group_door_matches": len(devices) == 1 and bool(row["door"]) and devices[0].get("deviceSerial") == row["door"]}))
     if not repair or not row["can_prepare"] or not row["has_face"] or not row["has_card"]:
         return
     if plans != [] or holidays is None or len(holidays) != 1:
