@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ifitbest.server.common.auth.JwtCodec;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
 import com.ifitbest.server.common.error.BizException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -27,11 +28,13 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @EnabledIfEnvironmentVariable(named = "FITBEST_SYNC_PG_URL", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "FITBEST_FEEDBACK_REDIS_URL", matches = ".+")
 class LockerPostgresTest {
@@ -85,6 +88,22 @@ class LockerPostgresTest {
         var boxes=db.queryForList("SELECT id FROM locker_compartments WHERE cabinet_id=? ORDER BY lock_no",UUID.class,cabinet);
         box=boxes.get(0); second=boxes.get(1);
         observed(true,false);
+    }
+
+    @AfterEach
+    void clearFixtures() {
+        db.update("DELETE FROM locker_operations WHERE use_id IN (SELECT id FROM locker_uses WHERE gym_id=?)", gym);
+        db.update("DELETE FROM locker_uses WHERE gym_id=?", gym);
+        db.update("DELETE FROM locker_compartments WHERE cabinet_id IN (SELECT id FROM locker_cabinets WHERE gym_id=?)", gym);
+        db.update("DELETE FROM locker_cabinets WHERE gym_id=?", gym);
+        db.update("DELETE FROM store_reservations WHERE gym_id=?", gym);
+        db.update("DELETE FROM store_reservation_rules WHERE gym_id=?", gym);
+        db.update("DELETE FROM door_access_devices WHERE id=?", entrance);
+        db.update("DELETE FROM door_access_teams WHERE org_id=?", org);
+        db.update("DELETE FROM admin_users WHERE id=?", actor);
+        db.update("DELETE FROM users WHERE id IN (?,?)", user, other);
+        db.update("DELETE FROM gyms WHERE id=?", gym);
+        db.update("DELETE FROM orgs WHERE id=?", org);
     }
 
     private UUID booking(UUID owner) {
