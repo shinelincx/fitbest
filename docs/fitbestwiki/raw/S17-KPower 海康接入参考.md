@@ -79,3 +79,4 @@
 ## 2026-12-01 · 生产团队用户凭据复验
 
 - 13:08 UTC，曾停用的 `FITBEST` 团队使用原编号提交启用。Fitbest 提示海康接口错误 `400019`，页面仍显示已停用。官方错误码将 `400019` 定义为 `UserAccessToken` 无效。随后在海康调试台用 `best` 已有的请求头按原部门查询一条成员记录，返回 `code=0` 和与 Fitbest 相同的 `teamNo`。留存状态和匹配结果。 [海康公共错误码](https://open.hikiot.com/documents/detail/11?docId=1823649026990485552) · [查询部门下成员](https://open.hikiot.com/documents/detail/11?docId=1852175434050195640)
+- 生产页面中的待输入值具有 `at-` 前缀，团队仍停用。公开文档的响应示例将 `at-` 用作 `appAccessToken`，将 `ut-` 用作 `userAccessToken`。仅记录类型前缀。 [获取应用访问凭证](https://open.hikiot.com/documents/detail/11?docId=2065339819361644625) · [获取用户访问凭证](https://open.hikiot.com/documents/detail/11?docId=1825505918251511813)
