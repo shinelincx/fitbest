@@ -312,10 +312,14 @@ def retry_existing_face(project):
 
 
 def vendor_receipt(project, pilot_account):
+    import re
+
     server = container(project, "fitbest-server")
     postgres = container(project, "postgres")
     sql = """
-        SELECT json_build_object('person', m.remote_person, 'serial', d.serial, 'batch', g.batch_no,
+        SELECT json_build_object('person', m.remote_person, 'serial', d.serial, 'batch', COALESCE(g.batch_no,
+            (SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text AND a.user_id=g.user_id
+             AND a.category='delivery' AND a.outcome='syncing' ORDER BY a.created_at DESC LIMIT 1)),
             'state', g.state, 'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id,false),
             'failure_code', substring(g.failure from '[0-9]{6}'),
             'door_no',(SELECT CASE WHEN count(*)=1 THEN min(p.door_no) END
@@ -349,9 +353,20 @@ def vendor_receipt(project, pilot_account):
         serial = row.get("deviceSerial")
         if serial not in {door_serial, delivery["serial"]}:
             continue
+        reasons = {}
+        for key in ("failReason", "failedReason", "failureReason", "errorMsg", "errorMessage",
+                    "sendFailedReason", "remark", "reason", "resultMsg", "errorCode", "sendErrorCode"):
+            if row.get(key):
+                text = str(row[key])
+                for value in (delivery["person"], delivery["serial"], pilot_account):
+                    if value:
+                        text = re.sub(re.escape(value), "", text, flags=re.IGNORECASE)
+                reasons[key] = text if re.fullmatch(r"-?[0-9]{1,12}", text) else re.sub(r"[^\u4e00-\u9fff ，。！？（）]", "", text)[:100]
         found.append({
             "door_qualified": serial == door_serial, "data_type": row.get("dataType"),
             "operation": row.get("operateType"), "send_status": row.get("sendStatus"),
+            "reason_fields": [key for key in row if re.search("reason|error|msg", key, re.IGNORECASE)],
+            "reasons": reasons,
         })
     print(json.dumps({"vendor_receipt_code": reply.get("code"), "matched_rows": found}))
 
