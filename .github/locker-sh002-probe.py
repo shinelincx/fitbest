@@ -54,20 +54,37 @@ def broker_output(*args):
     return command.stdout.splitlines()
 
 
-for attempt in range(3):
+METRICS = ("packets.connect.received", "packets.connack.sent", "packets.connack.auth_error",
+           "packets.subscribe.received", "packets.subscribe.auth_error", "authorization.deny")
+
+
+def read_metrics():
+    result = {}
+    for line in broker_output("broker", "metrics"):
+        key, _, value = line.partition(":")
+        if key.strip() in METRICS and value.strip().isdigit():
+            result[key.strip()] = int(value)
+    return result
+
+
+def cabinet_sessions():
+    return sum("username=fitbest-sh002-cabinet," in line for line in broker_output("clients", "list"))
+
+
+baseline = read_metrics()
+peak_sessions = 0
+deadline = time.monotonic() + 55
+print("Observing SH002 sessions and subscriptions for up to 55 seconds.", flush=True)
+while time.monotonic() < deadline:
     if any(line.startswith(REQUEST_TOPIC + " -> ") for line in broker_output("topics", "show", REQUEST_TOPIC)):
         break
-    time.sleep(2)
+    peak_sessions = max(peak_sessions, cabinet_sessions())
+    time.sleep(3)
 else:
-    clients = broker_output("clients", "list")
-    cabinet = sum("username=fitbest-sh002-cabinet," in line for line in clients)
-    print("Native broker visible clients:", sum(line.startswith("Client(") for line in clients))
-    print("Visible SH002 cabinet sessions:", cabinet)
-    stats = broker_output("metrics")
-    for line in stats:
-        name = line.split(":", 1)[0].strip()
-        if name in {"packets.connect.received", "packets.connack.auth_error", "authorization.denied", "authentication.failure"}:
-            print(line)
+    print("Peak visible SH002 cabinet sessions:", peak_sessions, flush=True)
+    for name, value in read_metrics().items():
+        if name in baseline:
+            print("Broker-wide delta", name, value - baseline[name], flush=True)
     raise SystemExit("Cabinet subscription not observed. No query sent.")
 
 print("Cabinet subscription observed for SH002.", flush=True)
