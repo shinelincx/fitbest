@@ -122,18 +122,13 @@ def diagnose(project):
         sleep(8)
     print(json.dumps({
         "revision": revision, "delivery": json.loads(evidence) if evidence else None,
+        "verified_app_number_saved": application_credentials(server, postgres).get("appNo") == "__UNI__E32B021",
         "image_cache_bytes": before, "bytes_added_in_sample": cached_bytes() - before,
     }))
 
 
-def check_vendor_contract(project):
-    from cryptography.hazmat.primitives import serialization
+def application_credentials(server, postgres):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    import urllib.parse
-    import urllib.request
-
-    server = container(project, "fitbest-server")
-    postgres = container(project, "postgres")
     entries = json.loads(output("docker", "inspect", "--format", "{{json .Config.Env}}", server))
     runtime = dict(line.split("=", 1) for line in entries if "=" in line)
     sql = "SELECT encode(credentials,'hex') FROM door_access_application WHERE id=1 AND enabled"
@@ -142,8 +137,18 @@ def check_vendor_contract(project):
         'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
         "door-photo", sql,
     ).decode().strip())
-    app = json.loads(AESGCM(base64.b64decode(runtime["FITBEST_HIKIOT_CONFIG_KEY"]))
+    return json.loads(AESGCM(base64.b64decode(runtime["FITBEST_HIKIOT_CONFIG_KEY"]))
         .decrypt(sealed[:12], sealed[12:], None))
+
+
+def check_vendor_contract(project):
+    from cryptography.hazmat.primitives import serialization
+    import urllib.parse
+    import urllib.request
+
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    app = application_credentials(server, postgres)
     if not app["internal"]:
         raise RuntimeError("The vendor probe requires the scoped internal application.")
     base = "https://open-api.hikiot.com"
