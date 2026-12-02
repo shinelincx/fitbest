@@ -1001,7 +1001,7 @@ def run_reservation_pilot(project, pilot_account, operation):
                 FROM target JOIN door_access_grants g ON g.user_id=target.account_id AND g.device_id=target.device_id
                 WHERE (SELECT available FROM worker) AND (SELECT count(*) FROM target)=1 AND g.reservation_id=b.id
                     AND b.user_id=target.account_id AND b.gym_id=target.gym_id AND b.device_id=target.device_id
-                    AND b.starts_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
+                    AND b.starts_at='2026-12-02 20:24:00+08'::timestamptz AND b.ends_at='2026-12-02 20:36:00+08'::timestamptz
                     AND b.opens_at>now() AND b.entered_at IS NULL AND b.state='confirmed' AND g.state<>'active'
                 RETURNING b.id
             ), revoked AS (
@@ -1102,7 +1102,7 @@ def pilot_hardware_receipt(project, pilot_account):
         JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
         JOIN door_access_grants g ON g.reservation_id=b.id
         WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
-          AND b.starts_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
+          AND b.starts_at='2026-12-02 20:24:00+08'::timestamptz AND b.ends_at='2026-12-02 20:36:00+08'::timestamptz
           AND NOT EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=s.id AND r.enabled);
     """
     rows = output("docker", "exec", "-i", postgres, "sh", "-c",
@@ -1228,7 +1228,7 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
         JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
         JOIN door_access_grants g ON g.reservation_id=b.id
         WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
-          AND b.starts_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
+          AND b.starts_at='2026-12-02 20:24:00+08'::timestamptz AND b.ends_at='2026-12-02 20:36:00+08'::timestamptz
           AND NOT EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=s.id AND r.enabled)
     """
     rows = output("docker", "exec", "-i", postgres, "sh", "-c",
@@ -1298,7 +1298,7 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
                   AND (g.attempted_at IS NULL OR g.attempted_at<now()-interval '30 seconds')
                   AND g.next_attempt>now()+interval '5 seconds'
                   AND b.state='confirmed' AND b.entered_at IS NULL
-                  AND b.opens_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
+                  AND b.opens_at='2026-12-02 20:24:00+08'::timestamptz AND b.ends_at='2026-12-02 20:36:00+08'::timestamptz
                   AND b.opens_at>now()+interval '1 minute'
                   AND NOT EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=b.gym_id AND r.enabled)
                 RETURNING g.id
