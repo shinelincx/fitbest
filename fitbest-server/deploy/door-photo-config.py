@@ -387,6 +387,9 @@ def vendor_receipt(project, pilot_account):
                 result["faces_on_terminal"] = matched[0]["numOfFace"]
         print(json.dumps(result))
     expected_door = delivery["serial"] + "-" + str(delivery["door_no"])
+    credential = request("/team/v1/person/listIdentifications", {"personNo": delivery["person"]})
+    face_rows = [row for row in (credential.get("data") or [])
+                 if str(row.get("type")) == "3" and str(row.get("id")) == delivery["remote_face_key"]]
     summary = request("/issue/v1/personDevice/page", {"personNos": [delivery["person"]],
                       "deviceSerials": [delivery["serial"], expected_door], "page": 1, "size": 20}, "POST")
     rows = summary.get("data")
@@ -394,7 +397,15 @@ def vendor_receipt(project, pilot_account):
     for item in rows if isinstance(rows, list) else []:
         if item.get("personNo") != delivery["person"] or item.get("deviceSerial") not in (delivery["serial"], expected_door):
             continue
-        current.append({key: (item.get(key) or {}).get("infoStatus") for key in ("userVO", "faceVO", "cardVO")})
+        face = item.get("faceVO") or {}
+        detail = face.get("dataTypeDetail")
+        photo_link = face_rows[0].get("content") if len(face_rows) == 1 else None
+        current.append({**{key: (item.get(key) or {}).get("infoStatus") for key in ("userVO", "faceVO", "cardVO")},
+                        "has_face_detail": bool(detail), "has_expected_door": any(door.get("resourceSerial") == expected_door
+                            for door in item.get("doorVOList") or []),
+                        "face_detail_exact_link": bool(photo_link) and detail == photo_link,
+                        "face_detail_contains_link": bool(photo_link) and photo_link in str(detail),
+                        "face_detail_has_approved_path": "/api/v1/door-access/photo/" + str(delivery["photo_request"]) in str(detail)})
     print(json.dumps({"current_permission_status_code": summary.get("code"), "matching_permissions": current}))
     for scoped_person, qualified in ((True, True), (True, False), (False, True), (False, False)):
         device_filter = {"deviceSerial": expected_door} if qualified else {"deviceSerials": [delivery["serial"]]}
@@ -420,9 +431,6 @@ def vendor_receipt(project, pilot_account):
         print(json.dumps({"person_filtered_access_query": scoped_person, "door_qualified_query": qualified,
                           "vendor_code": events.get("code"), "returned_count": len(rows) if isinstance(rows, list) else None,
                           "face_success_events": proof}))
-    credential = request("/team/v1/person/listIdentifications", {"personNo": delivery["person"]})
-    face_rows = [row for row in (credential.get("data") or [])
-                 if str(row.get("type")) == "3" and str(row.get("id")) == delivery["remote_face_key"]]
     if len(face_rows) == 1:
         url = urllib.parse.urlsplit(face_rows[0].get("content", ""))
         expected_path = "/api/v1/door-access/photo/" + str(delivery["photo_request"])
