@@ -101,3 +101,4 @@ if data_first and len(data_first) == 1:
 if url_first and len(url_first) == 1:
     second = query("URL page 1","/record/list?pageNO=1&pageSize=1",{})
     print("URL next page differs:",second is not None and second != url_first)
+query("URL bounded history","/record/list?startTime=2026-12-01&endTime=2026-12-02&pageNO=0&pageSize=10",{})
