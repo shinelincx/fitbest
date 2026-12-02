@@ -19,6 +19,7 @@ RESERVATION_PILOT_RELEASES = {
     "dfc0e39e92422dc05a0e5498b5c4df58e94049ee",
     "2b980d6a832102f0599ba0da38e5b009d362031d",
     "c2152053c7977f0a2744858cad575be85485361d",
+    "75a2208f7356d6b22d120972fa099ddae2291852",
 }
 
 
@@ -814,6 +815,11 @@ def pilot_readiness(project, pilot_account):
             'expected_timezone', s.timezone='Asia/Shanghai',
             'pinned_door_count', (SELECT count(*) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled),
             'store_booking_open', EXISTS(SELECT 1 FROM store_reservation_rules rr WHERE rr.gym_id=s.id AND rr.enabled),
+            'existing_store_rule', (SELECT json_build_object('matches_tested_entrance',rr.device_id=d.id,
+                'days_ahead',rr.days_ahead,'cutoff_minutes',rr.cutoff_minutes,'early_minutes',rr.early_minutes,
+                'weekly_slot_count',jsonb_array_length(rr.weekly),'exception_count',jsonb_array_length(rr.exceptions))
+                FROM store_reservation_rules rr WHERE rr.gym_id=s.id),
+            'existing_device_acceptance', EXISTS(SELECT 1 FROM store_reservation_device_checks dc WHERE dc.device_id=d.id),
             'verified_phone', EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=u.id AND i.type='phone' AND i.verified_at IS NOT NULL),
             'member_face_ready', f.state='approved' AND f.consent_at IS NOT NULL
                 AND (m.remote_face_key IS NOT NULL OR (f.photo IS NOT NULL AND f.photo_until>now())),
@@ -846,8 +852,10 @@ def pilot_readiness(project, pilot_account):
     evidence = json.loads(result[0])
     evidence["runtime_contains_rehearsal_release"] = revision in RESERVATION_PILOT_RELEASES
     evidence["runtime_contains_time_plan_fix"] = revision in {
-        "2b980d6a832102f0599ba0da38e5b009d362031d", "c2152053c7977f0a2744858cad575be85485361d"
+        "2b980d6a832102f0599ba0da38e5b009d362031d", "c2152053c7977f0a2744858cad575be85485361d",
+        "75a2208f7356d6b22d120972fa099ddae2291852"
     }
+    evidence["runtime_contains_receipt_and_mobile_feedback_fix"] = revision == "75a2208f7356d6b22d120972fa099ddae2291852"
     evidence["runtime_revision"] = revision
     print(json.dumps(evidence))
 
