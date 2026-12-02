@@ -149,10 +149,12 @@ def query(path, argument="{}"):
             pass
     print("Correlated reply for GET", path, "with {}" if argument else "with empty data",
           "code:", code if type(code) is int else "(not an integer)", "data type:", type(data).__name__, flush=True)
+    if path == "/cabinet/get/state" and (type(data) is int or isinstance(data, str) and data in ("0", "1", "2")):
+        print("Reported cabinet state code:", data)
     if isinstance(data, list):
         summarize(path, data)
     if code != 0:
-        summarize_error(response.get("msg"), data)
+        summarize_error(response)
     return code == 0
 
 
@@ -201,13 +203,20 @@ def summarize(path, data):
         print("Rows with empty or null useUserId:", unassigned)
 
 
-def summarize_error(message, data):
-    if isinstance(message, str) and re.fullmatch(r"[\u4e00-\u9fff ，。？！：]{1,60}", message):
-        print("Device error message:", message)
-    safe_labels = ("timeout", "permission", "serial", "syntax", "null", "参数", "串口", "超时", "权限", "连接", "硬件", "锁控", "开关", "未配置", "服务", "失败", "异常", "空指针")
-    for label in safe_labels:
-        if any(isinstance(value, str) and label in value.lower() for value in (message, data)):
-            print("Device error indicator:", label)
+def summarize_error(response):
+    for field in ("msg", "message", "data", "error"):
+        if field not in response:
+            continue
+        value = response[field]
+        if isinstance(value, str):
+            if re.search(r"password|token|cookie|authorization|bearer|密钥|口令|密码", value, flags=re.I):
+                print("Error field", field, "(redacted)")
+                continue
+            message = " ".join(value.split())
+            message = re.sub(r"\b[0-9A-Za-z_-]{16,}\b|\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b", "[redacted]", message)
+            print("Error field", field, ":", message[:130] if message else "(empty)")
+        else:
+            print("Error field", field, "type:", type(value).__name__)
 
 
 box_ok = query("/box/list")
