@@ -18,6 +18,7 @@ RESERVATION_PILOT_RELEASES = {
     "6a5607b4cf946c2c6623d6b3cf7566c8af897fd1",
     "dfc0e39e92422dc05a0e5498b5c4df58e94049ee",
     "2b980d6a832102f0599ba0da38e5b009d362031d",
+    "c2152053c7977f0a2744858cad575be85485361d",
 }
 
 
@@ -844,7 +845,10 @@ def pilot_readiness(project, pilot_account):
         raise RuntimeError("Could not match exactly one pilot identity and terminal.")
     evidence = json.loads(result[0])
     evidence["runtime_contains_rehearsal_release"] = revision in RESERVATION_PILOT_RELEASES
-    evidence["runtime_contains_time_plan_fix"] = revision == "2b980d6a832102f0599ba0da38e5b009d362031d"
+    evidence["runtime_contains_time_plan_fix"] = revision in {
+        "2b980d6a832102f0599ba0da38e5b009d362031d", "c2152053c7977f0a2744858cad575be85485361d"
+    }
+    evidence["runtime_revision"] = revision
     print(json.dumps(evidence))
 
 
