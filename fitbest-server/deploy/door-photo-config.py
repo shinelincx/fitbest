@@ -949,6 +949,42 @@ def run_reservation_pilot(project, pilot_account, operation):
     print(json.dumps(rows[0]))
 
 
+def pilot_plan_diagnosis(project, pilot_account):
+    import re
+    from uuid import UUID
+
+    postgres = container(project, "postgres")
+    server = container(project, "fitbest-server")
+    sql = """
+        SELECT json_build_object('team',d.auth_team_no,
+            'opens',to_char(b.opens_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD"T"HH24:MI'),
+            'ends',to_char(b.ends_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD"T"HH24:MI'),
+            'has_card',m.remote_card_key IS NOT NULL,'has_face',m.remote_face_key IS NOT NULL)
+        FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
+        JOIN door_access_devices d ON d.id=b.device_id AND d.gym_id=s.id AND d.org_id=s.org_id
+        JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
+          AND b.starts_at='2026-12-02 16:36:00+08'::timestamptz
+          AND NOT EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=s.id AND r.enabled)
+    """
+    rows = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account, input=sql.encode()).decode().splitlines()
+    if len(rows) != 1:
+        raise RuntimeError("Could not match the one closed-store rehearsal.")
+    row = json.loads(rows[0])
+    name = "FB-R-" + UUID(bytes=hashlib.md5("|".join(row[key] for key in ("team", "opens", "ends")).encode()).digest(), version=3).hex[:20]
+    print(json.dumps({"team_face_registered": row["has_face"], "team_card_registered": row["has_card"]}))
+    request = vendor_client(application_credentials(server, postgres))
+    for path, key in (("/time/v1/plan/list", "timePlanName"), ("/time/v1/plan/holiday/group/list", "holidayGroupName")):
+        reply = request(path, {})
+        data = reply.get("data")
+        current = [d for d in data if d.get(key) == name] if isinstance(data, list) else []
+        msg = re.sub(r"[^\u4e00-\u9fff ，。！？（）]", "", str(reply.get("msg", "")))[:120]
+        print(json.dumps({"vendor_path": path, "vendor_code": reply.get("code"), "vendor_message": msg,
+                          "found_only_pilot_resource": len(current)==1, "data_kind": type(data).__name__}, ensure_ascii=False))
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -1028,6 +1064,8 @@ try:
         pilot_readiness(sys.argv[3], sys.argv[4])
     elif operation in {"pilot_revoke_ordinary", "pilot_create_booking", "pilot_booking_status"}:
         run_reservation_pilot(sys.argv[3], sys.argv[4], operation)
+    elif operation == "pilot_plan_diagnosis":
+        pilot_plan_diagnosis(sys.argv[3], sys.argv[4])
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
