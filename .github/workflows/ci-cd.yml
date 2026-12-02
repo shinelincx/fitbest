@@ -5,7 +5,7 @@ on:
       operation:
         required: true
         type: choice
-        options: [prepare, verify, diagnose, vendor_contract, retry_existing_face, vendor_device, inspect_failed_group]
+        options: [prepare, verify, diagnose, vendor_contract, retry_existing_face, vendor_device, inspect_failed_group, vendor_receipt]
       actions_key:
         type: string
       actions_key_id:
@@ -55,11 +55,11 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
           script=fitbest-server/deploy/door-photo-config.py
           remote_operation=probe
-          if [[ $OPERATION == diagnose || $OPERATION == vendor_contract || $OPERATION == retry_existing_face || $OPERATION == vendor_device || $OPERATION == inspect_failed_group ]]; then
+          if [[ $OPERATION == diagnose || $OPERATION == vendor_contract || $OPERATION == retry_existing_face || $OPERATION == vendor_device || $OPERATION == inspect_failed_group || $OPERATION == vendor_receipt ]]; then
             remote_operation="$OPERATION"
           fi
           pilot_args=()
-          if [[ $remote_operation == inspect_failed_group ]]; then
+          if [[ $remote_operation == inspect_failed_group || $remote_operation == vendor_receipt ]]; then
             [[ $PILOT_ACCOUNT =~ ^[A-Za-z0-9_.-]{1,64}$ ]]
             pilot_args=("$PILOT_ACCOUNT")
           fi

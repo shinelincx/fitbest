@@ -311,6 +311,51 @@ def retry_existing_face(project):
     print(json.dumps(json.loads(result)))
 
 
+def vendor_receipt(project, pilot_account):
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    sql = """
+        SELECT json_build_object('person', m.remote_person, 'serial', d.serial, 'batch', g.batch_no,
+            'state', g.state, 'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id,false),
+            'failure_code', substring(g.failure from '[0-9]{6}'),
+            'door_no',(SELECT CASE WHEN count(*)=1 THEN min(p.door_no) END
+                FROM door_access_points p WHERE p.device_id=d.id AND p.enabled))
+        FROM door_access_grants g JOIN users u ON u.id=g.user_id JOIN gyms s ON s.id=g.gym_id
+        JOIN door_access_devices d ON d.gym_id=s.id AND d.serial=g.remote_device
+        JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
+          AND g.reservation_id IS NULL AND g.allowed;
+    """
+    result = output(
+        "docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account, input=sql.encode(),
+    ).decode().splitlines()
+    if len(result) != 1:
+        print(json.dumps({"matched_pilot_deliveries": len(result)}))
+        return
+    delivery = json.loads(result[0])
+    print(json.dumps({key: delivery[key] for key in ("state", "face_active", "failure_code")}))
+    if not delivery["batch"]:
+        return
+    request = vendor_client(application_credentials(server, postgres))
+    reply = request("/issue/v1/issuedJob/batchDetailPage", {"batchNo": delivery["batch"], "page": 1, "size": 50}, "POST")
+    rows = reply.get("data")
+    door_serial = delivery["serial"] + "-" + str(delivery["door_no"])
+    found = []
+    for row in rows if isinstance(rows, list) else []:
+        if row.get("personNo") != delivery["person"]:
+            continue
+        serial = row.get("deviceSerial")
+        if serial not in {door_serial, delivery["serial"]}:
+            continue
+        found.append({
+            "door_qualified": serial == door_serial, "data_type": row.get("dataType"),
+            "operation": row.get("operateType"), "send_status": row.get("sendStatus"),
+        })
+    print(json.dumps({"vendor_receipt_code": reply.get("code"), "matched_rows": found}))
+
+
 def inspect_failed_group(project, pilot_account):
     import re
     from uuid import UUID
@@ -526,6 +571,8 @@ try:
         check_vendor_contract(sys.argv[3])
     elif operation == "vendor_device":
         device_diagnosis(sys.argv[3])
+    elif operation == "vendor_receipt":
+        vendor_receipt(sys.argv[3], sys.argv[4])
     elif operation == "inspect_failed_group":
         inspect_failed_group(sys.argv[3], sys.argv[4])
     elif operation == "retry_existing_face":
