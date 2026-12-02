@@ -143,6 +143,19 @@ def check_vendor_contract(project):
     app_key = serialization.load_der_private_key(base64.b64decode(app["appSecret"]), password=None)
     numbers = app_key.private_numbers()
     width = (app_key.key_size + 7) // 8
+    team_sql = """
+        SELECT DISTINCT t.auth_team_no FROM door_access_teams t
+        JOIN gyms g ON g.org_id=t.org_id
+        JOIN door_access_devices d ON d.gym_id=g.id AND d.auth_team_no=t.auth_team_no
+        WHERE t.enabled AND g.name='厦门' AND d.name='厦门运动馆'
+    """
+    teams = output(
+        "docker", "exec", postgres, "sh", "-c",
+        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+        "door-photo", team_sql,
+    ).decode().splitlines()
+    if len(teams) != 1:
+        raise RuntimeError("Could not identify the one authorized pilot team.")
     for name, params in (("missing_app_no", {"page": 1, "size": 20}),
                          ("document_example", {"appNo": "__UNI__E32B021", "page": 1, "size": 20})):
         query = urllib.parse.urlencode(sorted(params.items()))
@@ -156,7 +169,17 @@ def check_vendor_contract(project):
         request = urllib.request.Request(base + "/issue/v1/authorityConfig/page?" + query, headers=headers)
         with urllib.request.urlopen(request, timeout=8) as response:
             result = json.load(response)
-        print(json.dumps({"probe": name, "code": result.get("code"), "returned_count": result.get("count")}))
+        rows = result.get("data")
+        if result.get("code") == 0 and isinstance(rows, str) and app["encrypted"]:
+            from cryptography.hazmat.primitives.asymmetric import padding
+            encoded = base64.b64decode(rows)
+            decoded = b"".join(app_key.decrypt(encoded[i:i+width], padding.PKCS1v15()) for i in range(0, len(encoded), width))
+            rows = json.loads(urllib.parse.unquote_plus(decoded.decode()))
+        matching_team = isinstance(rows, list) and bool(rows) and all(row.get("teamNo") == teams[0] for row in rows)
+        print(json.dumps({
+            "probe": name, "code": result.get("code"), "returned_count": result.get("count"),
+            "returned_rows_belong_to_pilot_team": matching_team,
+        }))
 
 
 def sealed_payload(value):
