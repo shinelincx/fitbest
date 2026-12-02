@@ -23,6 +23,14 @@ cp fitbest-server/deploy/pull-ghcr-images.py "$work/"
 archive="$DEPLOY_PATH/.fitbest-upload-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.tar"
 ssh_options=(-i "$work/key" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o "UserKnownHostsFile=$work/known_hosts")
 target="$DEPLOY_USER@$DEPLOY_HOST"
+if [[ ${FITBEST_LOCKER_BROKER_ENABLED:-} == true ]]; then
+  ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" < fitbest-server/deploy/install-locker-emqx.sh
+fi
 tar -C "$work" -cf - .env docker-compose.yml docker-compose.release.yml docker-compose.registry.yml pull-ghcr-images.py |
   ssh "${ssh_options[@]}" "$target" "umask 077; mkdir -p '$DEPLOY_PATH'; cat > '$archive'"
 ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$archive" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_IMAGE_NAMESPACE" "$FITBEST_RELEASE_TAG" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$FITBEST_SERVER_DIGEST" "$FITBEST_WEB_DIGEST" < fitbest-server/deploy/github-actions-remote.sh
+
+if [[ -n ${FITBEST_LOCKER_PILOT_GYM_CODE:-} ]]; then
+  [[ $FITBEST_LOCKER_PILOT_GYM_CODE =~ ^[A-Za-z0-9_-]{1,24}$ ]]
+  ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_LOCKER_PILOT_GYM_CODE"     < fitbest-server/deploy/verify-locker-production.sh
+fi

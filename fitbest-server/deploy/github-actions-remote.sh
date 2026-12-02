@@ -14,6 +14,10 @@ if [[ ! -L $path/.fitbest-current && -f $path/.env ]] && ! cmp -s "$path/.env" "
   exit 1
 fi
 
+locker_env="$path/.fitbest-locker-broker/app.env"
+if [[ -r $locker_env ]]; then
+  cat "$locker_env" >> "$release/.env"
+fi
 export FITBEST_IMAGE_NAMESPACE="$namespace" FITBEST_RELEASE_TAG="$tag"
 # --env-file supplies interpolation values, while the service env_file needs the release path.
 export FITBEST_RUNTIME_ENV_FILE="$release/.env"

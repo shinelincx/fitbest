@@ -164,6 +164,8 @@ jobs:
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
       DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
       FITBEST_PRODUCTION_ENV: ${{ secrets.FITBEST_PRODUCTION_ENV }}
+      FITBEST_LOCKER_BROKER_ENABLED: ${{ vars.FITBEST_LOCKER_BROKER_ENABLED }}
+      FITBEST_LOCKER_PILOT_GYM_CODE: ${{ vars.FITBEST_LOCKER_PILOT_GYM_CODE }}
       FITBEST_IMAGE_NAMESPACE: ghcr.io/${{ github.repository }}
       FITBEST_RELEASE_TAG: sha-${{ github.sha }}
       FITBEST_SERVER_DIGEST: ${{ needs.publish.outputs.server_digest }}

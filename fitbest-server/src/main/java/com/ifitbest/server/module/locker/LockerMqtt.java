@@ -1,10 +1,14 @@
 package com.ifitbest.server.module.locker;
 
+import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -14,6 +18,9 @@ import java.util.concurrent.TimeUnit;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManagerFactory;
 import org.eclipse.paho.mqttv5.client.IMqttMessageListener;
 import org.eclipse.paho.mqttv5.client.MqttAsyncClient;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptions;
@@ -30,6 +37,7 @@ final class LockerMqtt implements LockerGateway {
     private final String uri;
     private final String username;
     private final String password;
+    private final SSLSocketFactory brokerTrust;
     private final String requestTopic;
     private final String replyTopic;
     private final String instance = UUID.randomUUID().toString();
@@ -40,6 +48,7 @@ final class LockerMqtt implements LockerGateway {
                @Value("${FITBEST_LOCKER_MQTT_URI:}") String uri,
                @Value("${FITBEST_LOCKER_MQTT_USERNAME:}") String username,
                @Value("${FITBEST_LOCKER_MQTT_PASSWORD:}") String password,
+               @Value("${FITBEST_LOCKER_MQTT_CA_BASE64:}") String caBase64,
                @Value("${FITBEST_LOCKER_MQTT_REQUEST_TOPIC:}") String requestTopic,
                @Value("${FITBEST_LOCKER_MQTT_REPLY_TOPIC:}") String replyTopic,
                @Value("${FITBEST_LOCKER_MQTT_ALLOW_LOCAL_PLAINTEXT:false}") boolean allowLocalPlaintext) {
@@ -47,6 +56,7 @@ final class LockerMqtt implements LockerGateway {
         this.uri = uri;
         this.username = username;
         this.password = password;
+        this.brokerTrust = caBase64.isBlank() ? null : trust(caBase64);
         this.requestTopic = requestTopic.isBlank() ? "fitbest/lockers/{device}/request" : requestTopic;
         String replyPattern = replyTopic.isBlank() ? "fitbest/lockers/reply/{instance}/{device}" : replyTopic;
         this.replyTopic = replyPattern.replace("{instance}", instance);
@@ -62,6 +72,23 @@ final class LockerMqtt implements LockerGateway {
                     || this.replyTopic.indexOf("{device}") != this.replyTopic.lastIndexOf("{device}")) {
                 throw new IllegalArgumentException("Invalid locker MQTT topic templates");
             }
+        }
+    }
+
+    private static SSLSocketFactory trust(String encodedCa) {
+        try {
+            var bytes = new ByteArrayInputStream(Base64.getDecoder().decode(encodedCa));
+            var cert = CertificateFactory.getInstance("X.509").generateCertificate(bytes);
+            var store = KeyStore.getInstance(KeyStore.getDefaultType());
+            store.load(null, null);
+            store.setCertificateEntry("fitbest-locker-broker", cert);
+            var managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            managers.init(store);
+            var tls = SSLContext.getInstance("TLS");
+            tls.init(null, managers.getTrustManagers(), null);
+            return tls.getSocketFactory();
+        } catch (Exception invalid) {
+            throw new IllegalArgumentException("Invalid locker MQTT CA certificate", invalid);
         }
     }
 
@@ -115,6 +142,7 @@ final class LockerMqtt implements LockerGateway {
             MqttConnectionOptions options = new MqttConnectionOptions();
             options.setCleanStart(true);
             options.setHttpsHostnameVerificationEnabled(true);
+            if (brokerTrust != null) options.setSocketFactory(brokerTrust);
             options.setSessionExpiryInterval(0L);
             options.setConnectionTimeout(3);
             if (!username.isBlank()) options.setUserName(username);
