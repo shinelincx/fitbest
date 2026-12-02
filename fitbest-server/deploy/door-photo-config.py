@@ -384,6 +384,29 @@ def vendor_receipt(project, pilot_account):
             if len(matched) == 1 and type(matched[0].get("numOfFace")) is int:
                 result["faces_on_terminal"] = matched[0]["numOfFace"]
         print(json.dumps(result))
+    expected_door = delivery["serial"] + "-" + str(delivery["door_no"])
+    for scoped_person in (True, False):
+        filters = {"deviceSerials": [delivery["serial"]], "authResults": [1], "accessTypes": [2],
+                   "startDate": "2026-12-02 15:46:00", "endDate": "2026-12-02 15:50:00", "page": 1, "size": 20}
+        if scoped_person:
+            filters["personNos"] = [delivery["person"]]
+        try:
+            events = request("/issue/v1/event/person/page", filters, "POST")
+        except (TimeoutError, urllib.error.URLError):
+            print(json.dumps({"person_filtered_access_query": scoped_person, "response_unavailable": True}))
+            continue
+        rows = events.get("data")
+        candidates = [event for event in rows if event.get("deviceSerial") in (delivery["serial"], expected_door)
+                      and event.get("authResult") == 1 and event.get("accessType") == 2] if isinstance(rows, list) else []
+        proof = [{
+            "person_matches": event.get("personNo") == delivery["person"],
+            "person_number_present": bool(event.get("personNo")),
+            "has_event_id": bool(event.get("originId")),
+            "event_time": str(event.get("gmtCreate", ""))[:19] if re.match(r"^2026-12-02[ T]\d{2}:\d{2}:\d{2}$",
+                                                                     str(event.get("gmtCreate", ""))[:19]) else None,
+        } for event in candidates]
+        print(json.dumps({"person_filtered_access_query": scoped_person, "vendor_code": events.get("code"),
+                          "face_success_events": proof}))
     credential = request("/team/v1/person/listIdentifications", {"personNo": delivery["person"]})
     face_rows = [row for row in (credential.get("data") or [])
                  if str(row.get("type")) == "3" and str(row.get("id")) == delivery["remote_face_key"]]
