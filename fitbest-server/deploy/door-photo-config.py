@@ -313,6 +313,10 @@ def retry_existing_face(project):
 
 def vendor_receipt(project, pilot_account):
     import re
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
 
     server = container(project, "fitbest-server")
     postgres = container(project, "postgres")
@@ -321,6 +325,11 @@ def vendor_receipt(project, pilot_account):
             (SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text AND a.user_id=g.user_id
              AND a.category='delivery' AND a.outcome='syncing' ORDER BY a.created_at DESC LIMIT 1)),
             'state', g.state, 'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id,false),
+            'photo_request', m.face_id, 'remote_face_key', m.remote_face_key,
+            'other_effective_face', EXISTS(
+                SELECT 1 FROM door_access_grants active JOIN gyms active_gym ON active_gym.id=active.gym_id
+                WHERE active.user_id=g.user_id AND active_gym.org_id=s.org_id AND active.id<>g.id
+                   AND active.effective_allowed AND active.effective_face_id=m.face_id),
             'failure_code', substring(g.failure from '[0-9]{6}'),
             'door_no',(SELECT CASE WHEN count(*)=1 THEN min(p.door_no) END
                 FROM door_access_points p WHERE p.device_id=d.id AND p.enabled))
@@ -340,9 +349,31 @@ def vendor_receipt(project, pilot_account):
         return
     delivery = json.loads(result[0])
     print(json.dumps({key: delivery[key] for key in ("state", "face_active", "failure_code")}))
+    request = vendor_client(application_credentials(server, postgres))
+    credential = request("/team/v1/person/listIdentifications", {"personNo": delivery["person"]})
+    face_rows = [row for row in (credential.get("data") or [])
+                 if str(row.get("type")) == "3" and str(row.get("id")) == delivery["remote_face_key"]]
+    if len(face_rows) == 1:
+        url = urllib.parse.urlsplit(face_rows[0].get("content", ""))
+        expected_path = "/api/v1/door-access/photo/" + str(delivery["photo_request"])
+        ticket = urllib.parse.parse_qs(url.query).get("ticket", [])
+        valid_shape = (url.scheme == "https" and url.netloc == "cloud.thinkfiter.com" and url.path == expected_path
+                       and len(ticket) == 1 and bool(re.fullmatch(r"[0-9]{10}\.[A-Za-z0-9_-]{43}", ticket[0])))
+        photo_http = None
+        if valid_shape:
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url.geturl(), method="HEAD"), timeout=8) as response:
+                    photo_http = response.status
+            except urllib.error.HTTPError as error:
+                photo_http = error.code
+        print(json.dumps({
+            "remote_face_photo_ref_matches": valid_shape,
+            "remote_face_ticket_expired": valid_shape and int(ticket[0][:10]) <= time.time(),
+            "photo_head_http": photo_http,
+            "other_effective_face": delivery["other_effective_face"],
+        }))
     if not delivery["batch"]:
         return
-    request = vendor_client(application_credentials(server, postgres))
     reply = request("/issue/v1/issuedJob/batchDetailPage", {"batchNo": delivery["batch"], "page": 1, "size": 50}, "POST")
     rows = reply.get("data")
     door_serial = delivery["serial"] + "-" + str(delivery["door_no"])
