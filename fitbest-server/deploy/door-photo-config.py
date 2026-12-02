@@ -327,6 +327,7 @@ def vendor_receipt(project, pilot_account):
             (SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text AND a.user_id=g.user_id
              AND a.category='delivery' AND a.outcome='syncing' ORDER BY a.created_at DESC LIMIT 1)),
             'state', g.state, 'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id,false),
+            'job_number', replace(u.id::text,'-',''),
             'reservation_enabled', COALESCE((SELECT r.enabled FROM store_reservation_rules r WHERE r.gym_id=s.id),false),
             'reservation_device_accepted', EXISTS(SELECT 1 FROM store_reservation_device_checks c WHERE c.device_id=d.id),
             'photo_request', m.face_id, 'remote_face_key', m.remote_face_key,
@@ -360,6 +361,7 @@ def vendor_receipt(project, pilot_account):
         ("/device/v1/info", device_serial, "GET", "identity"),
         ("/device/direct/v1/acsStorage/count", device_serial, "GET", "capacity"),
         ("/device/direct/v1/userInfo/search", {**device_serial, "keyword": delivery["person"], "size": 2}, "POST", "person"),
+        ("/device/direct/v1/userInfo/search", {**device_serial, "keyword": delivery["job_number"][:30], "size": 2}, "POST", "job_number"),
     ):
         try:
             reply = request(path, payload, method, timeout=22)
@@ -378,16 +380,26 @@ def vendor_receipt(project, pilot_account):
                 if isinstance(values, dict):
                     result[name] = {key: values.get(key) for key in ("count", "maxNum")
                                     if type(values.get(key)) is int}
-        elif probe == "person" and isinstance(payload, list):
-            matched = [item for item in payload if item.get("employeeNo") == delivery["person"]]
+        elif probe in ("person", "job_number") and isinstance(payload, list):
+            matched = [item for item in payload if item.get("employeeNo") == delivery[probe]]
             result["matched_pilot_persons"] = len(matched)
             if len(matched) == 1 and type(matched[0].get("numOfFace")) is int:
                 result["faces_on_terminal"] = matched[0]["numOfFace"]
         print(json.dumps(result))
     expected_door = delivery["serial"] + "-" + str(delivery["door_no"])
-    for scoped_person in (True, False):
-        filters = {"deviceSerials": [delivery["serial"]], "authResults": [1], "accessTypes": [2],
-                   "startDate": "2026-12-02 15:46:00", "endDate": "2026-12-02 15:50:00", "page": 1, "size": 20}
+    summary = request("/issue/v1/personDevice/page", {"personNos": [delivery["person"]],
+                      "deviceSerials": [delivery["serial"], expected_door], "page": 1, "size": 20}, "POST")
+    rows = summary.get("data")
+    current = []
+    for item in rows if isinstance(rows, list) else []:
+        if item.get("personNo") != delivery["person"] or item.get("deviceSerial") not in (delivery["serial"], expected_door):
+            continue
+        current.append({key: (item.get(key) or {}).get("infoStatus") for key in ("userVO", "faceVO", "cardVO")})
+    print(json.dumps({"current_permission_status_code": summary.get("code"), "matching_permissions": current}))
+    for scoped_person, qualified in ((True, True), (True, False), (False, True), (False, False)):
+        device_filter = {"deviceSerial": expected_door} if qualified else {"deviceSerials": [delivery["serial"]]}
+        filters = {**device_filter, "startDate": "2026-12-02 15:40:00", "endDate": "2026-12-02 15:55:00",
+                   "page": 1, "size": 20}
         if scoped_person:
             filters["personNos"] = [delivery["person"]]
         try:
@@ -405,7 +417,8 @@ def vendor_receipt(project, pilot_account):
             "event_time": str(event.get("gmtCreate", ""))[:19] if re.match(r"^2026-12-02[ T]\d{2}:\d{2}:\d{2}$",
                                                                      str(event.get("gmtCreate", ""))[:19]) else None,
         } for event in candidates]
-        print(json.dumps({"person_filtered_access_query": scoped_person, "vendor_code": events.get("code"),
+        print(json.dumps({"person_filtered_access_query": scoped_person, "door_qualified_query": qualified,
+                          "vendor_code": events.get("code"), "returned_count": len(rows) if isinstance(rows, list) else None,
                           "face_success_events": proof}))
     credential = request("/team/v1/person/listIdentifications", {"personNo": delivery["person"]})
     face_rows = [row for row in (credential.get("data") or [])
