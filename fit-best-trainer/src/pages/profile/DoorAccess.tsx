@@ -85,7 +85,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
   }, [checkedPhoto])
   const [stream, setStream] = useState<MediaStream>()
   const [cameraBusy, setCameraBusy] = useState(false)
-  const [mirrorPreview, setMirrorPreview] = useState(false)
+  const [mirrorPreview, setMirrorPreview] = useState(true)
   const [cameraReady, setCameraReady] = useState(false)
   const infoDialog = useRef<HTMLDialogElement>(null)
   const deleteDialog = useRef<HTMLDialogElement>(null)
@@ -251,7 +251,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
                 <ScanFace size={54} strokeWidth={1.3} aria-hidden="true" className="text-primary" />
                 <p className="text-base font-semibold leading-6">{t('请正视相机，保持头部端正')}</p>
               </div>}
-              {(stream || photoUrl) && <button type="button" aria-pressed={mirrorPreview} onClick={() => setMirrorPreview(value => !value)} className="absolute bottom-2 right-2 min-h-11 rounded-full bg-black/70 px-4 text-sm text-white">{t(mirrorPreview ? '镜像预览：开' : '镜像预览：关')}</button>}
+              {(stream || photoUrl) && <button type="button" aria-pressed={mirrorPreview} onClick={() => setMirrorPreview(value => !value)} className="absolute top-2 right-2 min-h-11 rounded-full bg-black/70 px-4 text-sm text-white">{t(mirrorPreview ? '镜像预览：开' : '镜像预览：关')}</button>}
             </div>
             <div className="space-y-4 p-4">
               {checkedPhoto && <p role="status" className="flex items-center gap-2 text-base font-semibold"><CircleCheck size={18} className="text-primary" />{t('照片质量检查通过')}</p>}
@@ -282,7 +282,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
             </div>
           </>}
         </section>
-        {requests.some(entry => entry.kind === 'face' && entry.state === 'approved') && <div className="h-14"><div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-10 mx-auto w-[calc(100%-2.5rem)] max-w-[390px] rounded-lg border border-border bg-surface shadow-sm">
+        {requests.some(entry => entry.kind === 'face' && entry.state === 'approved') && <div className="rounded-lg border border-border bg-surface shadow-sm">
           <button type="button" className="flex min-h-12 w-full items-center justify-center gap-2 px-4 py-3 text-sm font-medium text-danger disabled:opacity-50"
             disabled={busy} onClick={() => deleteDialog.current?.showModal()}>
             <Trash2 size={17} aria-hidden="true" />{t('删除人脸')}
@@ -300,7 +300,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
               }}>{t('确认删除')}</button>
             </div>
           </dialog>
-        </div></div>}
+        </div>}
       </>}
       {item.path === 'status' && snapshot && <section className={panel} aria-label={t('申请记录')}>
         <div className="flex items-center justify-between gap-2">
