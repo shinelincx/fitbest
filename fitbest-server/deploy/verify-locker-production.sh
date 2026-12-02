@@ -49,8 +49,10 @@ for route in api/v1/me/lockers api/v1/admin/lockers/gyms/00000000-0000-0000-0000
   [[ $(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "http://127.0.0.1:$port/$route") == 401 ]]
 done
 for _ in $(seq 1 14); do
-  if docker exec "$broker" emqx ctl clients list |
-      grep -Ei 'fitbest-locker-[0-9a-f]{8}-[0-9a-f-]{27}' > /dev/null; then
+  # EMQX 5.8.9 can return 1 after printing a valid client listing.
+  clients=$(docker exec "$broker" emqx ctl clients list 2>/dev/null || true)
+  if grep -Ei 'Client[(]fitbest-locker-[0-9a-f]{8}-[0-9a-f-]{27}, username=fitbest-locker-app, .*subscriptions=[1-9][0-9]*, .*connected=true' \
+      <<< "$clients" > /dev/null; then
     echo 'Production Fitbest connected to EMQX using its application account.'
     exit 0
   fi
