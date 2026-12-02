@@ -27,5 +27,4 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
           target=(-i "$work/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o ConnectTimeout=15 -o "UserKnownHostsFile=$work/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST")
-          ssh "${target[@]}" python3 - < .github/locker-sh002-subscriptions.py
           ssh "${target[@]}" python3 - < .github/locker-sh002-probe.py
