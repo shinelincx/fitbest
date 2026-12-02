@@ -139,7 +139,15 @@ class DoorAccessSync {
         String batch = (String) grant.get("batch_no");
         String group = (String) grant.get("remote_group");
         if (batch != null) {
-            poll(id, grant, face, card, cloud.batch(site, batch, person));
+            var rows = cloud.batch(site, batch, person);
+            boolean withinWindow = withinIssueWindow(grant);
+            if (allowed && rows.isEmpty() && !withinWindow
+                && Objects.equals(grant.get("issued_revision"), grant.get("revision"))
+                && confirmedReservationInstallation(site, person, grant, member, face, card)) {
+                finish(id, true, face, card);
+                return;
+            }
+            poll(id, grant, face, card, rows, withinWindow);
             return;
         }
         if (person == null && !allowed) {
@@ -214,9 +222,10 @@ class DoorAccessSync {
         try {
             batch = cloud.issue(site);
         } catch (DoorAccessCloud.Failure e) {
-            if (e.code == 120524 && allowed && reservationId == null && face != null
-                && (card == null || card.equals(grant.get("effective_card_id")))
-                && recordedFaceInstalled(site, person, member, face)) {
+            if (e.code == 120524 && allowed && (reservationId == null
+                ? face != null && (card == null || card.equals(grant.get("effective_card_id")))
+                    && recordedFaceInstalled(site, person, member, face)
+                : confirmedReservationInstallation(site, person, grant, member, face, card))) {
                 finish(id, true, face, card);
                 return;
             }
@@ -229,13 +238,46 @@ class DoorAccessSync {
     }
 
     private boolean recordedFaceInstalled(DoorAccessCloud.Site site, String person, Map<String, Object> member, UUID face) {
+        String photo = recordedFaceUrl(site, person, member, face);
+        return photo != null && cloud.faceInstalled(site, person, photo);
+    }
+
+    private String recordedFaceUrl(DoorAccessCloud.Site site, String person, Map<String, Object> member, UUID face) {
         String key = (String) member.get("remote_face_key");
-        if (key == null || !face.equals(member.get("remote_face_id"))) return false;
+        if (key == null || !face.equals(member.get("remote_face_id"))) return null;
         return cloud.credentials(site, person).stream()
             .filter(row -> row.path("type").asInt() == 3 && key.equals(row.path("id").asText()))
             .map(row -> row.path("content").asText())
             .filter(photo -> photos.isShare(face, photo))
-            .anyMatch(photo -> cloud.faceInstalled(site, person, photo));
+            .findFirst().orElse(null);
+    }
+
+    private boolean confirmedReservationInstallation(DoorAccessCloud.Site site, String person, Map<String, Object> grant,
+                                                      Map<String, Object> member, UUID face, UUID card) {
+        String plan = (String) grant.get("reservation_plan_id");
+        if (grant.get("reservation_id") == null || grant.get("remote_group") == null || plan == null
+            || (face == null && card == null) || (face == null && grant.get("effective_face_id") != null)
+            || (card == null && grant.get("effective_card_id") != null)) return false;
+        try {
+            var installed = cloud.installedReservationPermission(site, person, plan);
+            if (installed == null) return false;
+            if (card != null) {
+                if (!card.equals(member.get("remote_card_id")) || member.get("remote_card_key") == null) return false;
+                var request = access.first("""
+                    SELECT card_no FROM door_access_requests WHERE id=? AND user_id=? AND org_id=? AND state='approved'
+                    """, card, grant.get("user_id"), site.orgId());
+                if (request == null || !installedCredential(installed.path("cardVO"), (String) request.get("card_no"))) return false;
+            }
+            return face == null || installedCredential(installed.path("faceVO"), recordedFaceUrl(site, person, member, face));
+        } catch (DoorAccessCloud.Failure | IllegalStateException e) {
+            return false;
+        }
+    }
+
+    private static boolean installedCredential(JsonNode credential, String expected) {
+        return expected != null && credential.path("infoStatus").asInt() == 2
+            && credential.path("isSending").isBoolean() && !credential.path("isSending").asBoolean()
+            && expected.equals(credential.path("dataTypeDetail").asText());
     }
 
     private boolean prepareReservationCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,
@@ -325,11 +367,15 @@ class DoorAccessSync {
             }).map(row -> DoorAccessCloud.requireNumericId(row.path("id"))).findFirst().orElse(null);
     }
 
-    private void poll(UUID id, Map<String, Object> grant, UUID face, UUID card, List<DoorAccessCloud.Result> rows) {
-        boolean outdated = !Objects.equals(grant.get("issued_revision"), grant.get("revision"));
+    private static boolean withinIssueWindow(Map<String, Object> grant) {
         Object time = grant.get("attempted_at");
         Instant attempted = time instanceof OffsetDateTime offset ? offset.toInstant() : ((Timestamp) time).toInstant();
-        boolean withinWindow = attempted.isAfter(Instant.now().minusSeconds(180));
+        return attempted.isAfter(Instant.now().minusSeconds(180));
+    }
+
+    private void poll(UUID id, Map<String, Object> grant, UUID face, UUID card, List<DoorAccessCloud.Result> rows,
+                      boolean withinWindow) {
+        boolean outdated = !Objects.equals(grant.get("issued_revision"), grant.get("revision"));
         boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
         boolean reservation = grant.get("reservation_id") != null;
         if ((!reservation || !allowed) && (rows.isEmpty() || rows.stream().anyMatch(r -> r.status() == 3)) && withinWindow) {

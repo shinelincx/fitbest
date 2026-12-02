@@ -224,9 +224,21 @@ class DoorAccessPostgresTest {
                 Map.of("approve", true)).getStatusCode().value()).isEqualTo(200);
             var root = "/api/v1/me/store-reservations";
             String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString())));
-            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
+            FAKE.rows.set(List.of(Map.of("personNo", "OTHER-PERSON", "deviceSerial", doorSerial,
                 "dataType", 2, "operateType", 1, "sendStatus", 1)));
             step(user);
+            db.update("UPDATE door_access_grants SET attempted_at=now()-interval '4 minutes' WHERE reservation_id=?", UUID.fromString(id));
+            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 736, testPhone(user)));
+            step(user);
+            assertThat(state(user)).isEqualTo("failed");
+            FAKE.noPendingIssue.set(true);
+            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 735, testPhone(actor)));
+            step(user);
+            assertThat(state(user)).isEqualTo("failed");
+            FAKE.noPendingIssue.set(false);
+            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 735, testPhone(user)));
+            step(user);
+            db.update("UPDATE door_access_grants SET attempted_at=now()-interval '4 minutes' WHERE reservation_id=?", UUID.fromString(id));
             step(user);
             assertThat(call(HttpMethod.GET, root, token, null).getBody()).contains("\"card_state\":\"active\"");
             assertThat(FAKE.reservationGroup.get().path("timePlanId").asInt()).isEqualTo(735);
@@ -262,6 +274,8 @@ class DoorAccessPostgresTest {
             sync.purgeReservationPlans();
             assertThat(db.queryForObject("SELECT count(*) FROM store_reservation_vendor_plans WHERE team=?", Integer.class, team)).isZero();
         } finally {
+            FAKE.noPendingIssue.set(false);
+            FAKE.reservationPermission.set(List.of());
             FAKE.requiredGroupDoor.set(null);
             FAKE.reservationEvents.set(List.of());
             FAKE.reservationGroup.set(null);
@@ -273,6 +287,13 @@ class DoorAccessPostgresTest {
             db.update("DELETE FROM door_access_application WHERE id=1");
             clearReservationFixture(org, gym);
         }
+    }
+
+    private static List<Map<String, Object>> reservationPermission(String serial, String door, int planId, String card) {
+        return List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial, "userVO", Map.of("infoStatus", 2),
+            "cardVO", Map.of("infoStatus", 2, "isSending", false, "dataTypeDetail", card),
+            "doorVOList", List.of(Map.of("resourceSerial", door, "timePlanIds", List.of(planId), "infoStatus", 2,
+                "isValid", true, "isSupport", true, "isSending", false, "waitIssue", false))));
     }
 
     private void clearReservationFixture(UUID org, UUID gym) {
@@ -650,6 +671,7 @@ class DoorAccessPostgresTest {
         final AtomicReference<JsonNode> workdays = new AtomicReference<>();
         final AtomicReference<String> requiredGroupDoor = new AtomicReference<>();
         final AtomicReference<List<Map<String, Object>>> reservationEvents = new AtomicReference<>(List.of());
+        final AtomicReference<List<Map<String, Object>>> reservationPermission = new AtomicReference<>(List.of());
         final AtomicReference<String> unsupportedAppTypeEndpoint = new AtomicReference<>();
         final AtomicReference<String> deviceUserToken = new AtomicReference<>();
         long nextKey = 1;
@@ -741,10 +763,13 @@ class DoorAccessPostgresTest {
                     yield "BATCH-" + issues.size();
                 }
                 case "/issue/v1/issuedJob/batchDetailPage" -> rows.get();
-                case "/issue/v1/personDevice/page" -> installedFaceUrl.get() == null ? List.of() : List.of(Map.of(
-                    "personNo", "PERSON-TEST", "deviceSerial", "PILOT-TEST", "userVO", Map.of("infoStatus", 2),
-                    "faceVO", Map.of("infoStatus", 2, "dataTypeDetail", installedFaceUrl.get()),
-                    "doorVOList", List.of(Map.of("resourceSerial", "PILOT-TEST"))));
+                case "/issue/v1/personDevice/page" -> {
+                    if (!reservationPermission.get().isEmpty()) yield reservationPermission.get();
+                    yield installedFaceUrl.get() == null ? List.of() : List.of(Map.of(
+                        "personNo", "PERSON-TEST", "deviceSerial", "PILOT-TEST", "userVO", Map.of("infoStatus", 2),
+                        "faceVO", Map.of("infoStatus", 2, "dataTypeDetail", installedFaceUrl.get()),
+                        "doorVOList", List.of(Map.of("resourceSerial", "PILOT-TEST"))));
+                }
                 case "/device/v1/page" -> {
                     deviceUserToken.set(exchange.getRequestHeaders().getFirst("User-Access-Token"));
                     yield List.of(Map.of("deviceSerial","SECOND-TEST","name","训练区门禁",

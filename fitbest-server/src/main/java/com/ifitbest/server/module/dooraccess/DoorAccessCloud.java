@@ -504,20 +504,54 @@ class DoorAccessCloud {
 
     boolean faceInstalled(Site site, String person, String photo) {
         String target = permissionTarget(site);
-        var devices = target.equals(site.deviceSerial()) ? List.of(target) : List.of(site.deviceSerial(), target);
-        var rows = business(site, "POST", "/issue/v1/personDevice/page", Map.of(
-            "personNos", List.of(person), "deviceSerials", devices, "page", 1, "size", 20)).path("data");
-        if (!rows.isArray()) return false;
-        for (var row : rows) {
+        for (var row : personPermissions(site, person, target)) {
             var face = row.path("faceVO");
-            if (!person.equals(row.path("personNo").asText()) || !devices.contains(row.path("deviceSerial").asText())
-                || row.path("userVO").path("infoStatus").asInt() != 2 || face.path("infoStatus").asInt() != 2
+            if (!isDevicePerson(row, site, person, target) || face.path("infoStatus").asInt() != 2
                 || face.path("isSending").asBoolean() || !photo.equals(face.path("dataTypeDetail").asText())) continue;
             for (var door : row.path("doorVOList")) {
                 if (target.equals(door.path("resourceSerial").asText())) return true;
             }
         }
         return false;
+    }
+
+    JsonNode installedReservationPermission(Site site, String person, String planId) {
+        String target = permissionTarget(site);
+        if (target.equals(site.deviceSerial())) return null;
+        JsonNode installed = null;
+        for (var row : personPermissions(site, person, target)) {
+            if (!isDevicePerson(row, site, person, target)) continue;
+            for (var door : row.path("doorVOList")) {
+                if (!target.equals(door.path("resourceSerial").asText()) || door.path("infoStatus").asInt() != 2
+                    || !door.path("isValid").asBoolean() || !door.path("isSupport").asBoolean()
+                    || !door.path("isSending").isBoolean() || door.path("isSending").asBoolean()
+                    || !door.path("waitIssue").isBoolean() || door.path("waitIssue").asBoolean()) continue;
+                var plans = door.path("timePlanIds");
+                if (!plans.isArray()) continue;
+                for (var plan : plans) {
+                    if (!planId.equals(plan.asText())) continue;
+                    if (installed != null) return null;
+                    installed = row;
+                }
+            }
+        }
+        return installed;
+    }
+
+    private List<JsonNode> personPermissions(Site site, String person, String target) {
+        var devices = target.equals(site.deviceSerial()) ? List.of(target) : List.of(site.deviceSerial(), target);
+        var rows = business(site, "POST", "/issue/v1/personDevice/page", Map.of(
+            "personNos", List.of(person), "deviceSerials", devices, "page", 1, "size", 20)).path("data");
+        if (!rows.isArray()) return List.of();
+        var result = new ArrayList<JsonNode>();
+        rows.forEach(result::add);
+        return result;
+    }
+
+    private static boolean isDevicePerson(JsonNode row, Site site, String person, String target) {
+        String serial = row.path("deviceSerial").asText();
+        return person.equals(row.path("personNo").asText()) && (site.deviceSerial().equals(serial) || target.equals(serial))
+            && row.path("userVO").path("infoStatus").asInt() == 2;
     }
 
     List<Result> batch(Site site, String batch, String person) {

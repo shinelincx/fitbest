@@ -42,6 +42,7 @@ export default function StoreReservations() {
   const [busy, setBusy] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [cancelError, setCancelError] = useState<{ bookingId: string; message: string }>()
   const [version, setVersion] = useState(0)
   const gym = gyms.find(item => item.id === gymId)
   const focusedBooking = params.get('reservation')
@@ -73,6 +74,7 @@ export default function StoreReservations() {
 
   function show(view: string, value?: string) {
     setError('')
+    setCancelError(undefined)
     setParams(view === 'gym' && value ? { gym: value } : view === 'mine' ? { view } : {})
   }
 
@@ -90,13 +92,18 @@ export default function StoreReservations() {
     }
   }
 
-  async function cancel(id: string) {
-    setBusy(id)
+  async function cancel(booking: Booking) {
     setError('')
+    if (booking.entered_at) {
+      setCancelError({ bookingId: booking.id, message: t('已经入场不能取消') })
+      return
+    }
+    setBusy(booking.id)
+    setCancelError(undefined)
     try {
-      await request(api + '/' + id + '/cancel', { method: 'POST', userId })
+      await request(api + '/' + booking.id + '/cancel', { method: 'POST', userId })
     } catch (err) {
-      setError((err as Error).message)
+      setCancelError({ bookingId: booking.id, message: (err as Error).message })
     } finally {
       setBusy('')
       setVersion(v => v + 1)
@@ -123,7 +130,7 @@ export default function StoreReservations() {
       <nav aria-label={t('门店预约')} className="flex flex-wrap gap-2">
         <button type="button" className={button} aria-pressed={!mine} onClick={() => show('gyms')}>{t('选择门店')}</button>
         <button type="button" className={button} aria-pressed={mine} onClick={() => show('mine')}>{t('我的预约')}</button>
-        <button type="button" className={button} onClick={() => { setError(''); setVersion(v => v + 1) }}>{t('刷新')}</button>
+        <button type="button" className={button} onClick={() => { setError(''); setCancelError(undefined); setVersion(v => v + 1) }}>{t('刷新')}</button>
       </nav>
       {error && <p role="alert" className="rounded-md border border-danger p-3 text-sm">{error}</p>}
       {loading && <p role="status" className="text-sm text-text-sub">{t('加载中…')}</p>}
@@ -172,6 +179,8 @@ export default function StoreReservations() {
           {!ordered.length && !error && <p>{t('暂无预约')}</p>}
           {ordered.map(item => {
             const methods = [item.face_state === 'active' && t('刷脸'), item.card_state === 'active' && t('刷卡')].filter(Boolean)
+            const cancelMessage = cancelError?.bookingId === item.id ? cancelError.message : ''
+            const cancelMessageId = 'reservation-cancel-' + item.id
             return <article key={item.id} className={card}>
               <h2 className="font-semibold">{item.gym_name} · {item.entrance_name}</h2>
               {item.state === 'confirmed' && <Link className={button} to={'/profile/store-lockers?gym=' + item.gym_id}>{t('门店储物柜')}</Link>}
@@ -184,10 +193,14 @@ export default function StoreReservations() {
                 : <p>{t(states[item.door_state] || item.door_state)}</p>}
               {item.cancel_reason && <p className="text-sm text-text-sub">{item.cancel_reason}</p>}
               {['confirmed', 'cancel_pending'].includes(item.state) && (
-                <button type="button" className={button} disabled={!!busy} onClick={() => void cancel(item.id)}>
+                <button type="button" className={button} disabled={!!busy} onClick={() => void cancel(item)}
+                        aria-describedby={cancelMessage ? cancelMessageId : undefined}>
                   {t(busy === item.id ? '处理中…' : '取消预约')}
                 </button>
               )}
+              {cancelMessage && <p id={cancelMessageId} role="alert" className="rounded-md border border-danger p-3 text-sm">
+                {cancelMessage}
+              </p>}
             </article>
           })}
         </>
