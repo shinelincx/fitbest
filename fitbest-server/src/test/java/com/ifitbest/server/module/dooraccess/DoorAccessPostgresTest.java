@@ -256,6 +256,7 @@ class DoorAccessPostgresTest {
             FAKE.reservationEvents.set(List.of());
             FAKE.reservationGroup.set(null);
             FAKE.holiday.set(null);
+            FAKE.workdays.set(null);
             FAKE.rows.set(List.of());
             FAKE.credentials.clear();
             FAKE.issues.clear();
@@ -636,6 +637,7 @@ class DoorAccessPostgresTest {
         final AtomicReference<JsonNode> control = new AtomicReference<>();
         final AtomicReference<JsonNode> holiday = new AtomicReference<>();
         final AtomicReference<JsonNode> reservationGroup = new AtomicReference<>();
+        final AtomicReference<JsonNode> workdays = new AtomicReference<>();
         final AtomicReference<String> requiredGroupDoor = new AtomicReference<>();
         final AtomicReference<List<Map<String, Object>>> reservationEvents = new AtomicReference<>(List.of());
         final AtomicReference<String> unsupportedAppTypeEndpoint = new AtomicReference<>();
@@ -690,10 +692,18 @@ class DoorAccessPostgresTest {
                 case "/time/v1/plan/holiday/group/list" -> holiday.get() == null ? List.of() : List.of(
                     Map.of("holidayGroupName", holiday.get().path("holidayGroupName").asText(), "id", 731));
                 case "/time/v1/plan/holiday/group/add" -> { holiday.set(body); yield true; }
-                case "/time/v1/plan/add" -> 735;
-                case "/time/v1/plan/detail" -> Map.of("timePlanName", holiday.get().path("holidayGroupName").asText(),
-                    "isDefault", 0, "timePlanWorkdayVOList", List.of(),
-                    "timePlanHolidayGroupVO", Map.of("id", 731, "holidayList", holiday.get().path("holidayList")));
+                case "/time/v1/plan/add" -> {
+                    workdays.set(body.path("timePlanWorkdayDTOList"));
+                    yield 735;
+                }
+                case "/time/v1/plan/detail" -> {
+                    var detail = new java.util.HashMap<String, Object>(Map.of("timePlanName", holiday.get().path("holidayGroupName").asText(),
+                        "isDefault", 0, "timePlanWorkdayVOList", workdays.get()));
+                    if (clearQuery.contains("showDetail=true")) {
+                        detail.put("timePlanHolidayGroupVO", Map.of("id", 731, "holidayList", holiday.get().path("holidayList")));
+                    }
+                    yield detail;
+                }
                 case "/issue/v1/authorityConfig/detail" -> Map.of("timePlanId", 735,
                     "deviceResponseVOList", List.of(Map.of("deviceSerial", reservationGroup.get().path("devices").path(0).path("id").asText())),
                     "personResponseVOList", List.of(Map.of("subjectNo", "PERSON-TEST")));
@@ -748,6 +758,16 @@ class DoorAccessPostgresTest {
             int code = data.equals("unexpected") ? 400014 : path.endsWith("/manualIssue") && offline.get() ? 160101 : 0;
             if (path.endsWith("/manualIssue") && noPendingIssue.get()) code = 120524;
             if (path.equals("/issue/v1/authorityConfig/page") && !clearQuery.startsWith("appNo=" + APP_NO + "&")) code = 400014;
+            if (path.equals("/time/v1/plan/add")) {
+                var weekdays = workdays.get();
+                if (!weekdays.isArray() || weekdays.size() != 7) code = 400014;
+                for (int i = 0; i < weekdays.size(); i++) {
+                    var day = weekdays.path(i);
+                    if (day.path("weekday").asInt() != i + 1 || !day.path("periodList").isArray() || !day.path("periodList").isEmpty()) {
+                        code = 400014;
+                    }
+                }
+            }
             if (path.equals("/issue/v1/authorityConfig/add") && !body.path("configName").asText().matches("[A-Za-z0-9]{1,20}")) code = 400014;
             if (path.equals("/issue/v1/authorityConfig/add") && requiredGroupDoor.get() != null
                 && !requiredGroupDoor.get().equals(body.path("devices").path(0).path("id").asText())) code = 120002;

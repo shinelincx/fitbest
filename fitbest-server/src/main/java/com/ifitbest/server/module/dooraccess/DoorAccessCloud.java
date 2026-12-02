@@ -364,11 +364,15 @@ class DoorAccessCloud {
                 holiday = reservationResource(site, holidays, "holidayGroupName", name);
             }
             if (holiday == null) throw new IllegalStateException("海康节假日组尚未返回可核对记录");
+            var closedWeekdays = new ArrayList<Map<String, Object>>(7);
+            for (int day = 1; day <= 7; day++) {
+                closedWeekdays.add(Map.of("weekday", day, "periodList", List.of()));
+            }
             plan = requireNumericId(business(site, "POST", plans + "/add", Map.of("timePlanName", name,
                 "timePlanDesc", "Fitbest booking", "timePlanHolidayGroupId", new BigInteger(holiday),
-                "timePlanWorkdayDTOList", List.of())).path("data"));
+                "timePlanWorkdayDTOList", closedWeekdays)).path("data"));
         }
-        var detail = business(site, "GET", plans + "/detail", Map.of("id", plan)).path("data");
+        var detail = business(site, "GET", plans + "/detail", Map.of("id", plan, "showDetail", true)).path("data");
         var weekdays = detail.path("timePlanWorkdayVOList");
         var actual = detail.path("timePlanHolidayGroupVO").path("holidayList");
         if (!name.equals(detail.path("timePlanName").asText()) || detail.path("isDefault").asInt(-1) != 0
