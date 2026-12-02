@@ -1008,9 +1008,30 @@ def pilot_plan_diagnosis(project, pilot_account, repair):
         msg = re.sub(r"[^\u4e00-\u9fff ，。！？（）]", "", str(reply.get("msg", "")))[:120]
         print(json.dumps({"vendor_path": path, "vendor_code": reply.get("code"), "vendor_message": msg,
                           "found_only_pilot_resource": len(current)==1, "data_kind": type(data).__name__}, ensure_ascii=False))
+    plans, holidays = resources
+    if not repair and plans is not None and len(plans) == 1:
+        for expanded in (False, True):
+            fields = {"id": plans[0].get("id")}
+            if expanded:
+                fields["showDetail"] = "true"
+            reply = request("/time/v1/plan/detail", fields)
+            data = reply.get("data")
+            readback = data if isinstance(data, dict) else {}
+            weekdays = readback.get("timePlanWorkdayVOList")
+            group = readback.get("timePlanHolidayGroupVO")
+            print(json.dumps({
+                "plan_detail_code": reply.get("code"), "expanded": expanded,
+                "plan_detail_data_kind": type(data).__name__, "expected_name": readback.get("timePlanName") == name,
+                "default_flag": readback.get("isDefault") if type(readback.get("isDefault")) in (int, bool) else None,
+                "workdays_kind": type(weekdays).__name__,
+                "workday_period_counts": [len(day["periodList"]) if isinstance(day.get("periodList"), list)
+                                         else type(day.get("periodList")).__name__
+                                         for day in weekdays if isinstance(day, dict)] if isinstance(weekdays, list) else None,
+                "holiday_group_kind": type(group).__name__,
+                "holiday_days_count": len(group["holidayList"]) if isinstance(group, dict) and isinstance(group.get("holidayList"), list) else None,
+            }))
     if not repair or not row["can_prepare"] or not row["has_face"] or not row["has_card"]:
         return
-    plans, holidays = resources
     if plans != [] or holidays is None or len(holidays) != 1:
         return
     holiday = holidays[0]
