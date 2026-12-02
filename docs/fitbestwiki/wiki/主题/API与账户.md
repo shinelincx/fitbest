@@ -1,6 +1,6 @@
 ---
 type: topic
-updated: 2026-11-30
+updated: 2026-12-01
 sources:
   - "[[raw/S01-系统设计方案]]"
   - "[[raw/S02-服务端与契约]]"
@@ -8,9 +8,85 @@ sources:
   - "[[raw/S04-训练同步实现与测试]]"
   - "[[raw/S06-构建与部署]]"
   - "[[raw/S08-Fitbest 用户端功能测试依据]]"
+  - "[[raw/S19-CM 体测接入需求与基线]]"
 ---
 
 # API 与账户
+
+## CM 体测接入与记录查看
+
+**2026-12-01 · 首轮规则已确认。** 交付范围包含 Issue #14 的服务端设备成员绑定与六个乐福 `/cm` 接口、体测独立结构化存储、本人历史与详情及后台核对入口。用户提出的「独立表单」按独立数据库表和记录查看页处理。设备 Android 端按 Issue 分工接入，实际交付手机 App 和 CM 体测仪共同参与真机验收。 [GitHub Issue #14](https://github.com/shinelincx/fitbest/issues/14) · [[wiki/来源/S19 摘要]]
+
+**存储与归属。** Spring Boot 复用既有设备扫码流程，分别验证登记设备、扫码会话及上传的设备成员绑定。成员绑定和体测记录归于独立表。设备、成员、归属用户、测量时间、测量时档案、核心指标和删除状态使用明确类型，五部位、阻抗与兼容扩展字段以 PostgreSQL JSONB 保留。可选字段允许缺失，百分数按协议点值存储。后台详情按原精度展示设备 JSON 文本，避免浏览器把 int64 阻抗编码舍入。以 `(accountId, infoId)` 约束记录唯一性。同内容重放返回成功，业务内容冲突返回 `409`，迟到补传依照体测上报携带的稳定成员 UID 归档。 [[raw/S19-CM 体测接入需求与基线#2026-12-01 · 需求来源]] · [[wiki/主题/训练数据与离线同步#删除与恢复]] · [体测归档 ADR](../../../adr/0006-preserve-cm-measurement-history.md)
+
+### CM 体测首轮待确认
+
+| 决策 | 首轮建议 |
+| --- | --- |
+| 设备身份和注册 | 运营预登记设备并逐台发放凭据，注册、扫码出码、绑定及 `/cm` 请求核验同一设备。优先使用 HTTPS 上的 Fitbest 专用认证头，固件仅支持配置域名时，由按设备验证身份的受控网关接入。SN 用于定位设备。 |
+| 测量主体 | 首版支持扫码用户本人，同一用户在同一台设备重复测量复用 UID。离线上报根据设备和测量 UID 归档。显式传入不支持的家属成员或未绑定 UID 时返回业务错误。 |
+| 体成分资料 | 在手机个人资料中新增可选完整生日，兼容已有 `birthYear`。生日、协议支持的性别或合法身高缺失时，返回 `missingFields` 并允许仅称重。旧账号的出生年保留供现有客户端使用。 |
+| 记录与绑定的生命周期 | 删除设备成员时停用设备成员镜像，已归档历史按原用户保留。设备注销时停止接入并保留云端历史，恢复需运营重新启用。显式删除体测时从用户端隐藏记录，后台可查看删除状态，保留防重键防止补传恢复。分别验证手机扫码会话退出、设备成员删除和设备注销。 |
+| 查看权限 | 手机端仅本人可查。首版后台独立入口仅平台管理员可查，运营需下放时按测量归属门店和组织授权。后台核对页可看到已删除记录的标识及状态。 |
+
+### CM 体测首轮确认
+
+用户回复「全部按建议」，确认以上五项。联调方案由平台管理员逐台预登记并领取凭据，支持直连请求头与可信设备网关两种传递方式。网关以及生产设备配置属于环境联调项。 [[raw/S19-CM 体测接入需求与基线#2026-12-01 · 首轮用户确认]]
+
+### CM 体测接口联调
+
+Java 本地默认地址为 `http://127.0.0.1:8080`，Fitbest API 路径以 `/api/v1` 起始。生产预定 Fitbest API 基础地址为 `https://cloud.thinkfiter.com/api/v1`，CM 配置的 `Server Domain` 使用同主机根地址或已授权的设备网关根地址。`/cm` 位于根路径。生产地址待发布和联调验证。 [设备扫码登录 API](../../../device-scan-login-api.md) · [本地服务配置](../../../../fitbest-server/src/main/resources/application.yml)
+
+1. 平台管理员以后台 Bearer 调用 `POST /api/v1/admin/cm-devices`，请求 `{"deviceSn":"CM-QA-001","name":"测试体测仪"}`。服务返回 `deviceSn` 与本次 `deviceKey`，仅存密钥摘要。对同一 SN 再请求会换发凭据并撤销旧设备会话，秤端需重新注册。可用 `DELETE /api/v1/admin/cm-devices/{deviceSn}` 停用。通过团队约定的安全渠道交付设备凭据与测试账号。
+2. CM 调用注册成功后，使用 `serialNo` 和 `X-Fitbest-CM-Key` 申请二维码。手机已登录用户按现有流程预览并主动确认。CM 轮询和取消同时携带扫码申请的 `deviceSecret` 和设备认证头。二维码只展示 `qrPayload`。受控网关先验证设备身份，再按该设备 SN 覆写注入专用认证头。
+3. CM 领取 `signed_in` 后，用本次 Bearer、设备认证头和 `{"deviceSn":"CM-QA-001","scanId":"…"}` 调用 `POST /api/v1/integrations/lefu-cm/member-binding`。响应含 `fitbestUserId`、稳定的 `cmUid`、`nickname`、`sex`、`birthDate`、`heightCm`、`avatarUrl` 和 `missingFields`。完整资料时 `missingFields` 为空。资料只有出生年或性别为保密时，返回对应缺项。省略 `memberId` 或传 JSON `null` 表示本人。设备会话的用户接口范围为 `GET /api/v1/me`、成员绑定和设备会话退出。续期走原有 `POST /api/v1/auth/refresh`。退出携带本次设备最新 refresh token。
+4. CM 保留测量时取得的 `cmUid`，连同 `infoId` 写入设备待传队列。用户在 Fitbest「我的」→「体测记录」查看历史和详情，可在「编辑资料」补完整生日。后台「体测记录」支持按 `userId`、`deviceSn` 或 `infoId` 查询归属、入库和删除状态。
+
+下例使用合成 SN、昵称和样本。`CM_KEY` 通过安全渠道取得，`CM_UID` 使用成员绑定响应值，`BASE` 设置为本地或联调 CM 根地址。
+
+~~~bash
+cm() {
+  curl -sS -H "accountId: CM-QA-001" -H "X-Fitbest-CM-Key: $CM_KEY" \
+    -H 'Content-Type: application/json' "$@"
+}
+
+cm "$BASE/cm/register" -d '{"accountId":"CM-QA-001"}'
+cm "$BASE/cm/user/upsert" -d "{\"accountId\":\"CM-QA-001\",\"uid\":\"$CM_UID\",\"userName\":\"测试用户\",\"userType\":1,\"userMode\":2}"
+cm "$BASE/cm/bodyData" -d "{\"accountId\":\"CM-QA-001\",\"uid\":\"$CM_UID\",\"infoId\":\"qa-weight\",\"weightKg\":68.4}"
+REPORT="{\"accountId\":\"CM-QA-001\",\"uid\":\"$CM_UID\",\"infoId\":\"qa-composition\",\"timestamp\":1796083200000,\"weightKg\":68.4,\"fat\":18.2,\"muscleKg\":51.1,\"heartRate\":72,\"errorType\":0}"
+cm "$BASE/cm/bodyData" -d "$REPORT"
+cm "$BASE/cm/bodyData" -d "$REPORT"
+cm "$BASE/cm/bodyData" -d "${REPORT/68.4/69.4}"
+cm -X DELETE "$BASE/cm/bodyData/qa-weight,qa-composition"
+cm -X DELETE "$BASE/cm/user/$CM_UID"
+cm "$BASE/cm/logOff/CM-QA-001"
+~~~
+
+标准成功响应为 HTTP 200 和 `{"code":200,"msg":"success","data":null}`，注册成功的 `data` 含设备账号和兼容字段。上例中的同值重放仍为业务 `200`，同 ID 修改体重为 `409`。未知或停用成员返回业务 `404`。未知或尚未完成注册的设备返回 `402`，错误凭据、停用设备和范围不一致返回 `403`。非法 JSON 或数据返回 `400`，不支持的内容类型返回 HTTP `415`。删除防重标记也覆盖先收到删除、后收到原始上传的场景。用户端无法查看删除记录，平台管理员仍可核对此状态。设备注销返回 `Cache-Control: no-store`。 [设备接口实现](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmDeviceController.java) · [查询接口实现](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmRecordsController.java)
+
+用户查询使用 `GET /api/v1/me/body-measurements` 及 `GET /api/v1/me/body-measurements/{id}`。后台查询使用 `GET /api/v1/admin/body-measurements` 及 `GET /api/v1/admin/body-measurements/{id}`。列表支持 `page` 和 `pageSize`，后台另有精确筛选 `userId`、`deviceSn` 和 `infoId`。详情路径的 `id` 为 Fitbest 体测记录 ID。
+
+### CM 体测验收草案
+
+- 在隔离数据库验证两名同昵称用户的轮流测量、扫码过期取消、常规用户凭证与自报 SN 被拒、跨设备越权、设备退出及过期扫码的迟到请求。
+- 验证完整体成分、仅称重、完整体成分缺心率和厂商失败状态样本，同一条记录在数据库、本人列表详情和后台按设备及 `infoId` 命中。验证大于 JavaScript 安全整数上限的 int64 字段精度。
+- 验证响应丢失后的补传、并发重复、同 ID 指标冲突、换人后离线补传、批量删除和设备注销。使用实际交付手机 App、CM 及测试设备接入方式核对。实际版本、厂商样本和真机接入方式待确认。 [[raw/S19-CM 体测接入需求与基线#2026-12-01 · 厂商资料核对]]
+
+### CM 体测实施与本地验收
+
+**2026-12-01 · 本地已实施。** Flyway V26 新增设备、设备成员和体测记录三张表，并扩展扫码、设备会话和出生日期字段。手机端入口位于「我的」中的「体测记录」，后台使用独立菜单和详情抽屉。出生日期按日历日期保存，保存完整日期时同步出生年。只修改旧出生年且与旧日期不一致时，清除旧完整日期。用户端记录和详情按账号校验，后台 API、路由和菜单按平台管理员校验。显式删除体测时清除指标和设备报告，保留归属、时间、状态和防重键。 [V26 迁移](../../../../fitbest-server/src/main/resources/db/migration/V26__cm_body_measurements.sql) · [手机体测界面](../../../../fit-best-trainer/src/pages/profile/BodyMeasurements.tsx) · [后台体测界面](../../../../fit-best-admin/src/pages/body-measurements/index.tsx)
+
+**服务端验收通过。** 隔离 PostgreSQL 16 与 Redis 7 上，2 项 CM 体测集成测试和 8 项原有设备扫码测试通过。覆盖两名同昵称用户、完整生日和缺档案、换人后的旧记录补传、并发重放、同 ID 冲突、跨设备范围、超 JavaScript 安全整数的阻抗数值、仅称重、未完成及缺心率、手动批量删除、先删除后补传、注销保留历史和独立会话退出。最终回归还确认显式删除会清除指标和设备报告。 [CM 体测集成测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/cm/CmPostgresTest.java) · [原有设备扫码回归](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/auth/DeviceLoginPostgresTest.java)
+
+**界面验收通过。** 使用 Firefox 和实际本地 API，从手机补录生日并保存，模拟设备扫码绑定后上报体测。390 px 手机界面显示体测列表、详情和左臂指标。后台在桌面和 390 px 宽度可按设备和记录 ID 查询并打开同一报告。其他用户直达记录被拒，只读管理员直达后台页面被拒。服务端删除后，手机详情显示记录不可用，后台显示已删除。训练端 104 项测试、后台 25 项 Firefox 回归，以及训练端 Web/PWA、原生前端和后台构建通过。
+
+**待联调。** 体测分类按上报有效指标及状态区分，真实失败状态、完整字段、单位及大整数样本仍需用乐福固件核对。实际交付 Android App 的扫码确认、CM 断网队列、网关配置和生产环境未验收。本次在本地工作区实施，未发布生产。 [[raw/S19-CM 体测接入需求与基线#2026-12-01 · 厂商资料核对]]
+
+### CM 体测生产发布
+
+**2026-12-01 · 已授权发布。** 发布前公网健康为 `UP`，最近一次生产部署成功的代码为 `5a75d632`，远端 `main` 为后续文档提交 `35abb9e4`。从远端主线创建隔离工作树，移植 Issue #14 的服务、V26 迁移、双端入口和文档。保留生产主线已有代码与迁移历史。验收覆盖从现有迁移升级、镜像发布、生产健康、公开页面、新版 OpenAPI 和未授权访问拦截。实际设备登记及报告上报留待真机联调。 [发布前生产流水线](https://github.com/shinelincx/fitbest/actions/runs/46646225330) · [[wiki/主题/构建发布与部署#CI 与发布]]
+
+**发布前验证通过。** 在 PostgreSQL 16 上从生产主线的 V20.8 升级至 V26，确认旧账号出生年保留且新增完整生日字段为空。体测、设备扫码和 Flyway 基线共 16 项测试通过，用户端 Web/PWA 与后台构建通过。
 
 ## API 前缀
 

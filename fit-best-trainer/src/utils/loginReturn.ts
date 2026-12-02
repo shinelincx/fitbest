@@ -1,8 +1,10 @@
 const destinations = new Set([
   '/profile', '/profile/edit', '/profile/goals', '/profile/settings',
-  '/profile/identities', '/profile/security', '/profile/data',
+  '/profile/identities', '/profile/security', '/profile/data', '/profile/body-measurements',
 ])
 
+const measurementDetail = /^\/profile\/body-measurements\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 export function loginReturn(value: unknown): string {
-  return typeof value === 'string' && destinations.has(value) ? value : '/profile'
+  return typeof value === 'string' && (destinations.has(value) || measurementDetail.test(value)) ? value : '/profile'
 }

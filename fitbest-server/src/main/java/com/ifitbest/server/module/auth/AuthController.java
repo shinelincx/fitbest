@@ -141,8 +141,9 @@ public class AuthController {
 
     @PostMapping("logout")
     @Authed
-    public Map<String, Object> logout(@CurrentUser UUID userId,
+    public Map<String, Object> logout(@CurrentUser UUID userId, HttpServletRequest request,
                                       @RequestBody(required = false) LogoutBody body) {
-        return auth.logout(userId, body == null ? null : body.refreshToken());
+        UUID cmSessionId = (UUID) request.getAttribute(com.ifitbest.server.common.auth.UserAuthInterceptor.ATTR_CM_SESSION_ID);
+        return auth.logout(userId, cmSessionId, body == null ? null : body.refreshToken());
     }
 }

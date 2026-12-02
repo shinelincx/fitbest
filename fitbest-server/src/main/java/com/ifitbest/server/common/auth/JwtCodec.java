@@ -42,8 +42,18 @@ public class JwtCodec {
             props.getJwt().getAccessSecret(), Times.parseDurationSeconds(props.getJwt().getAccessTtl(), 900));
     }
 
+    public String signCmAccess(String userId, String sessionId) {
+        return sign(Map.of("sub", userId, "typ", TYP_ACCESS, "cmSid", sessionId),
+            props.getJwt().getAccessSecret(), Times.parseDurationSeconds(props.getJwt().getAccessTtl(), 900));
+    }
+
     public String signRefresh(String userId, String sessionId) {
         return sign(Map.of("sub", userId, "sid", sessionId, "typ", TYP_REFRESH),
+            props.getJwt().getRefreshSecret(), Times.parseDurationSeconds(props.getJwt().getRefreshTtl(), 30 * 86400));
+    }
+
+    public String signCmRefresh(String userId, String sessionId) {
+        return sign(Map.of("sub", userId, "sid", sessionId, "typ", TYP_REFRESH, "jti", java.util.UUID.randomUUID().toString()),
             props.getJwt().getRefreshSecret(), Times.parseDurationSeconds(props.getJwt().getRefreshTtl(), 30 * 86400));
     }
 

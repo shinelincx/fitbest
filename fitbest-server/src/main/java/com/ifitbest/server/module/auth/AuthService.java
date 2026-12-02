@@ -260,7 +260,11 @@ public class AuthService {
     // ---------- 登录 / 注册 ----------
 
     Map<String, Object> finishLogin(UUID userId, String device, String ip) {
-        TokenService.TokenPair pair = tokens.issue(userId, device, ip);
+        return finishLogin(userId, device, ip, null, null);
+    }
+
+    Map<String, Object> finishLogin(UUID userId, String device, String ip, String cmDeviceSn, String cmScanId) {
+        TokenService.TokenPair pair = tokens.issue(userId, device, ip, cmDeviceSn, cmScanId);
         UserWithProfile profile = loadProfile(userId);
         if (profile == null) {
             throw BizException.unauthorized("账号不存在");
@@ -405,8 +409,10 @@ public class AuthService {
     }
 
     @Transactional
-    public Map<String, Object> logout(UUID userId, String refreshToken) {
-        if (refreshToken != null && !refreshToken.isBlank()) {
+    public Map<String, Object> logout(UUID userId, UUID cmSessionId, String refreshToken) {
+        if (cmSessionId != null) {
+            tokens.revokeCm(cmSessionId, refreshToken);
+        } else if (refreshToken != null && !refreshToken.isBlank()) {
             tokens.revokeByToken(refreshToken);
         } else {
             tokens.revokeAll(userId);

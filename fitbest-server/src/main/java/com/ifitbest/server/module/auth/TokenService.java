@@ -33,21 +33,28 @@ public class TokenService {
 
     @Transactional
     public TokenPair issue(UUID userId, String device, String ip) {
+        return issue(userId, device, ip, null, null);
+    }
+
+    @Transactional
+    public TokenPair issue(UUID userId, String device, String ip, String cmDeviceSn, String cmScanId) {
         UserSession session = new UserSession();
         session.setId(UUID.randomUUID());
         session.setUserId(userId);
         session.setRefreshHash("");
         session.setDevice(device);
         session.setIp(ip);
+        session.setCmDeviceSn(cmDeviceSn);
+        session.setCmScanId(cmScanId);
         session.setExpiresAt(Times.nowUtc().plusSeconds(
             Times.parseDurationSeconds(props.getJwt().getRefreshTtl(), 30L * 86400)));
         session.setCreatedAt(Times.nowUtc());
         sessions.save(session);
 
-        String refreshToken = jwt.signRefresh(userId.toString(), session.getId().toString());
+        String refreshToken = refresh(session);
         session.setRefreshHash(Times.sha256Hex(refreshToken));
         sessions.save(session);
-        return new TokenPair(jwt.signAccess(userId.toString()), refreshToken);
+        return new TokenPair(access(session), refreshToken);
     }
 
     /** 刷新令牌并轮换 refresh token */
@@ -74,10 +81,34 @@ public class TokenService {
             throw BizException.unauthorized("登录凭证已失效，请重新登录");
         }
 
-        String nextRefresh = jwt.signRefresh(sub, sid.toString());
+        String nextRefresh = refresh(session);
         session.setRefreshHash(Times.sha256Hex(nextRefresh));
         sessions.save(session);
-        return new TokenPair(jwt.signAccess(sub), nextRefresh);
+        return new TokenPair(access(session), nextRefresh);
+    }
+
+    private String access(UserSession session) {
+        String userId = session.getUserId().toString();
+        return session.getCmDeviceSn() == null ? jwt.signAccess(userId)
+            : jwt.signCmAccess(userId, session.getId().toString());
+    }
+
+    private String refresh(UserSession session) {
+        String userId = session.getUserId().toString();
+        String sessionId = session.getId().toString();
+        return session.getCmDeviceSn() == null ? jwt.signRefresh(userId, sessionId) : jwt.signCmRefresh(userId, sessionId);
+    }
+
+    @Transactional
+    public void revokeCm(UUID sessionId, String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) throw BizException.badRequest("请提供当前设备的刷新令牌");
+        UserSession session = sessions.findForUpdate(sessionId).orElse(null);
+        if (session == null || session.getCmDeviceSn() == null || session.getRevokedAt() != null
+            || !session.getRefreshHash().equals(Times.sha256Hex(refreshToken))) {
+            throw BizException.unauthorized("设备刷新令牌已失效");
+        }
+        session.setRevokedAt(Times.nowUtc());
+        sessions.save(session);
     }
 
     @Transactional

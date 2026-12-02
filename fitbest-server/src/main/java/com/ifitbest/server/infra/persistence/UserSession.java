@@ -30,6 +30,12 @@ public class UserSession {
 
     private String ip;
 
+    @Column(name = "cm_device_sn")
+    private String cmDeviceSn;
+
+    @Column(name = "cm_scan_id")
+    private String cmScanId;
+
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
 

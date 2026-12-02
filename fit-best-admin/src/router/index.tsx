@@ -14,6 +14,7 @@ const Users = lazy(() => import('@/pages/users'))
 const UserDetail = lazy(() => import('@/pages/users/Detail'))
 const Sessions = lazy(() => import('@/pages/sessions'))
 const TrainingRecords = lazy(() => import('@/pages/training-records'))
+const BodyMeasurements = lazy(() => import('@/pages/body-measurements'))
 const DeviceSessions = lazy(() => import('@/pages/device-sessions'))
 const Machines = lazy(() => import('@/pages/machines'))
 const MachineModels = lazy(() => import('@/pages/machines/Models'))
@@ -74,6 +75,7 @@ export const router = createBrowserRouter(
           { path: 'users/:id', handle: '用户详情', element: withSuspense(<UserDetail />) },
           { path: 'sessions', handle: '训练记录', element: withSuspense(<Sessions />) },
           { path: 'training-records', handle: '品牌训练记录', element: withSuspense(<TrainingRecords />) },
+          { path: 'body-measurements', handle: '体测记录', element: <Restricted allowed={isPlatform}><BodyMeasurements /></Restricted> },
           { path: 'device-sessions', handle: '手环 / 器械会话', element: withSuspense(<DeviceSessions />) },
           { path: 'machines', handle: '器械管理', element: withSuspense(<Machines />) },
           { path: 'training-plans', handle: '计划管理', element: <Restricted allowed={isPlatform}><PlatformTrainingContent key="plan" kind="plan" /></Restricted> },

@@ -18,18 +18,19 @@ export interface Account {
   avatar?: string
   gender?: 'male' | 'female' | 'other'
   birthYear?: number
+  birthDate?: string
   heightCm?: number
   weightKg?: number
   goalSessions?: number
   goalMinutes?: number
 }
 
-export type ClearableProfileField = 'avatar' | 'gender' | 'birthYear' | 'heightCm' | 'weightKg'
+export type ClearableProfileField = 'avatar' | 'gender' | 'birthYear' | 'birthDate' | 'heightCm' | 'weightKg'
 
 export type ProfilePatch = Partial<
   Pick<
     Account,
-    'nickname' | 'avatar' | 'gender' | 'birthYear' | 'heightCm' | 'weightKg' | 'goalSessions' | 'goalMinutes'
+    'nickname' | 'avatar' | 'gender' | 'birthYear' | 'birthDate' | 'heightCm' | 'weightKg' | 'goalSessions' | 'goalMinutes'
   >
 > & { clear?: ClearableProfileField[] }
 
@@ -178,6 +179,7 @@ interface CloudProfile {
   avatar?: string | null
   gender?: string | null
   birthYear?: number | null
+  birthDate?: string | null
   heightCm?: number | null
   weightKg?: number | null
   identities: { phone?: string | null; email?: string | null; wechat?: string | null }
@@ -197,6 +199,7 @@ function toAccount(p: CloudProfile): Account {
     avatar: p.avatar ?? undefined,
     gender: (p.gender as Account['gender']) ?? undefined,
     birthYear: p.birthYear ?? undefined,
+    birthDate: p.birthDate ?? undefined,
     heightCm: p.heightCm ?? undefined,
     weightKg: p.weightKg ?? undefined,
     goalSessions: p.goals?.weeklySessions ?? 0,
@@ -476,6 +479,8 @@ export async function updateAccount(id: string, patch: ProfilePatch): Promise<Ac
     const { clear, ...fields } = patch
     const next = { ...users[index], ...fields }
     for (const field of clear ?? []) delete next[field]
+    if (fields.birthDate && next.birthDate) next.birthYear = Number(next.birthDate.slice(0, 4))
+    else if (next.birthDate && Number(next.birthDate.slice(0, 4)) !== next.birthYear) delete next.birthDate
     const list = [...users]
     list[index] = next
     writeUsers(list)
@@ -488,6 +493,7 @@ export async function updateAccount(id: string, patch: ProfilePatch): Promise<Ac
   if (patch.avatar !== undefined) profileBody.avatar = patch.avatar
   if (patch.gender !== undefined) profileBody.gender = patch.gender
   if (patch.birthYear !== undefined) profileBody.birthYear = patch.birthYear
+  if (patch.birthDate !== undefined) profileBody.birthDate = patch.birthDate
   if (patch.heightCm !== undefined) profileBody.heightCm = patch.heightCm
   if (patch.weightKg !== undefined) profileBody.weightKg = patch.weightKg
   let saved: Account | undefined

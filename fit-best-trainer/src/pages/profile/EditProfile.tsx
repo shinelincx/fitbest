@@ -90,6 +90,7 @@ function EditDetails({ user }: { user: Account }) {
   const [avatar, setAvatar] = useState(user.avatar ?? '')
   const [nickname, setNickname] = useState(user.nickname)
   const [gender, setGender] = useState<NonNullable<Account['gender']> | ''>(user.gender ?? '')
+  const [birthDate, setBirthDate] = useState(user.birthDate ?? '')
   const [body, setBody] = useState({
     birthYear: String(user.birthYear ?? ''),
     heightCm: String(user.heightCm ?? ''),
@@ -99,8 +100,9 @@ function EditDetails({ user }: { user: Account }) {
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<FieldError | null>(null)
   const touchInput = isNative || window.matchMedia('(any-pointer: coarse)').matches
+  const today = new Intl.DateTimeFormat('sv-SE').format(new Date())
   const dirty = nickname !== user.nickname || avatar !== (user.avatar ?? '') || gender !== (user.gender ?? '')
-    || bodyFields.some(({ id }) => body[id] !== String(user[id] ?? ''))
+    || birthDate !== (user.birthDate ?? '') || bodyFields.some(({ id }) => body[id] !== String(user[id] ?? ''))
 
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -134,6 +136,12 @@ function EditDetails({ user }: { user: Account }) {
     if (gender !== (user.gender ?? '')) {
       if (gender) patch.gender = gender
       else clear.push('gender')
+    }
+    if (birthDate !== (user.birthDate ?? '')) {
+      if (!birthDate) clear.push('birthDate')
+      else if (birthDate < '1900-01-01' || birthDate > today) {
+        return setError({ field: 'birthDate', message: t('请填写有效的出生日期') })
+      } else patch.birthDate = birthDate
     }
     for (const { id, label, min, max, integer } of bodyFields) {
       const raw = body[id].trim().normalize('NFKC').replace(',', '.')
@@ -191,10 +199,26 @@ function EditDetails({ user }: { user: Account }) {
           {genderOptions.map(({ value, label }) => <option key={value} value={value}>{t(label)}</option>)}
         </select>
       </label>
+      <label className="block">
+        <span className="text-[13px] text-text-sub">{t('完整生日（体测选填）')}</span>
+        <input id="birthDate" type="date" autoComplete="bday" value={birthDate} min="1900-01-01" max={today}
+          onChange={(event) => {
+            const date = event.target.value
+            setBirthDate(date)
+            if (date) setBody((previous) => ({ ...previous, birthYear: date.slice(0, 4) }))
+          }}
+          aria-invalid={error?.field === 'birthDate'}
+          aria-describedby={error?.field === 'birthDate' ? 'profile-form-error' : undefined}
+          className={inputClass} />
+      </label>
       {bodyFields.map(({ id, label, min, max, integer, example }) => (
         <label key={id} className="block">
           <span className="text-[13px] text-text-sub">{t(label)}</span>
-          <input id={id} name={id} value={body[id]} onChange={(event) => setBody({ ...body, [id]: event.target.value })}
+          <input id={id} name={id} value={body[id]} onChange={(event) => {
+            const value = event.target.value
+            setBody({ ...body, [id]: value })
+            if (id === 'birthYear' && birthDate && value !== birthDate.slice(0, 4)) setBirthDate('')
+          }}
             type={touchInput ? 'text' : 'number'} inputMode={integer ? 'numeric' : 'decimal'}
             min={touchInput ? undefined : min} max={touchInput ? undefined : max}
             step={touchInput ? undefined : integer ? 1 : 0.1}

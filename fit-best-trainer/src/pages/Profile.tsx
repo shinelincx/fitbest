@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ClipboardList,
   Flame,
+  HeartPulse,
   KeyRound,
   Settings,
   Share2,
@@ -230,6 +231,7 @@ export default function Profile() {
           {/* 设置入口 */}
           <section className="reveal reveal-7 overflow-hidden rounded-md border border-border bg-surface">
             {supportsDoorAccess && <Row to="/profile/door-access" icon={<KeyRound size={16} />} label={t('门店门禁')} desc={t('申请人脸或门禁卡，查看通行状态')} />}
+            <Row to="/profile/body-measurements" icon={<HeartPulse size={16} aria-hidden="true" />} label={t('体测记录')} desc={t('查看体重、体脂与身体成分')} />
             <Row to="/profile/settings" icon={<Settings size={16} />} label={t('设置')} desc={t('首页提醒 · 安全 · 数据 · 偏好')} />
           </section>
         </div>

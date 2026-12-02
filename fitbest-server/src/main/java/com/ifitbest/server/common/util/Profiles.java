@@ -26,6 +26,7 @@ public final class Profiles {
         out.put("avatar", user.getAvatar());
         out.put("gender", user.getGender());
         out.put("birthYear", user.getBirthYear());
+        out.put("birthDate", user.getBirthDate() == null ? null : user.getBirthDate().toString());
         out.put("heightCm", user.getHeightCm() == null ? null : user.getHeightCm().doubleValue());
         out.put("weightKg", user.getWeightKg() == null ? null : user.getWeightKg().doubleValue());
         Map<String, Object> ids = new LinkedHashMap<>();

@@ -118,7 +118,8 @@ public class UsersService {
 
     @Transactional
     public Map<String, Object> updateMe(UUID userId, String nickname, String avatar, String gender,
-                                        Integer birthYear, java.math.BigDecimal heightCm, java.math.BigDecimal weightKg,
+                                        Integer birthYear, java.time.LocalDate birthDate,
+                                        java.math.BigDecimal heightCm, java.math.BigDecimal weightKg,
                                         java.util.Set<MeController.ProfileField> clear) {
         User user = lockActiveUser(userId);
         if (nickname != null) {
@@ -132,6 +133,15 @@ public class UsersService {
         }
         if (birthYear != null || clear.contains(MeController.ProfileField.birthYear)) {
             user.setBirthYear(clear.contains(MeController.ProfileField.birthYear) ? null : birthYear);
+        }
+        if (clear.contains(MeController.ProfileField.birthDate)) {
+            user.setBirthDate(null);
+        } else if (birthDate != null) {
+            user.setBirthDate(birthDate);
+            user.setBirthYear(birthDate.getYear());
+        } else if (user.getBirthDate() != null && !java.util.Objects.equals(
+            user.getBirthDate().getYear(), user.getBirthYear())) {
+            user.setBirthDate(null);
         }
         if (heightCm != null || clear.contains(MeController.ProfileField.heightCm)) {
             user.setHeightCm(clear.contains(MeController.ProfileField.heightCm) ? null : heightCm);

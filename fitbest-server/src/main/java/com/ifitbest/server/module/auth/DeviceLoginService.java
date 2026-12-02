@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.infra.persistence.UserRepo;
+import com.ifitbest.server.module.cm.CmDevices;
 import com.ifitbest.server.module.machine.MachinesService;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.security.SecureRandom;
@@ -26,16 +27,16 @@ public class DeviceLoginService {
     private static final int POLL_INTERVAL_SECONDS = 1;
     private static final int VALID_SECONDS = 90;
     private static final String SELECT = """
-        SELECT device_name, verification_code, expires_at, user_id, status
+        SELECT device_name, verification_code, expires_at, user_id, status, cm_device_sn, cm_key_hash
         FROM device_login_requests WHERE scan_id = ?
         """;
     private static final RowMapper<Challenge> READ_CHALLENGE = (row, index) -> new Challenge(
         row.getString("device_name"), row.getString("verification_code"),
         row.getObject("expires_at", OffsetDateTime.class), row.getObject("user_id", UUID.class),
-        row.getString("status"));
+        row.getString("status"), row.getString("cm_device_sn"), row.getString("cm_key_hash"));
 
     private record Challenge(String deviceName, String verificationCode, OffsetDateTime expiresAt,
-                             UUID userId, String status) {
+                             UUID userId, String status, String cmDeviceSn, String cmKeyHash) {
         boolean expired() {
             return !expiresAt.isAfter(OffsetDateTime.now(ZoneOffset.UTC));
         }
@@ -65,19 +66,27 @@ public class DeviceLoginService {
     private final UserRepo users;
     private final AuthService auth;
     private final MachinesService machines;
+    private final CmDevices cmDevices;
     private final ObjectMapper json;
     private final SecureRandom random = new SecureRandom();
 
-    public DeviceLoginService(JdbcTemplate db, UserRepo users, AuthService auth, MachinesService machines, ObjectMapper json) {
+    public DeviceLoginService(JdbcTemplate db, UserRepo users, AuthService auth, MachinesService machines,
+                              ObjectMapper json, CmDevices cmDevices) {
         this.db = db;
         this.users = users;
         this.auth = auth;
         this.machines = machines;
         this.json = json;
+        this.cmDevices = cmDevices;
     }
 
-    Start start(String deviceName, String serialNo) {
-        if (serialNo != null) {
+    @Transactional
+    public Start start(String deviceName, String serialNo, String cmKey) {
+        var cm = cmDevices.forScanStart(serialNo, cmKey);
+        if (cm != null) {
+            String label = cm.name() + " · " + cm.serialNo();
+            deviceName = label.length() <= 120 ? label : cm.serialNo();
+        } else if (serialNo != null) {
             var machine = machines.requireActiveBySerialNo(serialNo);
             String label = machine.name() + " · " + machine.serialNo();
             deviceName = label.length() <= 120 ? label : machine.serialNo();
@@ -93,9 +102,11 @@ public class DeviceLoginService {
             throw new IllegalStateException("无法生成设备登录二维码", e);
         }
         db.update("""
-            INSERT INTO device_login_requests (scan_id, device_secret_hash, device_name, verification_code, expires_at)
-            VALUES (?, ?, NULLIF(?, ''), ?, ?)
-            """, scanId, Times.sha256Hex(secret), deviceName == null ? null : deviceName.strip(), code, expiresAt);
+            INSERT INTO device_login_requests
+                (scan_id, device_secret_hash, device_name, verification_code, expires_at, cm_device_sn, cm_key_hash)
+            VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?)
+            """, scanId, Times.sha256Hex(secret), deviceName == null ? null : deviceName.strip(), code, expiresAt,
+            cm == null ? null : cm.serialNo(), cm == null ? null : cm.keyHash());
         return new Start(scanId, payload, secret, code, expiresAt.toInstant().toString(), POLL_INTERVAL_SECONDS);
     }
 
@@ -116,8 +127,8 @@ public class DeviceLoginService {
     }
 
     @Transactional
-    public Map<String, Object> poll(String scanId, String secretHash, String ip) {
-        Challenge challenge = forDevice(scanId, secretHash);
+    public Map<String, Object> poll(String scanId, String secretHash, String ip, String cmKey) {
+        Challenge challenge = forDevice(scanId, secretHash, cmKey);
         if (challenge.status().equals("redeemed") || challenge.status().equals("cancelled")) return status(challenge.status());
         if (challenge.expired()) return status("expired");
         if (challenge.userId() == null) return status("pending");
@@ -129,15 +140,16 @@ public class DeviceLoginService {
             return status("cancelled");
         }
         if (challenge.expired()) return status("expired");
-        var result = new LinkedHashMap<>(auth.finishLogin(challenge.userId(), challenge.deviceName(), ip));
+        var result = new LinkedHashMap<>(auth.finishLogin(challenge.userId(), challenge.deviceName(), ip,
+            challenge.cmDeviceSn(), challenge.cmDeviceSn() == null ? null : scanId));
         setStatus(scanId, "redeemed");
         result.put("status", "signed_in");
         return result;
     }
 
     @Transactional
-    public Map<String, Object> cancel(String scanId, String secretHash) {
-        Challenge challenge = forDevice(scanId, secretHash);
+    public Map<String, Object> cancel(String scanId, String secretHash, String cmKey) {
+        Challenge challenge = forDevice(scanId, secretHash, cmKey);
         if (challenge.status().equals("redeemed")) throw BizException.conflict("二维码已使用，请在设备上退出登录");
         if (challenge.status().equals("cancelled")) return status("cancelled");
         if (challenge.expired()) return status("expired");
@@ -150,8 +162,13 @@ public class DeviceLoginService {
         db.update("DELETE FROM device_login_requests WHERE expires_at <= CURRENT_TIMESTAMP - INTERVAL '10 minutes'");
     }
 
-    private Challenge forDevice(String scanId, String secretHash) {
-        return find(SELECT + " AND device_secret_hash = ? FOR UPDATE", scanId, secretHash);
+    private Challenge forDevice(String scanId, String secretHash, String cmKey) {
+        Challenge challenge = find(SELECT + " AND device_secret_hash = ? FOR UPDATE", scanId, secretHash);
+        if (challenge.cmDeviceSn() != null) {
+            var device = cmDevices.require(challenge.cmDeviceSn(), cmKey, true, false);
+            if (!device.keyHash().equals(challenge.cmKeyHash())) throw BizException.forbidden("扫码设备凭据已变更");
+        }
+        return challenge;
     }
 
     private Challenge find(String query, Object... arguments) {

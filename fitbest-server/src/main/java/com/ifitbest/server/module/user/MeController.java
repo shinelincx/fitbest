@@ -1,6 +1,8 @@
 package com.ifitbest.server.module.user;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ifitbest.server.common.auth.Authed;
 import com.ifitbest.server.common.auth.CurrentUser;
 import com.ifitbest.server.common.error.BizException;
+import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.infra.persistence.IdentityType;
 import com.ifitbest.server.module.user.UsersService.Verification;
 
@@ -47,13 +50,14 @@ public class MeController {
 
     // ---------- 请求体 ----------
 
-    public enum ProfileField { avatar, gender, birthYear, heightCm, weightKg }
+    public enum ProfileField { avatar, gender, birthYear, birthDate, heightCm, weightKg }
 
     public record UpdateMeBody(
         @Size(min = 1, max = 20, message = "昵称不能为空") String nickname,
         @Size(max = 64 * 1024) String avatar,
         @Pattern(regexp = "male|female|other") String gender,
         @Min(1900) @Max(value = 2100) BigDecimal birthYear,
+        @Pattern(regexp = "[0-9]{4}-[0-9]{2}-[0-9]{2}", message = "完整生日请使用 YYYY-MM-DD 格式") String birthDate,
         @DecimalMin("50") @DecimalMax("250") BigDecimal heightCm,
         @DecimalMin("20") @DecimalMax("300") BigDecimal weightKg,
         Set<@NotNull ProfileField> clear) {
@@ -111,7 +115,7 @@ public class MeController {
     @PatchMapping
     public Map<String, Object> updateMe(@CurrentUser UUID userId, @Valid @RequestBody UpdateMeBody body) {
         return users.updateMe(userId, body.nickname(), body.avatar(), body.gender(),
-            wholeNumber(body.birthYear()), oneDecimal(body.heightCm()), oneDecimal(body.weightKg()),
+            wholeNumber(body.birthYear()), parseBirthDate(body.birthDate()), oneDecimal(body.heightCm()), oneDecimal(body.weightKg()),
             body.clear() == null ? Set.of() : body.clear());
     }
 
@@ -127,6 +131,17 @@ public class MeController {
         } catch (ArithmeticException e) {
             throw BizException.badRequest("请填写整数");
         }
+    }
+
+    private static LocalDate parseBirthDate(String value) {
+        if (value == null) return null;
+        try {
+            LocalDate date = LocalDate.parse(value);
+            if (date.getYear() >= 1900 && !date.isAfter(LocalDate.now(Times.SHANGHAI))) return date;
+        } catch (DateTimeParseException ignored) {
+            // Invalid calendar dates use the same response as out-of-range dates.
+        }
+        throw BizException.badRequest("请填写有效的出生日期");
     }
 
     private static BigDecimal oneDecimal(BigDecimal value) {

@@ -11,6 +11,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.config.FitbestProperties;
 import com.ifitbest.server.infra.persistence.UserRepo;
+import com.ifitbest.server.infra.persistence.UserSessionRepo;
+import com.ifitbest.server.common.util.Times;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -23,15 +25,18 @@ import jakarta.servlet.http.HttpServletResponse;
 public class UserAuthInterceptor implements HandlerInterceptor {
 
     public static final String ATTR_USER_ID = "fitbest.userId";
+    public static final String ATTR_CM_SESSION_ID = "fitbest.cmSessionId";
 
     private final JwtCodec jwt;
     private final FitbestProperties props;
     private final UserRepo users;
+    private final UserSessionRepo sessions;
 
-    public UserAuthInterceptor(JwtCodec jwt, FitbestProperties props, UserRepo users) {
+    public UserAuthInterceptor(JwtCodec jwt, FitbestProperties props, UserRepo users, UserSessionRepo sessions) {
         this.jwt = jwt;
         this.props = props;
         this.users = users;
+        this.sessions = sessions;
     }
 
     @Override
@@ -55,9 +60,11 @@ public class UserAuthInterceptor implements HandlerInterceptor {
             throw BizException.unauthorized("请先登录");
         }
         UUID userId;
+        UUID cmSessionId;
         try {
             Map<String, Object> claims = jwt.verify(token, JwtCodec.TYP_ACCESS, props.getJwt().getAccessSecret());
             userId = UUID.fromString(String.valueOf(claims.get("sub")));
+            cmSessionId = claims.get("cmSid") == null ? null : UUID.fromString(String.valueOf(claims.get("cmSid")));
         } catch (Exception e) {
             if (optional) {
                 return true;
@@ -69,6 +76,23 @@ public class UserAuthInterceptor implements HandlerInterceptor {
                 return true;
             }
             throw BizException.unauthorized("登录已过期，请重新登录");
+        }
+        if (cmSessionId != null) {
+            String path = request.getServletPath();
+            String method = request.getMethod();
+            boolean allowed = ("GET".equals(method) && "/api/v1/me".equals(path))
+                || ("POST".equals(method) && ("/api/v1/integrations/lefu-cm/member-binding".equals(path)
+                    || "/api/v1/auth/logout".equals(path)));
+            if (!allowed) {
+                if (optional) return true;
+                throw BizException.forbidden("CM 设备会话无权访问此接口");
+            }
+            var session = sessions.findById(cmSessionId).orElse(null);
+            if (session == null || session.getCmDeviceSn() == null || !session.getUserId().equals(userId)
+                || session.getRevokedAt() != null || !session.getExpiresAt().isAfter(Times.nowUtc())) {
+                throw BizException.unauthorized("设备登录已失效，请重新扫码");
+            }
+            request.setAttribute(ATTR_CM_SESSION_ID, cmSessionId);
         }
         request.setAttribute(ATTR_USER_ID, userId.toString());
         return true;

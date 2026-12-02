@@ -4,6 +4,7 @@ import com.ifitbest.server.common.auth.Authed;
 import com.ifitbest.server.common.auth.CurrentUser;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
+import com.ifitbest.server.module.cm.CmDevices;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -106,7 +107,8 @@ public class DeviceLoginController {
     public ResponseEntity<?> start(@Valid @RequestBody(required = false) StartBody body, HttpServletRequest request) {
         long retry = limit("start:" + clientIp(request), 60, STARTS_PER_MINUTE);
         if (retry > 0) return throttled(retry);
-        return privateResponse(login.start(body == null ? null : body.deviceName(), body == null ? null : body.serialNo()));
+        return privateResponse(login.start(body == null ? null : body.deviceName(), body == null ? null : body.serialNo(),
+            request.getHeader(CmDevices.KEY_HEADER)));
     }
 
     @Authed
@@ -154,7 +156,7 @@ public class DeviceLoginController {
         String secretHash = Times.sha256Hex(body.deviceSecret());
         retry = limit("poll:request:" + body.scanId() + ":" + secretHash, POLL_RATE_LIMIT_WINDOW_SECONDS, 3);
         if (retry > 0) return throttled(retry);
-        return privateResponse(login.poll(body.scanId(), secretHash, ip));
+        return privateResponse(login.poll(body.scanId(), secretHash, ip, request.getHeader(CmDevices.KEY_HEADER)));
     }
 
     @Operation(summary = "设备取消扫码请求", description = "离开设备端扫码页面时，可取消未领取的请求。已领取的会话通过常规退出接口结束。")
@@ -163,9 +165,10 @@ public class DeviceLoginController {
     @ApiResponse(responseCode = "404", description = "扫码请求或设备凭证无效", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @ApiResponse(responseCode = "409", description = "会话已领取", content = @Content(schema = @Schema(implementation = DeviceLoginError.class)))
     @PostMapping("/cancel")
-    public ResponseEntity<Map<String, Object>> cancel(@RequestBody DeviceBody body) {
+    public ResponseEntity<Map<String, Object>> cancel(@RequestBody DeviceBody body, HttpServletRequest request) {
         validateDevice(body);
-        return privateResponse(login.cancel(body.scanId(), Times.sha256Hex(body.deviceSecret())));
+        return privateResponse(login.cancel(body.scanId(), Times.sha256Hex(body.deviceSecret()),
+            request.getHeader(CmDevices.KEY_HEADER)));
     }
 
     private long limit(String name, int seconds, int count) {

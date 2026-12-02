@@ -18,6 +18,7 @@ import Settings, { FeedbackSettings, LanguageSettings, TrainingPreferences } fro
 import Install from './pages/profile/Install'
 import Identities from './pages/profile/Identities'
 import DoorAccess from './pages/profile/DoorAccess'
+import BodyMeasurements from './pages/profile/BodyMeasurements'
 import Data from './pages/profile/Data'
 import About from './pages/profile/About'
 import AuthPage from './pages/Auth'
@@ -54,6 +55,7 @@ export default function App() {
             <Route path="/records" element={<Records />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/profile/edit" element={<AccountPage><EditProfile /></AccountPage>} />
+            <Route path="/profile/body-measurements/:id?" element={<AccountPage><BodyMeasurements /></AccountPage>} />
             <Route path="/profile/door-access" element={supportsDoorAccess ? <AccountPage><DoorAccess /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/goals" element={<AccountPage><EditProfile goals /></AccountPage>} />
             <Route

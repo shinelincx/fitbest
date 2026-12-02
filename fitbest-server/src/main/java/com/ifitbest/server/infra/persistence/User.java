@@ -1,6 +1,7 @@
 package com.ifitbest.server.infra.persistence;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -30,6 +31,9 @@ public class User {
 
     @Column(name = "birth_year")
     private Integer birthYear;
+
+    @Column(name = "birth_date")
+    private LocalDate birthDate;
 
     @Column(name = "height_cm", precision = 5, scale = 1)
     private BigDecimal heightCm;
