@@ -1041,10 +1041,21 @@ def pilot_hardware_receipt(project, pilot_account):
         if not row[kind]:
             continue
         batch = read("/issue/v1/issuedJob/batchDetailPage", {"batchNo": row[kind], "page": 1, "size": 50}, "POST")
+        batch_rows = batch.get("data")
+        batch_rows = batch_rows if isinstance(batch_rows, list) else []
         matches = [{"type": item.get("dataType"), "operation": item.get("operateType"), "status": item.get("sendStatus")}
-                   for item in (batch.get("data") or []) if item.get("personNo")==row["person"]
+                   for item in batch_rows if item.get("personNo")==row["person"]
                    and item.get("deviceSerial") in (row["serial"], row["door"])]
-        print(json.dumps({"receipt_for": kind, "vendor_code": batch.get("code"), "matches": matches}))
+        print(json.dumps({"receipt_for": kind, "vendor_code": batch.get("code"),
+                          "returned_count": len(batch_rows), "matches": matches}))
+    permissions = read("/issue/v1/personDevice/page", {"personNos": [row["person"]],
+                       "deviceSerials": [row["serial"], row["door"]], "page": 1, "size": 20}, "POST")
+    current = permissions.get("data")
+    current = current if isinstance(current, list) else []
+    summary = [{key: (item.get(key) or {}).get("infoStatus") for key in ("userVO", "faceVO", "cardVO")}
+               for item in current if item.get("personNo")==row["person"]
+               and item.get("deviceSerial") in (row["serial"], row["door"])]
+    print(json.dumps({"permission_readback_code": permissions.get("code"), "exact_target_credential_status": summary}))
     events = read("/issue/v1/event/person/page", {"deviceSerial": row["door"], "personNos": [row["person"]],
                   "startDate": "2026-12-02 19:26:00", "endDate": row["end_query"], "accessTypes": [2, 4],
                   "page": 1, "size": 20}, "POST")
