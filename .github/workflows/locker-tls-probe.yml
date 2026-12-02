@@ -1,24 +1,45 @@
-name: Probe production locker TLS
+name: Verify or resume production locker deployment
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect the existing private broker or resume the verified locker release
+        required: true
+        default: inspect
+        type: choice
+        options:
+          - inspect
+          - resume
+
+concurrency:
+  group: fitbest-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   probe:
     if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 32
     env:
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
       DEPLOY_USER: ${{ vars.DEPLOY_USER }}
       DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+      DEPLOY_COMPOSE_PROJECT: ${{ vars.DEPLOY_COMPOSE_PROJECT }}
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
       DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - name: Compare host and broker certificate chains
+        if: inputs.mode == 'inspect'
         run: |
           set -euo pipefail
           [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && ${DEPLOY_PORT:-22} =~ ^[0-9]+$ ]]
@@ -48,3 +69,41 @@ jobs:
               openssl x509 -noout -subject -issuer -dates -fingerprint -sha256 || true
           docker exec "$broker" emqx ctl status
           SH
+
+      - name: Resume the already verified release
+        if: inputs.mode == 'resume'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FITBEST_PRODUCTION_ENV: ${{ secrets.FITBEST_PRODUCTION_ENV }}
+          FITBEST_LOCKER_BROKER_ENABLED: ${{ vars.FITBEST_LOCKER_BROKER_ENABLED }}
+          FITBEST_LOCKER_PILOT_GYM_CODE: ${{ vars.FITBEST_LOCKER_PILOT_GYM_CODE }}
+          FITBEST_IMAGE_NAMESPACE: ghcr.io/shinelincx/fitbest
+          FITBEST_RELEASE_TAG: sha-5b2ac8c9430a46ba54ea27055c0fa5a51725cbea
+          FITBEST_SERVER_DIGEST: sha256:455e82d3b530d5b71bac013eaff5fe2d74a65d8cf94f797418dd68140f1ef952
+          FITBEST_WEB_DIGEST: sha256:ad564ca4f12739c1b4f13fc184f20c7a7f094c599f534c4ca16b7c164b7ac93f
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "${FITBEST_RELEASE_TAG#sha-}" HEAD
+          gh run view 46842097381 --json headSha,jobs --jq '. as $run |
+            [.jobs[] | select(.conclusion=="success") | .name] as $passed |
+            $run.headSha == "5b2ac8c9430a46ba54ea27055c0fa5a51725cbea"
+              and ($passed | index("Build and test") != null and index("Publish containers") != null)' | grep -Fx true
+          [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && ${DEPLOY_PORT:-22} =~ ^[0-9]+$ ]]
+          [[ $DEPLOY_COMPOSE_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
+          ssh -i "$work/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o "UserKnownHostsFile=$work/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- "$DEPLOY_COMPOSE_PROJECT" <<'SH'
+          set -euo pipefail
+          active=$(docker ps --filter "label=com.docker.compose.project=$1" \
+            --filter 'label=com.docker.compose.service=fitbest-server' --format '{{.Image}}')
+          case "$active" in
+            ghcr.io/shinelincx/fitbest-server:sha-6a5607b4cf946c2c6623d6b3cf7566c8af897fd1|ghcr.io/shinelincx/fitbest-server:sha-5b2ac8c9430a46ba54ea27055c0fa5a51725cbea) ;;
+            *) echo 'The active Fitbest revision changed. Refusing to replace it.' >&2; exit 1 ;;
+          esac
+          SH
+          bash fitbest-server/deploy/github-actions-deploy.sh

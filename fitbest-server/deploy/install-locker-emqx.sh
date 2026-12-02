@@ -26,21 +26,50 @@ if [[ -n $mounted_name && $existing_digest != "sha256:$digest" ]]; then
   exit 1
 fi
 
+write_tls() {
+  local target=$1
+  cat > "$target/ca.cnf" <<'EOF'
+[req]
+prompt=no
+distinguished_name=dn
+[dn]
+CN=Fitbest Locker MQTT CA
+[locker_ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+EOF
+  cat > "$target/leaf.cnf" <<'EOF'
+[req]
+prompt=no
+distinguished_name=dn
+[dn]
+CN=fitbest-locker-emqx
+[locker_server]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid:always
+subjectAltName=DNS:fitbest-locker-emqx
+EOF
+  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -sha256 -config "$target/ca.cnf" -extensions locker_ca \
+    -keyout "$target/ca.key" -out "$target/ca.crt" 2>/dev/null
+  openssl req -new -newkey rsa:2048 -nodes -config "$target/leaf.cnf" \
+    -keyout "$target/server.key" -out "$target/server.csr" 2>/dev/null
+  openssl x509 -req -in "$target/server.csr" -CA "$target/ca.crt" -CAkey "$target/ca.key" \
+    -CAcreateserial -out "$target/server.crt" -days 397 -sha256 \
+    -extfile "$target/leaf.cnf" -extensions locker_server 2>/dev/null
+  openssl verify -purpose sslserver -verify_hostname "$broker" -CAfile "$target/ca.crt" "$target/server.crt"
+}
+
 if [[ ! -d $state/config ]]; then
   if [[ -n $mounted_name ]]; then
     echo 'Existing locker broker configuration was not found.' >&2
     exit 1
   fi
   staging=$(mktemp -d "$state/config.XXXXXX")
-  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -sha256 -subj '/CN=Fitbest Locker MQTT CA' \
-    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-    -keyout "$staging/ca.key" -out "$staging/ca.crt" 2>/dev/null
-  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$broker" \
-    -keyout "$staging/server.key" -out "$staging/server.csr" 2>/dev/null
-  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' \
-    "$broker" > "$staging/server.ext"
-  openssl x509 -req -in "$staging/server.csr" -CA "$staging/ca.crt" -CAkey "$staging/ca.key" \
-    -CAcreateserial -out "$staging/server.crt" -days 397 -sha256 -extfile "$staging/server.ext" 2>/dev/null
+  write_tls "$staging"
   printf 'user_id,password,is_superuser\nfitbest-locker-app,%s,false\n' "$(openssl rand -hex 32)" > "$staging/users.csv"
   cat > "$staging/acl.conf" <<'EOF'
 {allow, {username, "fitbest-locker-app"}, publish, ["fitbest/lockers/+/request"]}.
@@ -89,6 +118,27 @@ EOF
   chown 1000:1000 "$staging/broker/server.key" "$staging/broker/users.csv"
   chmod 400 "$staging/broker/server.key" "$staging/broker/users.csv"
   mv "$staging" "$state/config"
+fi
+
+if ! openssl verify -purpose sslserver -verify_hostname "$broker" \
+    -CAfile "$state/config/ca.crt" "$state/config/broker/server.crt"; then
+  if [[ -e $state/app.env ]]; then
+    echo 'Activated locker broker requires explicit certificate rotation.' >&2
+    exit 1
+  fi
+  tls=$(mktemp -d "$state/tls-bootstrap-repair.XXXXXX")
+  write_tls "$tls"
+  install -d -m 700 "$tls/old"
+  cp -p -- "$state/config/ca.crt" "$state/config/ca.key" "$state/config/broker/server.crt" \
+    "$state/config/broker/server.key" "$tls/old/"
+  install -m 600 "$tls/ca.key" "$state/config/ca.key"
+  install -m 644 "$tls/ca.crt" "$state/config/ca.crt"
+  install -m 444 "$tls/server.crt" "$state/config/broker/server.crt"
+  install -m 400 -o 1000 -g 1000 "$tls/server.key" "$state/config/broker/server.key"
+  if [[ -n $mounted_name ]]; then
+    docker restart "$broker" > /dev/null
+  fi
+  echo 'Replaced the unused bootstrap certificates after verifying the new chain.'
 fi
 
 if [[ -z $mounted_name ]]; then
