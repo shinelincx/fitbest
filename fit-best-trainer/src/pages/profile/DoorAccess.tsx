@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, Navigate } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import PageHeader from '../../components/PageHeader'
 import { useAuth } from '../../context/AuthContext'
@@ -30,6 +30,9 @@ export default function DoorAccess() {
   const { t } = useTranslation()
   const { user } = useAuth()
   const userId = user?.id
+  const [params] = useSearchParams()
+  const reservationGym = params.get('gym')
+  const reservationGymName = params.get('name')
   const [result, setResult] = useState<{ userId: string; data: Snapshot }>()
   const snapshot = result?.userId === userId ? result?.data : undefined
   const [error, setError] = useState('')
@@ -123,6 +126,7 @@ export default function DoorAccess() {
     body.set('consent', 'true')
     body.set('photo', checkedPhoto, 'face.jpg')
     void action(async () => {
+      if (reservationGym) body.set('gymId', reservationGym)
       await request('/me/door-access/requests', { method: 'POST', userId, body })
       setCandidate(undefined)
     })
@@ -134,6 +138,7 @@ export default function DoorAccess() {
     body.set('kind', 'card')
     body.set('cardNo', cardNo.trim())
     void action(async () => {
+      if (reservationGym) body.set('gymId', reservationGym)
       await request('/me/door-access/requests', { method: 'POST', userId, body })
       setCardNo('')
     })
@@ -146,6 +151,10 @@ export default function DoorAccess() {
   return (
     <main className="mx-auto max-w-xl space-y-4 px-4 py-5">
       <PageHeader title="门店门禁" />
+      {reservationGym && <div className={panel}>
+        <p className="text-sm">{t('为门店预约开通门禁')} · {reservationGymName}</p>
+        <Link className={button} to={'/profile/store-reservations?gym=' + reservationGym}>{t('返回门店预约')}</Link>
+      </div>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {!snapshot && !error && <p role="status">{t('加载中…')}</p>}
       {snapshot && !snapshot.phoneReady && (

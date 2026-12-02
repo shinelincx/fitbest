@@ -565,3 +565,30 @@ test('数据字典可在选定市下新增区县', async ({ page }) => {
   await form.getByRole('button', { name: /确\s*定|OK/ }).click()
   expect((await saved).postDataJSON()).toEqual({ code: '440199', name: '测试区', parentCode: '440100' })
 })
+
+
+test('门店预约规则按店保存最晚预约分钟数', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  await page.route('**/admin/gyms', route => route.fulfill({ json: [{ id: 'gym-1', name: '试点门店', orgName: '测试组织' }] }))
+  await page.route('**/admin/store-reservations/gyms/gym-1/bookings*', route => route.fulfill({ json: [] }))
+  await page.route('**/admin/store-reservations/gyms/gym-1/devices', route => route.fulfill({ json: [] }))
+  const initial = { enabled: false, deviceId: null, daysAhead: 7, cutoffMinutes: null, earlyMinutes: 0, weekly: [], exceptions: [] }
+  let saved: typeof initial | undefined
+  await page.route('**/admin/store-reservations/gyms/gym-1', route => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON()
+    return route.fulfill({ json: saved ?? initial })
+  })
+
+  await page.goto('/fit-best/store-reservations')
+  await page.getByRole('button', { name: '预约配置', exact: true }).click()
+  const lead = page.getByRole('spinbutton', { name: '最晚预约提前分钟数' })
+  await expect(lead).toHaveValue('')
+  await lead.fill('45')
+  await page.getByRole('button', { name: '添加每周时段' }).click()
+  await page.getByRole('button', { name: '保存预约规则' }).click()
+  await expect(page.getByText('预约规则已保存')).toBeVisible()
+  expect(saved).toEqual({
+    ...initial, cutoffMinutes: 45, weekly: [{ day: 1, start: '18:00', end: '19:00', capacity: 1 }],
+  })
+})

@@ -19,6 +19,7 @@ import Install from './pages/profile/Install'
 import Identities from './pages/profile/Identities'
 import DoorAccess from './pages/profile/DoorAccess'
 import BodyMeasurements from './pages/profile/BodyMeasurements'
+import StoreReservations from './pages/profile/StoreReservations'
 import Data from './pages/profile/Data'
 import About from './pages/profile/About'
 import AuthPage from './pages/Auth'
@@ -57,6 +58,7 @@ export default function App() {
             <Route path="/profile/edit" element={<AccountPage><EditProfile /></AccountPage>} />
             <Route path="/profile/body-measurements/:id?" element={<AccountPage><BodyMeasurements /></AccountPage>} />
             <Route path="/profile/door-access" element={supportsDoorAccess ? <AccountPage><DoorAccess /></AccountPage> : <Navigate to="/profile" replace />} />
+            <Route path="/profile/store-reservations" element={supportsDoorAccess ? <AccountPage requireLogin><StoreReservations /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/goals" element={<AccountPage><EditProfile goals /></AccountPage>} />
             <Route
               path="/profile/security"

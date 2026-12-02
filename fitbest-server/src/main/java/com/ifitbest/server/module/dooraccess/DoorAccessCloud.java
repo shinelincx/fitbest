@@ -288,13 +288,149 @@ class DoorAccessCloud {
         }
     }
 
+
     String group(Site site, UUID grant, String person) {
+        return group(site, grant, person, null);
+    }
+
+    String group(Site site, UUID grant, String person, String timePlan) {
         String existing = findGroup(site, grant);
-        if (existing != null) return existing;
-        return requireNumericId(business(site, "POST", "/issue/v1/authorityConfig/add", Map.of(
-            "configName", groupName(grant), "configDesc", "Fitbest " + grant, "selectSubjectType", 1,
-            "persons", List.of(Map.of("type", 1, "id", person)),
-            "devices", List.of(Map.of("type", 1, "id", site.deviceSerial())))).path("data"));
+        if (existing == null) {
+            var fields = new HashMap<String, Object>(Map.of(
+                "configName", groupName(grant), "configDesc", "Fitbest " + grant, "selectSubjectType", 1,
+                "persons", List.of(Map.of("type", 1, "id", person)),
+                "devices", List.of(Map.of("type", 1, "id", site.deviceSerial()))));
+            if (timePlan != null) fields.put("timePlanId", new BigInteger(timePlan));
+            existing = requireNumericId(business(site, "POST", "/issue/v1/authorityConfig/add", fields).path("data"));
+        }
+        if (timePlan != null) verifyReservationGroup(site, existing, person, timePlan);
+        return existing;
+    }
+
+    private void verifyReservationGroup(Site site, String groupId, String person, String timePlan) {
+        var detail = business(site, "GET", "/issue/v1/authorityConfig/detail", Map.of("id", groupId)).path("data");
+        var devices = detail.path("deviceResponseVOList");
+        var persons = detail.path("personResponseVOList");
+        if (!timePlan.equals(detail.path("timePlanId").asText())
+            || !devices.isArray() || devices.size() != 1 || !site.deviceSerial().equals(devices.path(0).path("deviceSerial").asText())
+            || !persons.isArray() || persons.size() != 1 || !person.equals(persons.path(0).path("personNo").asText())) {
+            deleteGroup(site, groupId);
+            throw new IllegalStateException("海康权限组与该次预约的人员、入口或时间窗不匹配");
+        }
+    }
+
+    record ReservationPlan(String id, String holidayId) {}
+
+    ReservationPlan reservationPlan(Site site, java.time.LocalDateTime start, java.time.LocalDateTime end) {
+        if (!internalApplication()) throw new IllegalStateException("当前海康应用无法新建预约时间计划");
+        String fingerprint = UUID.nameUUIDFromBytes((site.authTeamNo() + "|" + start + "|" + end)
+            .getBytes(StandardCharsets.UTF_8)).toString().replace("-", "").substring(0, 20);
+        String name = "FB-R-" + fingerprint;
+        String plans = "/time/v1/plan";
+        String holidays = plans + "/holiday/group";
+        var dates = reservationDates(start, end);
+        String plan = reservationResource(site, plans, "timePlanName", name);
+        if (plan == null) {
+            String holiday = reservationResource(site, holidays, "holidayGroupName", name);
+            if (holiday == null) {
+                business(site, "POST", holidays + "/add", Map.of("holidayGroupName", name,
+                    "holidayGroupDesc", "Fitbest booking", "holidayList", holidayPayload(dates)));
+                holiday = reservationResource(site, holidays, "holidayGroupName", name);
+            }
+            if (holiday == null) throw new IllegalStateException("海康节假日组尚未返回可核对记录");
+            plan = requireNumericId(business(site, "POST", plans + "/add", Map.of("timePlanName", name,
+                "timePlanDesc", "Fitbest booking", "timePlanHolidayGroupId", new BigInteger(holiday),
+                "timePlanWorkdayDTOList", List.of())).path("data"));
+        }
+        var detail = business(site, "GET", plans + "/detail", Map.of("id", plan)).path("data");
+        var weekdays = detail.path("timePlanWorkdayVOList");
+        var actual = detail.path("timePlanHolidayGroupVO").path("holidayList");
+        if (!name.equals(detail.path("timePlanName").asText()) || detail.path("isDefault").asInt(-1) != 0
+            || !weekdays.isArray() || !actual.isArray() || actual.size() != dates.size()) {
+            throw new IllegalStateException("海康时间计划无法核对为单次预约窗口");
+        }
+        for (var weekday : weekdays) {
+            if (!weekday.path("periodList").isArray() || !weekday.path("periodList").isEmpty()) {
+                throw new IllegalStateException("海康预约时间计划包含循环时段");
+            }
+        }
+        for (var expected : dates) {
+            boolean found = false;
+            for (var day : actual) {
+                if (day.path("holidayStartDate").asText().equals(expected.get("holidayStartDate"))
+                    && day.path("holidayEndDate").asText().equals(expected.get("holidayEndDate"))) {
+                    var period = day.path("periodList");
+                    found = period.isArray() && period.size() == 1 &&
+                        samePeriod(period.path(0), (String) expected.get("start"), (String) expected.get("end"));
+                }
+            }
+            if (!found) throw new IllegalStateException("海康实际时间计划与预约时段不一致");
+        }
+        return new ReservationPlan(plan, requireNumericId(detail.path("timePlanHolidayGroupVO").path("id")));
+    }
+
+    void deleteReservationPlan(UUID org, String team, String plan, String holiday) {
+        var site = new Site(org, team, null, null, false);
+        deletePlanResource(site, "/time/v1/plan/del", plan);
+        deletePlanResource(site, "/time/v1/plan/holiday/group/del", holiday);
+    }
+
+    private void deletePlanResource(Site site, String path, String id) {
+        try {
+            business(site, "GET", path, Map.of("id", id));
+        } catch (Failure failure) {
+            if (failure.code != 206003) throw failure;
+        }
+    }
+
+    private static boolean samePeriod(JsonNode actual, String start, String end) {
+        try {
+            return java.time.LocalTime.parse(actual.path("startTime").asText()).equals(java.time.LocalTime.parse(start))
+                && java.time.LocalTime.parse(actual.path("endTime").asText()).equals(java.time.LocalTime.parse(end));
+        } catch (java.time.format.DateTimeParseException e) {
+            return false;
+        }
+    }
+
+    private static List<Map<String, Object>> reservationDates(java.time.LocalDateTime start,
+                                                               java.time.LocalDateTime end) {
+        // The device plan is expressed in local calendar days.
+        var dates = new ArrayList<Map<String, Object>>();
+        var format = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
+        while (start.isBefore(end)) {
+            var nextDay = start.toLocalDate().plusDays(1).atStartOfDay();
+            String from = start.format(format);
+            String to = end.isBefore(nextDay) ? end.format(format) : "23:59:59";
+            String date = start.toLocalDate().toString();
+            dates.add(Map.of("holidayName", "Fitbest " + date, "holidayStartDate", date, "holidayEndDate", date,
+                "start", from, "end", to));
+            start = nextDay;
+        }
+        return dates;
+    }
+
+    private static List<Map<String, Object>> holidayPayload(List<Map<String, Object>> dates) {
+        return dates.stream().map(date -> Map.<String, Object>of("holidayName", date.get("holidayName"),
+            "holidayStartDate", date.get("holidayStartDate"), "holidayEndDate", date.get("holidayEndDate"),
+            "periodList", List.of(Map.of("startTime", date.get("start"), "endTime", date.get("end"))))).toList();
+    }
+
+    private String reservationResource(Site site, String path, String nameKey, String name) {
+        var rows = business(site, "GET", path + "/list", Map.of()).path("data");
+        if (!rows.isArray()) throw new IllegalStateException("海康时间计划列表格式异常");
+        String found = null;
+        for (var row : rows) {
+            if (!name.equals(row.path(nameKey).asText())) continue;
+            if (found != null) throw new IllegalStateException("海康存在重复的预约时间计划");
+            found = requireNumericId(row.path("id"));
+        }
+        return found;
+    }
+
+    JsonNode reservationEvents(Site site, String person, String from, String to, int page) {
+        return business(site, "POST", "/issue/v1/event/person/page", Map.of("deviceSerials", List.of(site.deviceSerial()),
+            "personNos", List.of(person), "authResults", List.of(1), "accessTypes", List.of(2, 4),
+            "startDate", from, "endDate", to, "page", page, "size", 20));
     }
 
     String findGroup(Site site, UUID grant) {
@@ -419,8 +555,8 @@ class DoorAccessCloud {
             if ("GET".equals(method)) {
                 String query = fields.entrySet().stream().sorted(Map.Entry.comparingByKey())
                     .map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("&"));
-                if (encrypt) query = "querySecret=" + encode(rsa(true, query));
-                request = HttpRequest.newBuilder(URI.create(base + path + "?" + query)).GET();
+                if (encrypt && !query.isEmpty()) query = "querySecret=" + encode(rsa(true, query));
+                request = HttpRequest.newBuilder(URI.create(base + path + (query.isEmpty() ? "" : "?" + query))).GET();
             } else {
                 String body = json.writeValueAsString(fields);
                 if (encrypt) body = json.writeValueAsString(Map.of("bodySecret", rsa(true, body)));

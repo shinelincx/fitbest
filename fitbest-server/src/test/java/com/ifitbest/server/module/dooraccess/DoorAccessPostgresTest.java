@@ -84,10 +84,204 @@ class DoorAccessPostgresTest {
     @Autowired TestRestTemplate http;
     @Autowired JwtCodec jwt;
     @Autowired DoorAccessSync sync;
+    @Autowired DoorAccessSettings settings;
 
     @AfterAll
     static void stopFake() {
         FAKE.server.stop(0);
+    }
+
+    @Test
+    void aNewGymDefaultsClosedAndDoesNotAcceptUnverifiedDevices() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID gym = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?, '预约测试', ?)", org, org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code) VALUES (?,?,'预约试点',?)", gym, org, gym.toString());
+        String token = admin(actor, org, "super", null, testPhone(actor));
+        String path = "/api/v1/admin/store-reservations/gyms/" + gym;
+
+        var initial = call(HttpMethod.GET, path, token, null);
+        assertThat(initial.getStatusCode().value()).isEqualTo(200);
+        var config = new ObjectMapper().readTree(initial.getBody());
+        assertThat(config.path("enabled").asBoolean()).isFalse();
+        assertThat(config.path("daysAhead").asInt()).isEqualTo(7);
+        assertThat(config.path("cutoffMinutes").isNull()).isTrue();
+
+        var unsupported = call(HttpMethod.PUT, path, token, Map.of(
+            "enabled", true, "deviceId", UUID.randomUUID(), "daysAhead", 7, "cutoffMinutes", 15,
+            "earlyMinutes", 0, "weekly", List.of(Map.of("day", 1, "start", "18:00", "end", "19:00", "capacity", 2)),
+            "exceptions", List.of()));
+        assertThat(unsupported.getStatusCode().value()).isEqualTo(409);
+    }
+
+    @Test
+    void concurrentRequestsReserveOnlyOneSeatAndCancellationReturnsIt() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID gym = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?, '预约测试', ?)", org, org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code,timezone) VALUES (?,?,'预约试点',?,'UTC')", gym, org, gym.toString());
+        String team = "T-" + org;
+        db.update("INSERT INTO door_access_teams(org_id,auth_team_no,department_no,enabled) VALUES (?,?,'DEP',true)", org, team);
+        db.update("""
+            INSERT INTO door_access_devices(id,org_id,gym_id,auth_team_no,serial,name,enabled,managed)
+            VALUES(?,?,?,?,?,'正门',true,true)
+            """, device, org, gym, team, "D-" + device);
+        db.update("INSERT INTO store_reservation_device_checks(device_id,evidence,min_lead_minutes) VALUES (?,'isolated',5)", device);
+
+        try {
+            String platform = admin(actor, org, "super", null, testPhone(actor));
+            String configPath = "/api/v1/admin/store-reservations/gyms/" + gym;
+            var tomorrow = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1);
+            var start = tomorrow.atTime(18, 0).atOffset(java.time.ZoneOffset.UTC);
+            assertThat(call(HttpMethod.PUT, configPath, platform, Map.of(
+                "enabled", true, "deviceId", device, "daysAhead", 7, "cutoffMinutes", 15,
+                "earlyMinutes", 0, "weekly", List.of(Map.of("day", tomorrow.getDayOfWeek().getValue(),
+                    "start", "18:00", "end", "19:00", "capacity", 1)), "exceptions", List.of()))
+                .getStatusCode().value()).isEqualTo(200);
+
+            String first = reservationUser(org);
+            String second = reservationUser(org);
+            String root = "/api/v1/me/store-reservations";
+            var body = Map.of("gymId", gym, "startsAt", start.toString());
+            var a = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, first, body));
+            var b = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, second, body));
+            assertThat(List.of(a.join().getStatusCode().value(), b.join().getStatusCode().value())).containsExactlyInAnyOrder(200, 409);
+            boolean firstWon = a.join().getStatusCode().is2xxSuccessful();
+            String winner = firstWon ? first : second;
+            String loser = firstWon ? second : first;
+            var confirmed = new ObjectMapper().readTree(firstWon ? a.join().getBody() : b.join().getBody());
+            String id = confirmed.path("id").asText();
+            var duplicate = call(HttpMethod.POST, root, winner, body);
+            assertThat(new ObjectMapper().readTree(duplicate.getBody()).path("id").asText()).isEqualTo(id);
+            assertThat(call(HttpMethod.POST, root + "/" + id + "/cancel", loser, null).getStatusCode().value()).isEqualTo(404);
+            var cancelled = call(HttpMethod.POST, root + "/" + id + "/cancel", winner, null);
+            assertThat(cancelled.getStatusCode().value()).isEqualTo(200);
+            assertThat(new ObjectMapper().readTree(cancelled.getBody()).path("state").asText()).isEqualTo("cancelled");
+            assertThat(call(HttpMethod.POST, root, loser, body).getStatusCode().value()).isEqualTo(200);
+        } finally { clearReservationFixture(org, gym); }
+    }
+
+
+    @Test
+    void appliesTheVerifiedTimePlanAndRejectsCancellationAfterEntry() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID gym = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        String serial = "D-" + device;
+        String team = "T-" + org;
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?, '预约门禁测试', ?)", org, org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code,timezone) VALUES (?,?,'试点',?,'UTC')", gym, org, gym.toString());
+        db.update("INSERT INTO door_access_teams(org_id,auth_team_no,department_no) VALUES (?,?,'DEP')", org, team);
+        db.update("""
+            INSERT INTO door_access_devices(id,org_id,gym_id,auth_team_no,serial,name,enabled,managed)
+            VALUES(?,?,?,?,?,'正门',true,true)
+            """, device, org, gym, team, serial);
+        try {
+            String platform = admin(actor, org, "super", null, testPhone(actor));
+            settings.save(new DoorAccessSettings.Credentials("test-key",
+                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true), true);
+            var configPath = "/api/v1/admin/store-reservations/gyms/" + gym;
+            assertThat(call(HttpMethod.POST, configPath + "/devices/verification", platform, Map.of(
+                "deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", true))
+                .getStatusCode().is2xxSuccessful()).isTrue();
+            var tomorrow = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1);
+            var start = tomorrow.atTime(18, 0).atOffset(java.time.ZoneOffset.UTC);
+            assertThat(call(HttpMethod.PUT, configPath, platform, Map.of(
+                "enabled", true, "deviceId", device, "daysAhead", 7, "cutoffMinutes", 15, "earlyMinutes", 10,
+                "weekly", List.of(Map.of("day", tomorrow.getDayOfWeek().getValue(), "start", "18:00", "end", "19:00", "capacity", 1)),
+                "exceptions", List.of())).getStatusCode().value()).isEqualTo(200);
+            UUID user = UUID.randomUUID();
+            db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'预约账号',now())", user);
+            db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())",
+                UUID.randomUUID(), user, testPhone(user));
+            String token = jwt.signAccess(user.toString());
+            var form = new LinkedMultiValueMap<String, Object>();
+            form.add("kind", "card");
+            form.add("cardNo", testPhone(user));
+            form.add("gymId", gym.toString());
+            var headers = headers(token);
+            headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+            String request = receipt(http.exchange("/api/v1/me/door-access/requests", HttpMethod.POST,
+                new HttpEntity<>(form, headers), String.class));
+            assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/requests/" + request + "/review", platform,
+                Map.of("approve", true)).getStatusCode().value()).isEqualTo(200);
+            var root = "/api/v1/me/store-reservations";
+            String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString())));
+            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial,
+                "dataType", 2, "operateType", 1, "sendStatus", 1)));
+            step(user);
+            step(user);
+            assertThat(call(HttpMethod.GET, root, token, null).getBody()).contains("\"card_state\":\"active\"");
+            assertThat(FAKE.reservationGroup.get().path("timePlanId").asInt()).isEqualTo(735);
+            assertThat(FAKE.reservationGroup.get().path("devices").path(0).path("id").asText()).isEqualTo(serial);
+            var period = FAKE.holiday.get().path("holidayList").path(0);
+            assertThat(period.path("holidayStartDate").asText()).isEqualTo(tomorrow.toString());
+            assertThat(period.path("periodList").path(0).path("startTime").asText()).isEqualTo("17:50:00");
+
+            var now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).withNano(0);
+            db.update("UPDATE store_reservations SET opens_at=?,starts_at=?,ends_at=? WHERE id=?",
+                now.minusMinutes(5), now.plusMinutes(5), now.plusMinutes(60), UUID.fromString(id));
+            FAKE.reservationEvents.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial,
+                "accessType", 4, "authResult", 1, "originId", "entry-verified", "gmtCreate", now.minusMinutes(1).toString())));
+            var attempted = call(HttpMethod.POST, root + "/" + id + "/cancel", token, null);
+            assertThat(attempted.getStatusCode().value()).isEqualTo(409);
+            assertThat(attempted.getBody()).contains("已经入场不能取消");
+            var bookings = new ObjectMapper().readTree(call(HttpMethod.GET, root, token, null).getBody());
+            assertThat(bookings.path(0).path("state").asText()).isEqualTo("confirmed");
+            assertThat(bookings.path(0).path("entered_at").isNull()).isFalse();
+        } finally {
+            FAKE.reservationEvents.set(List.of());
+            FAKE.reservationGroup.set(null);
+            FAKE.holiday.set(null);
+            FAKE.rows.set(List.of());
+            FAKE.credentials.clear();
+            FAKE.issues.clear();
+            db.update("DELETE FROM door_access_application WHERE id=1");
+            clearReservationFixture(org, gym);
+        }
+    }
+
+    private void clearReservationFixture(UUID org, UUID gym) {
+        var users = db.queryForList("SELECT DISTINCT user_id FROM door_access_requests WHERE org_id=?", UUID.class, org);
+        db.update("DELETE FROM store_reservation_vendor_plans WHERE org_id=?", org);
+        db.update("DELETE FROM door_access_activity WHERE org_id=?", org);
+        db.update("DELETE FROM audit_logs WHERE org_id=?", org);
+        db.update("DELETE FROM door_access_grants WHERE gym_id=?", gym);
+        db.update("DELETE FROM store_reservations WHERE gym_id=?", gym);
+        db.update("DELETE FROM store_reservation_rules WHERE gym_id=?", gym);
+        db.update("DELETE FROM store_reservation_device_checks WHERE device_id IN (SELECT id FROM door_access_devices WHERE gym_id=?)", gym);
+        db.update("DELETE FROM door_access_devices WHERE gym_id=?", gym);
+        db.update("DELETE FROM door_access_teams WHERE org_id=?", org);
+        db.update("DELETE FROM door_access_card_claims WHERE org_id=?", org);
+        db.update("DELETE FROM door_access_members WHERE org_id=?", org);
+        db.update("DELETE FROM door_access_requests WHERE org_id=?", org);
+        for (UUID user : users) {
+            db.update("DELETE FROM user_identities WHERE user_id=?", user);
+            db.update("DELETE FROM users WHERE id=?", user);
+        }
+        db.update("DELETE FROM admin_users WHERE org_id=?", org);
+        db.update("DELETE FROM gyms WHERE id=?", gym);
+        db.update("DELETE FROM orgs WHERE id=?", org);
+    }
+
+    private String reservationUser(UUID org) {
+        UUID user = UUID.randomUUID();
+        UUID credential = UUID.randomUUID();
+        db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'预约账号',now())", user);
+        db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())",
+            UUID.randomUUID(), user, testPhone(user));
+        db.update("INSERT INTO door_access_requests(id,user_id,org_id,kind,state,card_no) VALUES (?,?,?,'card','approved',?)",
+            credential, user, org, testPhone(user));
+        db.update("INSERT INTO door_access_members(org_id,user_id,card_id) VALUES (?,?,?)", org, user, credential);
+        return jwt.signAccess(user.toString());
+    }
+
+    private static String testPhone(UUID id) {
+        return "139%08d".formatted(Math.floorMod(id.hashCode(), 100_000_000));
     }
 
     @Test
@@ -384,6 +578,9 @@ class DoorAccessPostgresTest {
         final AtomicBoolean offline = new AtomicBoolean();
         final AtomicReference<List<Map<String, Object>>> rows = new AtomicReference<>(List.of());
         final AtomicReference<JsonNode> control = new AtomicReference<>();
+        final AtomicReference<JsonNode> holiday = new AtomicReference<>();
+        final AtomicReference<JsonNode> reservationGroup = new AtomicReference<>();
+        final AtomicReference<List<Map<String, Object>>> reservationEvents = new AtomicReference<>(List.of());
         final AtomicReference<String> unsupportedAppTypeEndpoint = new AtomicReference<>();
         final AtomicReference<String> deviceUserToken = new AtomicReference<>();
         long nextKey = 1;
@@ -411,7 +608,7 @@ class DoorAccessPostgresTest {
             JsonNode body = json.readTree(exchange.getRequestBody());
             if (encrypted && body != null) body = json.readTree(rsa(false, body.path("bodySecret").asText()));
             String clearQuery = "";
-            if (encrypted && "GET".equals(exchange.getRequestMethod())) {
+            if (encrypted && "GET".equals(exchange.getRequestMethod()) && exchange.getRequestURI().getRawQuery() != null) {
                 String query = exchange.getRequestURI().getRawQuery();
                 assertThat(query).startsWith("querySecret=");
                 clearQuery = rsa(false, URLDecoder.decode(query.substring("querySecret=".length()), StandardCharsets.UTF_8));
@@ -431,6 +628,18 @@ class DoorAccessPostgresTest {
                     yield List.of(Map.of("teamNo", "TEAM-TEST"));
                 }
                 case "/issue/v1/authorityConfig/page" -> List.of();
+
+                case "/time/v1/plan/list" -> List.of();
+                case "/time/v1/plan/holiday/group/list" -> holiday.get() == null ? List.of() : List.of(
+                    Map.of("holidayGroupName", holiday.get().path("holidayGroupName").asText(), "id", 731));
+                case "/time/v1/plan/holiday/group/add" -> { holiday.set(body); yield true; }
+                case "/time/v1/plan/add" -> 735;
+                case "/time/v1/plan/detail" -> Map.of("timePlanName", holiday.get().path("holidayGroupName").asText(),
+                    "isDefault", 0, "timePlanWorkdayVOList", List.of(),
+                    "timePlanHolidayGroupVO", Map.of("id", 731, "holidayList", holiday.get().path("holidayList")));
+                case "/issue/v1/authorityConfig/detail" -> Map.of("timePlanId", 735,
+                    "deviceResponseVOList", List.of(Map.of("deviceSerial", reservationGroup.get().path("devices").path(0).path("id").asText())),
+                    "personResponseVOList", List.of(Map.of("personNo", "PERSON-TEST")));
                 case "/team/v1/person/add" -> Map.of("personNo", "PERSON-TEST");
                 case "/team/v1/person/listIdentifications" -> List.copyOf(credentials.values());
                 case "/team/v1/person/addIdentification" -> {
@@ -442,7 +651,10 @@ class DoorAccessPostgresTest {
                     credentials.remove(body.path("id").asLong());
                     yield true;
                 }
-                case "/issue/v1/authorityConfig/add" -> "1234567890123456789";
+                case "/issue/v1/authorityConfig/add" -> {
+                    if (body.has("timePlanId")) reservationGroup.set(body);
+                    yield "1234567890123456789";
+                }
                 case "/issue/v1/authorityConfig/delete" -> true;
                 case "/issue/v1/issuedJob/manualIssue" -> {
                     issues.add(body);
@@ -459,7 +671,7 @@ class DoorAccessPostgresTest {
                     control.set(body);
                     yield Map.of("traceId","TRACE-MOCK");
                 }
-                case "/issue/v1/event/person/page" -> List.of(Map.of("deviceSerial","SECOND-TEST-2",
+                case "/issue/v1/event/person/page" -> body.has("personNos") ? reservationEvents.get() : List.of(Map.of("deviceSerial","SECOND-TEST-2",
                     "originId","1234567890123456789","resourceName","训练区入口","personNo","person-9876",
                     "accessTypeMsg","刷卡","authResultMsg","成功","cardNo","private-fixture"));
                 default -> "unexpected";

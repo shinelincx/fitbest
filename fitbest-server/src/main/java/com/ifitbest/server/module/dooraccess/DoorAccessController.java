@@ -42,12 +42,14 @@ public class DoorAccessController {
     private final DoorAccessPhotos photos;
     private final StringRedisTemplate redis;
     private final DoorFaceQuality quality;
+    private final StoreReservations reservations;
 
-    DoorAccessController(DoorAccessService access, DoorAccessPhotos photos, StringRedisTemplate redis, DoorFaceQuality quality) {
+    DoorAccessController(DoorAccessService access, DoorAccessPhotos photos, StringRedisTemplate redis, DoorFaceQuality quality, StoreReservations reservations) {
         this.access = access;
         this.photos = photos;
         this.redis = redis;
         this.quality = quality;
+        this.reservations = reservations;
     }
 
     @Authed
@@ -70,7 +72,13 @@ public class DoorAccessController {
     public Map<String, UUID> submit(@CurrentUser UUID user, @RequestParam String kind,
                                     @RequestParam(required = false) String cardNo,
                                     @RequestParam(required = false) MultipartFile photo,
-                                    @RequestParam(defaultValue = "false") boolean consent) throws IOException {
+                                    @RequestParam(defaultValue = "false") boolean consent,
+                                    @RequestParam(required = false) UUID gymId) throws IOException {
+        if (gymId != null) {
+            UUID org = reservations.openOrganization(gymId);
+            return Map.of("id", access.submitForOrganization(user, org, kind, cardNo, getPhoto(photo), consent));
+        }
+
         return Map.of("id", access.submit(user, kind, cardNo, getPhoto(photo), consent));
     }
 

@@ -32,7 +32,7 @@ public class JacksonConfig {
             builder.postConfigurer(mapper -> {
                 mapper.disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
             });
-            builder.modules(new LocalDateTimeModule());
+            builder.modules(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule(), new LocalDateTimeModule());
         };
     }
 

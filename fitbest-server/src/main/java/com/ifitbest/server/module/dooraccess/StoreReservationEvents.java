@@ -1,0 +1,131 @@
+package com.ifitbest.server.module.dooraccess;
+
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Component
+class StoreReservationEvents {
+    private static final DateTimeFormatter HIK_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private final JdbcTemplate db;
+    private final DoorAccessService access;
+    private final DoorAccessCloud cloud;
+    private final TransactionTemplate transactions;
+
+    StoreReservationEvents(JdbcTemplate db, DoorAccessService access, DoorAccessCloud cloud,
+                           TransactionTemplate transactions) {
+        this.db = db;
+        this.access = access;
+        this.cloud = cloud;
+        this.transactions = transactions;
+    }
+
+    boolean markEntered(Map<String, Object> booking) {
+        UUID id = (UUID) booking.get("id");
+        var target = access.first("""
+            SELECT s.org_id,m.remote_team,m.remote_person FROM gyms s
+            JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=?
+            WHERE s.id=? AND m.remote_person IS NOT NULL
+            """, booking.get("user_id"), booking.get("gym_id"));
+        if (target == null || !cloud.enabled()) return false;
+        var opens = StoreReservations.time(booking, "opens_at");
+        var ends = StoreReservations.time(booking, "ends_at");
+        var now = OffsetDateTime.now(ZoneOffset.UTC);
+        var to = ends.isBefore(now) ? ends : now;
+        if (!to.isAfter(opens)) return false;
+        var zone = ZoneId.of((String) booking.get("timezone"));
+        try {
+            var site = cloud.site((UUID) booking.get("gym_id"), (UUID) target.get("org_id"),
+                (UUID) booking.get("device_id"), null);
+            if (!site.authTeamNo().equals(target.get("remote_team"))) return false;
+            String person = (String) target.get("remote_person");
+            String from = opens.atZoneSameInstant(zone).format(HIK_TIME);
+            String until = to.atZoneSameInstant(zone).format(HIK_TIME);
+            for (int page = 1; page <= 5; page++) {
+                var response = cloud.reservationEvents(site, person, from, until, page);
+                var events = response.path("data");
+                if (!events.isArray()) return false;
+                for (var event : events) {
+                    String serial = event.path("deviceSerial").asText();
+                    int kind = event.path("accessType").asInt();
+                    String reference = event.path("originId").asText();
+                    if (!person.equals(event.path("personNo").asText())
+                        || !(serial.equals(site.deviceSerial()) || serial.equals(site.deviceSerial() + "-1"))
+                        || event.path("authResult").asInt() != 1 || (kind != 2 && kind != 4)
+                        || reference.isBlank() || reference.length() > 128) continue;
+                    var time = eventTime(event.path("gmtCreate").asText(), zone);
+                    if (time == null || time.isBefore(opens) || !time.isBefore(ends) || time.isAfter(now)) continue;
+                    db.update("""
+                        UPDATE store_reservations SET entered_at=?,entry_reference=?,state='confirmed'
+                        WHERE id=? AND state<>'cancelled' AND entered_at IS NULL
+                        """, time, reference, id);
+                    if ("cancel_pending".equals(booking.get("state")) && ends.isAfter(now)) {
+                        db.update("UPDATE door_access_grants g SET allowed=true,state='queued'," + DoorAccessService.RESET
+                            + " WHERE reservation_id=? AND NOT allowed AND EXISTS (SELECT 1 FROM users WHERE id=g.user_id AND status='active')"
+                            + " AND EXISTS(SELECT 1 FROM gyms s JOIN door_access_members m ON m.org_id=s.org_id WHERE s.id=g.gym_id"
+                            + " AND m.user_id=g.user_id AND (m.face_id IS NOT NULL OR m.card_id IS NOT NULL))", id);
+                    }
+                    return true;
+                }
+                if (events.size() < 20 || page * 20 >= response.path("count").asInt(Integer.MAX_VALUE)) break;
+            }
+        } catch (DoorAccessCloud.Failure | IllegalStateException e) {
+            // The vendor's eventual-consistency API cannot establish that an event did not occur.
+        }
+        return false;
+    }
+
+    @Scheduled(fixedDelayString = "${FITBEST_RESERVATION_MONITOR_MS:15000}",
+               initialDelayString = "${FITBEST_RESERVATION_MONITOR_MS:15000}")
+    void monitor() {
+        transactions.executeWithoutResult(tx -> {
+            var row = access.first("""
+                SELECT b.id,b.user_id,s.name FROM store_reservations b
+                JOIN gyms s ON s.id=b.gym_id JOIN door_access_grants g ON g.reservation_id=b.id
+                WHERE b.state='confirmed' AND b.opens_at<=now() AND b.ends_at>now() AND b.notified_at IS NULL
+                  AND g.face_state IS DISTINCT FROM 'active' AND g.card_state IS DISTINCT FROM 'active'
+                ORDER BY b.opens_at LIMIT 1 FOR UPDATE OF b SKIP LOCKED
+                """);
+            if (row == null) return;
+            UUID id = (UUID) row.get("id");
+            StoreReservations.notifyUser(db, (UUID) row.get("user_id"), id, "预约门禁暂未就绪",
+                row.get("name") + "的预约入口暂未确认可用凭证，请联系门店协助。");
+            db.update("UPDATE store_reservations SET notified_at=now() WHERE id=?", id);
+        });
+        if (!cloud.enabled()) return;
+        transactions.executeWithoutResult(tx -> {
+            var row = access.first("""
+                SELECT * FROM store_reservations WHERE state='cancel_pending'
+                  AND ends_at>now()-interval '1 day' AND cancel_check_after<=now()
+                ORDER BY cancel_check_after LIMIT 1 FOR UPDATE SKIP LOCKED
+                """);
+            if (row != null && !markEntered(row)) {
+                db.update("UPDATE store_reservations SET cancel_check_after=now()+interval '1 minute' WHERE id=?", row.get("id"));
+            }
+        });
+    }
+
+    private static OffsetDateTime eventTime(String text, ZoneId zone) {
+        try {
+            return OffsetDateTime.parse(text);
+        } catch (DateTimeParseException ignored) {
+            try {
+                var local = LocalDateTime.parse(text, HIK_TIME);
+                var offsets = zone.getRules().getValidOffsets(local);
+                return offsets.size() == 1 ? local.atOffset(offsets.get(0)) : null;
+            } catch (DateTimeParseException e) {
+                return null;
+            }
+        }
+    }
+}

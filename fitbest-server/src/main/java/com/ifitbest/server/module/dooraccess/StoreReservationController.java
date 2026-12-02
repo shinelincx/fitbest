@@ -1,0 +1,119 @@
+package com.ifitbest.server.module.dooraccess;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import com.ifitbest.server.common.auth.Authed;
+import com.ifitbest.server.common.auth.CurrentUser;
+import com.ifitbest.server.common.auth.AuthedAdmin;
+import com.ifitbest.server.common.auth.CurrentAdmin;
+import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1/admin/store-reservations")
+@AuthedAdmin
+class StoreReservationController {
+    private final StoreReservations reservations;
+
+    StoreReservationController(StoreReservations reservations) {
+        this.reservations = reservations;
+    }
+
+    @GetMapping("/gyms/{gym}")
+    StoreReservations.Rule rule(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym) {
+        return reservations.rule(actor, gym);
+    }
+
+    @PutMapping("/gyms/{gym}")
+    StoreReservations.Rule saveRule(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+                                   @RequestBody StoreReservations.Rule rule) {
+        return reservations.saveRule(actor, gym, rule);
+    }
+
+    @GetMapping("/gyms/{gym}/devices")
+    List<Map<String, Object>> devices(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym) {
+        return reservations.devices(actor, gym);
+    }
+
+    @PostMapping("/gyms/{gym}/devices/verification")
+    void verify(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym, @RequestBody StoreReservations.DeviceCheck check) {
+        reservations.verifyDevice(actor, gym, check);
+    }
+
+    @GetMapping("/gyms/{gym}/bookings")
+    List<Map<String, Object>> bookings(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+        @RequestParam(required=false) java.time.LocalDate date, @RequestParam(required=false) String state,
+        @RequestParam(required=false) String door, @RequestParam(defaultValue="0") int offset) {
+        return reservations.list(actor, gym, date, state, door, offset);
+    }
+
+    @GetMapping("/gyms/{gym}/closure")
+    List<Map<String, Object>> impact(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+                                    @RequestParam java.time.LocalDate date) {
+        return reservations.impact(actor, gym, date);
+    }
+
+    @PostMapping("/gyms/{gym}/closure")
+    Map<String, Integer> close(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+                               @RequestBody StoreReservations.Closure input) {
+        return reservations.close(actor, gym, input);
+    }
+
+    @PostMapping("/{id}/cancel")
+    Map<String, Object> cancel(@CurrentAdmin AdminPayload actor, @PathVariable UUID id,
+                               @RequestBody StoreReservations.Cancellation input) {
+        return reservations.cancelByAdmin(actor, id, input);
+    }
+
+    @PostMapping("/{id}/contact")
+    org.springframework.http.ResponseEntity<Map<String, String>> contact(@CurrentAdmin AdminPayload actor, @PathVariable UUID id) {
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(reservations.contact(actor, id));
+    }
+
+    @PostMapping("/{id}/retry")
+    void retry(@CurrentAdmin AdminPayload actor, @PathVariable UUID id) {
+        reservations.retry(actor, id);
+    }
+}
+
+
+@RestController
+@RequestMapping("/api/v1/me/store-reservations")
+@Authed
+class StoreReservationUserController {
+    private final StoreReservations reservations;
+
+    StoreReservationUserController(StoreReservations reservations) {
+        this.reservations = reservations;
+    }
+
+    @GetMapping("/gyms")
+    List<Map<String, Object>> gyms() {
+        return reservations.openGyms();
+    }
+
+    @GetMapping("/gyms/{gym}/slots")
+    StoreReservations.Availability slots(@CurrentUser UUID user, @PathVariable UUID gym) {
+        return reservations.availability(user, gym);
+    }
+
+    @GetMapping
+    List<Map<String, Object>> mine(@CurrentUser UUID user) {
+        return reservations.mine(user);
+    }
+
+    @PostMapping
+    Map<String, Object> create(@CurrentUser UUID user, @RequestBody StoreReservations.Selection selection) {
+        return reservations.create(user, selection);
+    }
+
+    @PostMapping("/{id}/cancel")
+    Map<String, Object> cancel(@CurrentUser UUID user, @PathVariable UUID id) {
+        var result = reservations.cancel(user, id);
+        if (result.get("entered_at") != null) throw com.ifitbest.server.common.error.BizException.conflict("已经入场不能取消");
+        return result;
+    }
+}

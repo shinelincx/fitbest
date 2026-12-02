@@ -72,6 +72,31 @@ class DoorAccessSync {
         });
     }
 
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    void purgeReservationPlans() {
+        if (!cloud.enabled()) return;
+        transactions.executeWithoutResult(tx -> {
+            if (!Boolean.TRUE.equals(db.queryForObject("SELECT pg_try_advisory_xact_lock(1161943120)", Boolean.class))) return;
+            var row = access.first("""
+                SELECT p.* FROM store_reservation_vendor_plans p
+                JOIN door_access_teams t ON t.org_id=p.org_id AND t.auth_team_no=p.team AND t.enabled
+                WHERE p.ends_at<now() AND p.cleanup_after<=now() AND NOT EXISTS (
+                    SELECT 1 FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
+                    WHERE s.org_id=p.org_id AND g.reservation_plan_id=p.plan_id AND g.state<>'revoked')
+                ORDER BY p.ends_at LIMIT 1
+                """);
+            if (row == null) return;
+            try {
+                cloud.deleteReservationPlan((UUID) row.get("org_id"), (String) row.get("team"),
+                    (String) row.get("plan_id"), (String) row.get("holiday_id"));
+                db.update("DELETE FROM store_reservation_vendor_plans WHERE team=? AND plan_id=?", row.get("team"), row.get("plan_id"));
+            } catch (DoorAccessCloud.Failure | IllegalStateException e) {
+                db.update("UPDATE store_reservation_vendor_plans SET cleanup_after=now()+interval '10 minutes' WHERE team=? AND plan_id=?",
+                    row.get("team"), row.get("plan_id"));
+            }
+        });
+    }
+
     @Scheduled(fixedDelay = 3_600_000)
     public void purgePhotos() {
         db.update("""
@@ -130,11 +155,38 @@ class DoorAccessSync {
                 site.authTeamNo(), person, org, user);
         }
         db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
-        boolean changed = syncCredential(site, person, org, user, member, "face", 3)
-            | syncCredential(site, person, org, user, member, "card", 1);
+        UUID reservationId = (UUID) grant.get("reservation_id");
+        boolean changed;
+        if (reservationId == null || !allowed) {
+            changed = syncCredential(site, person, org, user, member, "face", 3)
+                | syncCredential(site, person, org, user, member, "card", 1);
+        } else {
+            changed = prepareReservationCredential(site, person, org, user, member, "face", 3)
+                | prepareReservationCredential(site, person, org, user, member, "card", 1);
+            var remote = access.first("SELECT remote_face_id,remote_card_id,remote_face_key,remote_card_key "
+                + "FROM door_access_members WHERE org_id=? AND user_id=?", org, user);
+            boolean faceReady = face != null && face.equals(remote.get("remote_face_id")) && remote.get("remote_face_key") != null;
+            boolean cardReady = card != null && card.equals(remote.get("remote_card_id")) && remote.get("remote_card_key") != null;
+            if (!faceReady && !cardReady) throw new IllegalStateException("海康尚未准备好可用预约凭证");
+        }
         if (allowed) {
             if (group == null) {
-                group = cloud.group(site, id, person);
+                if (reservationId == null) group = cloud.group(site, id, person);
+                else {
+                    var booking = access.first("SELECT opens_at,ends_at,timezone FROM store_reservations WHERE id=?", reservationId);
+                    if (booking == null) throw new IllegalStateException("预约通行授权缺少时间窗");
+                    var zone = java.time.ZoneId.of((String) booking.get("timezone"));
+                    var opens = StoreReservations.time(booking, "opens_at").atZoneSameInstant(zone).toLocalDateTime();
+                    var ends = StoreReservations.time(booking, "ends_at").atZoneSameInstant(zone).toLocalDateTime();
+                    var plan = cloud.reservationPlan(site, opens, ends);
+                    db.update("""
+                        INSERT INTO store_reservation_vendor_plans(org_id,team,plan_id,holiday_id,ends_at)
+                        VALUES(?,?,?,?,?) ON CONFLICT(team,plan_id) DO UPDATE
+                        SET ends_at=GREATEST(store_reservation_vendor_plans.ends_at,excluded.ends_at)
+                        """, org, site.authTeamNo(), plan.id(), plan.holidayId(), booking.get("ends_at"));
+                    db.update("UPDATE door_access_grants SET reservation_plan_id=? WHERE id=?", plan.id(), id);
+                    group = cloud.group(site, id, person, plan.id());
+                }
                 db.update("UPDATE door_access_grants SET remote_group=? WHERE id=?", group, id);
                 changed = true;
             }
@@ -143,7 +195,7 @@ class DoorAccessSync {
                 return;
             }
         } else {
-            if (group == null && grant.get("attempted_at") != null) group = cloud.findGroup(site, id);
+            if (group == null && (grant.get("attempted_at") != null || reservationId != null)) group = cloud.findGroup(site, id);
             if (group != null) {
                 cloud.deleteGroup(site, group);
                 db.update("UPDATE door_access_grants SET remote_group=NULL WHERE id=?", id);
@@ -159,6 +211,16 @@ class DoorAccessSync {
             UPDATE door_access_grants SET state=?,batch_no=?,issued_revision=revision,
                 next_attempt=now()+interval '7 seconds',failure=NULL WHERE id=?
             """, allowed ? "syncing" : "revoking", batch, id);
+    }
+
+    private boolean prepareReservationCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,
+                                                 Map<String, Object> member, String kind, int type) {
+        try {
+            return syncCredential(site, person, org, user, member, kind, type);
+        } catch (DoorAccessCloud.Failure | IllegalStateException e) {
+            // The other credential can still be prepared. The batch reports which method reached the device.
+            return false;
+        }
     }
 
     private boolean syncCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,

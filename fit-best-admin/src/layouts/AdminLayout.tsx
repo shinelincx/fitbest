@@ -43,6 +43,7 @@ const menuItems = [
   { key: '/machines', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械' },
   { key: '/machine-models', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械型号' },
   { key: '/gyms', icon: <ShopOutlined aria-hidden="true" />, label: '门店' },
+  { key: '/store-reservations', icon: <CalendarOutlined aria-hidden="true" />, label: '门店预约' },
   { key: '/door-access', icon: <LockOutlined aria-hidden="true" />, label: '门禁管理' },
   { key: '/events', icon: <CalendarOutlined aria-hidden="true" />, label: '赛事' },
   { key: '/feedback', icon: <FileTextOutlined aria-hidden="true" />, label: '意见反馈' },
@@ -152,7 +153,7 @@ export default function AdminLayout() {
       defaultOpenKeys={pathname === '/training-records' || pathname === '/device-sessions' ? ['train'] : undefined}
       selectedKeys={[userDetail ? '/users' : pathname]}
       items={[...menuItems.filter(({ key }) =>
-        (key !== '/feedback' || canAccessFeedback(admin)) && (key !== '/door-access' || canManageDoorAccess(admin))
+        (key !== '/feedback' || canAccessFeedback(admin)) && (!['/door-access', '/store-reservations'].includes(key) || canManageDoorAccess(admin))
         && (key !== '/body-measurements' || isPlatform(admin))
       ), ...maintenanceItems]}
       onClick={({ key }) => {

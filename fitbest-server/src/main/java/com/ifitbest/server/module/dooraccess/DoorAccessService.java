@@ -26,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class DoorAccessService {
     static final String REQUEST = """
-        r.id, r.kind, r.state, r.created_at, r.reviewed_at,
+        r.id, r.org_id, r.kind, r.state, r.created_at, r.reviewed_at,
         CASE WHEN r.card_no IS NOT NULL THEN '••••' || right(r.card_no, 4) END AS card_hint
         """;
     static final String GRANT = """
@@ -57,7 +57,7 @@ public class DoorAccessService {
 
     Map<String, Object> mine(UUID user) {
         return Map.of("phoneReady", phone(user) != null, "requests", requests(user, null, true),
-            "grants", db.queryForList(GRANT + " WHERE g.user_id = ? ORDER BY s.name", user));
+            "grants", db.queryForList(GRANT + " WHERE g.user_id = ? AND g.reservation_id IS NULL ORDER BY s.name", user));
     }
 
     @Transactional
@@ -74,6 +74,24 @@ public class DoorAccessService {
         UUID request = saveRequest(user, org, kind, cardNo, photo, consent, true);
         record(admin, org, gymId, "door.enroll", request, Map.of("kind", kind, "userId", user));
         return request;
+    }
+
+
+    @Transactional
+    public UUID submitForOrganization(UUID user, UUID org, String kind, String cardNo, byte[] photo, boolean consent) {
+        return saveRequest(user, org, kind, cardNo, photo, consent, false);
+    }
+
+    private void bindApproved(UUID org, UUID user, UUID request, String kind) {
+        String column = credentialColumn(kind);
+        var credential = approved(request, org, user, kind);
+        db.update("INSERT INTO door_access_members(org_id,user_id) VALUES (?,?) ON CONFLICT DO NOTHING", org, user);
+        var member = first("SELECT " + column + " FROM door_access_members WHERE org_id=? AND user_id=? FOR UPDATE", org, user);
+        if (member.get(column) != null && !request.equals(member.get(column))) {
+            throw conflict("该账号已有同类门禁凭证，请先按组织凭证变更流程处理");
+        }
+        if ("card".equals(kind)) claimCard(org, user, (String) credential.get("card_no"));
+        db.update("UPDATE door_access_members SET " + column + "=? WHERE org_id=? AND user_id=?", request, org, user);
     }
 
     private UUID saveRequest(UUID user, UUID org, String kind, String cardNo,
@@ -93,8 +111,8 @@ public class DoorAccessService {
             throw badRequest("无效的门禁凭证类型");
         }
         if (!approved && !db.queryForList("""
-            SELECT id FROM door_access_requests WHERE user_id = ? AND kind = ? AND state = 'pending'
-            """, user, kind).isEmpty()) throw conflict("已有同类申请等待审核");
+            SELECT id FROM door_access_requests WHERE user_id = ? AND kind = ? AND state = 'pending' AND org_id IS NOT DISTINCT FROM ?::uuid
+            """, user, kind, org).isEmpty()) throw conflict("已有同类申请等待审核");
         var now = OffsetDateTime.now();
         db.update("""
             INSERT INTO door_access_requests(id,user_id,org_id,kind,state,card_no,photo,photo_until,created_at,consent_at,reviewed_at)
@@ -116,7 +134,7 @@ public class DoorAccessService {
     @Transactional
     public void review(JwtCodec.AdminPayload admin, UUID id, boolean approve) {
         platform(admin);
-        var request = first("SELECT user_id, kind FROM door_access_requests WHERE id = ?", id);
+        var request = first("SELECT user_id, kind, org_id FROM door_access_requests WHERE id = ?", id);
         if (request == null) throw notFound("申请不存在");
         lockUser((UUID) request.get("user_id"));
         int count = db.update("""
@@ -126,7 +144,9 @@ public class DoorAccessService {
             WHERE id=? AND state='pending' AND (NOT ? OR kind='card' OR (photo IS NOT NULL AND photo_until>now()))
             """, approve ? "approved" : "rejected", approve, approve, id, approve);
         if (count == 0) throw conflict("申请已处理，请刷新");
-        record(admin, UUID.fromString(admin.orgId()), null, approve ? "door.approve" : "door.reject",
+        UUID org = (UUID) request.get("org_id");
+        if (approve && org != null) bindApproved(org, (UUID) request.get("user_id"), id, (String) request.get("kind"));
+        record(admin, org == null ? UUID.fromString(admin.orgId()) : org, null, approve ? "door.approve" : "door.reject",
             id, Map.of("kind", request.get("kind")));
     }
 
@@ -186,7 +206,7 @@ public class DoorAccessService {
     List<Map<String, Object>> grants(JwtCodec.AdminPayload admin, UUID user) {
         requireOperator(admin);
         return db.queryForList(GRANT + """
-            WHERE (?::uuid IS NULL OR g.user_id=?::uuid)
+            WHERE g.reservation_id IS NULL AND (?::uuid IS NULL OR g.user_id=?::uuid)
               AND (?='super' OR (?='org_admin' AND s.org_id=?) OR s.id=?)
             ORDER BY g.next_attempt DESC, g.id LIMIT 100
             """, user, user, admin.role(), admin.role(), UUID.fromString(admin.orgId()), adminGym(admin));
@@ -269,7 +289,7 @@ public class DoorAccessService {
             if (deviceId != null) db.update("""
                 UPDATE door_access_grants old SET device_id=? WHERE old.user_id=? AND old.gym_id=?
                     AND old.device_id IS NULL AND old.remote_device=?
-                    AND NOT EXISTS (SELECT 1 FROM door_access_grants g WHERE g.user_id=old.user_id AND g.gym_id=old.gym_id AND g.device_id=?)
+                    AND old.reservation_id IS NULL AND NOT EXISTS (SELECT 1 FROM door_access_grants g WHERE g.user_id=old.user_id AND g.gym_id=old.gym_id AND g.device_id=? AND g.reservation_id IS NULL)
                 """, deviceId, user, gymId, gym.get("serial"), deviceId);
             var expiresAt = endDate == null ? null : endDate.plusDays(1)
                 .atStartOfDay(ZoneId.of(gym.get("timezone").toString())).toOffsetDateTime();
@@ -295,7 +315,7 @@ public class DoorAccessService {
 
     @Transactional
     public void revoke(JwtCodec.AdminPayload admin, UUID grantId) {
-        var grant = first("SELECT gym_id,user_id FROM door_access_grants WHERE id=?", grantId);
+        var grant = first("SELECT gym_id,user_id FROM door_access_grants WHERE id=? AND reservation_id IS NULL", grantId);
         if (grant == null) throw notFound("门店授权不存在");
         UUID gymId = (UUID) grant.get("gym_id");
         var gym = gym(admin, gymId);
@@ -461,7 +481,7 @@ public class DoorAccessService {
         if (!"super".equals(admin.role())) throw forbidden("无权查看全局门禁申请");
     }
 
-    private void record(JwtCodec.AdminPayload admin, UUID org, UUID gym, String action, UUID target, Map<String, ?> fields) {
+    void record(JwtCodec.AdminPayload admin, UUID org, UUID gym, String action, UUID target, Map<String, ?> fields) {
         AdminUser actor = admins.findById(UUID.fromString(admin.aid())).orElseThrow();
         audit.record(actor, org, gym, action, "door_access", target.toString(), fields);
     }
