@@ -321,12 +321,19 @@ def vendor_receipt(project, pilot_account):
     from pathlib import Path
 
     server = container(project, "fitbest-server")
+    revision = output(
+        "docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', server
+    ).decode().strip()
+    print(json.dumps({"active_server_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None}))
     postgres = container(project, "postgres")
     sql = """
         SELECT json_build_object('person', m.remote_person, 'serial', d.serial, 'batch', COALESCE(g.batch_no,
             (SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text AND a.user_id=g.user_id
              AND a.category='delivery' AND a.outcome='syncing' ORDER BY a.created_at DESC LIMIT 1)),
             'state', g.state, 'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id,false),
+            'retry_in_seconds', CASE WHEN g.state IN ('queued','syncing','partial','failed','revoking')
+                THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (g.next_attempt-now()))))::int END,
+            'no_pending_delivery', g.failure='海康无待下发任务，尚无对应设备确认',
             'job_number', replace(u.id::text,'-',''),
             'reservation_enabled', COALESCE((SELECT r.enabled FROM store_reservation_rules r WHERE r.gym_id=s.id),false),
             'reservation_device_accepted', EXISTS(SELECT 1 FROM store_reservation_device_checks c WHERE c.device_id=d.id),
@@ -354,7 +361,8 @@ def vendor_receipt(project, pilot_account):
         return
     delivery = json.loads(result[0])
     print(json.dumps({key: delivery[key] for key in
-                      ("state", "face_active", "failure_code", "reservation_enabled", "reservation_device_accepted")}))
+                      ("state", "face_active", "failure_code", "retry_in_seconds", "no_pending_delivery",
+                       "reservation_enabled", "reservation_device_accepted")}))
     request = vendor_client(application_credentials(server, postgres))
     device_serial = {"deviceSerial": delivery["serial"]}
     for path, payload, method, probe in (
