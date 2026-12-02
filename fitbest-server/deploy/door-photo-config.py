@@ -177,7 +177,7 @@ def vendor_client(app):
             encoded += pow(int.from_bytes(padded, "big"), numbers.d, numbers.public_numbers.n).to_bytes(width, "big")
         return base64.b64encode(encoded).decode()
 
-    def request(path, params, method="GET"):
+    def request(path, params, method="GET", timeout=8):
         url, body = base + path, None
         if method == "GET":
             query = urllib.parse.urlencode(sorted(params.items()))
@@ -188,7 +188,7 @@ def vendor_client(app):
         else:
             payload = json.dumps(params, separators=(",", ":"), ensure_ascii=False)
             body = (json.dumps({"bodySecret": encrypt(payload)}) if app["encrypted"] else payload).encode()
-        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=8) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=timeout) as response:
             result = json.load(response)
         rows = result.get("data")
         if result.get("code") == 0 and isinstance(rows, str) and rows and app["encrypted"]:
@@ -352,6 +352,35 @@ def vendor_receipt(project, pilot_account):
     delivery = json.loads(result[0])
     print(json.dumps({key: delivery[key] for key in ("state", "face_active", "failure_code")}))
     request = vendor_client(application_credentials(server, postgres))
+    device_serial = {"deviceSerial": delivery["serial"]}
+    for path, payload, method, probe in (
+        ("/device/v1/info", device_serial, "GET", "identity"),
+        ("/device/direct/v1/acsStorage/count", device_serial, "GET", "capacity"),
+        ("/device/direct/v1/userInfo/search", {**device_serial, "keyword": delivery["person"], "size": 2}, "POST", "person"),
+    ):
+        try:
+            reply = request(path, payload, method, timeout=22)
+        except (TimeoutError, urllib.error.URLError):
+            print(json.dumps({"device_probe": probe, "response_unavailable": True}))
+            continue
+        payload = reply.get("data")
+        result = {"device_probe": probe, "vendor_code": reply.get("code")}
+        if probe == "identity" and isinstance(payload, dict):
+            version = str(payload.get("deviceVersion", ""))
+            result["firmware"] = version if re.fullmatch(r"V[\d.]+(?: build \d+)?", version) else None
+            result["online"] = payload.get("status") == 1
+        elif probe == "capacity" and isinstance(payload, dict):
+            for name in ("UserInfo", "FaceAccess"):
+                values = payload.get(name)
+                if isinstance(values, dict):
+                    result[name] = {key: values.get(key) for key in ("count", "maxNum")
+                                    if type(values.get(key)) is int}
+        elif probe == "person" and isinstance(payload, list):
+            matched = [item for item in payload if item.get("employeeNo") == delivery["person"]]
+            result["matched_pilot_persons"] = len(matched)
+            if len(matched) == 1 and type(matched[0].get("numOfFace")) is int:
+                result["faces_on_terminal"] = matched[0]["numOfFace"]
+        print(json.dumps(result))
     credential = request("/team/v1/person/listIdentifications", {"personNo": delivery["person"]})
     face_rows = [row for row in (credential.get("data") or [])
                  if str(row.get("type")) == "3" and str(row.get("id")) == delivery["remote_face_key"]]
