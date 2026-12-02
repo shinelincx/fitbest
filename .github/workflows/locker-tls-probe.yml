@@ -10,10 +10,11 @@ on:
         type: choice
         options:
           - inspect
+          - repair
           - resume
 
 concurrency:
-  group: fitbest-${{ github.ref }}
+  group: ${{ inputs.mode == 'repair' && 'fitbest-locker-bootstrap' || format('fitbest-{0}', github.ref) }}
   cancel-in-progress: false
 
 permissions:
@@ -69,6 +70,21 @@ jobs:
               openssl x509 -noout -subject -issuer -dates -fingerprint -sha256 || true
           docker exec "$broker" emqx ctl status
           SH
+
+      - name: Repair only the private locker broker
+        if: inputs.mode == 'repair'
+        run: |
+          set -euo pipefail
+          [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && ${DEPLOY_PORT:-22} =~ ^[0-9]+$ ]]
+          [[ $DEPLOY_PATH =~ ^/[a-zA-Z0-9_./-]+$ && $DEPLOY_PATH != *..* && $DEPLOY_PATH != / ]]
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
+          ssh -i "$work/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o "UserKnownHostsFile=$work/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- "$DEPLOY_PATH" < fitbest-server/deploy/install-locker-emqx.sh
 
       - name: Resume the already verified release
         if: inputs.mode == 'resume'
