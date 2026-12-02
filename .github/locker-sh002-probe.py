@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
@@ -67,24 +68,58 @@ def read_metrics():
     return result
 
 
-def cabinet_sessions():
-    return sum("username=fitbest-sh002-cabinet," in line for line in broker_output("clients", "list"))
+def cabinet_clients():
+    return {
+        line.split("Client(", 1)[1].split(",", 1)[0]
+        for line in broker_output("clients", "list")
+        if line.startswith("Client(") and "username=fitbest-sh002-cabinet," in line
+    }
+
+
+def report_denials(client_ids):
+    journal = subprocess.run(["journalctl", "-u", "emqx.service", "--since", "8 minutes ago", "--no-pager", "-o", "cat"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
+                             stdin=subprocess.DEVNULL, timeout=8).stdout.splitlines()
+    logs = sorted(Path("/var/log/emqx").glob("emqx.log*"), key=lambda path: path.stat().st_mtime)[-2:]
+    for log in logs:
+        if log.is_file() and not log.name.endswith(".gz"):
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 400000))
+                journal.extend(stream.read().decode("utf-8", "replace").splitlines())
+    results = set()
+    for line in journal:
+        if not re.search(r"authorization_permission_denied|cannot_publish_to_topic_due_to_not_authorized", line):
+            continue
+        candidates = re.findall(r'(?:clientid|client_id)"?\s*[:=]\s*"?([-\w.:]+)', line)
+        if "fitbest-sh002-cabinet" not in line and not client_ids.intersection(candidates):
+            continue
+        topic = re.search(r'\btopic"?\s*[:=]\s*"?([-A-Za-z0-9/_+.#$:]{1,160})', line)
+        if topic:
+            operation = "publish" if "cannot_publish_to_topic" in line or "PUBLISH(" in line else "subscribe"
+            results.add((operation, topic.group(1)))
+    for operation, topic in sorted(results):
+        print("SH002 scope denied:", operation, topic, flush=True)
+    print("Distinct SH002 topic denials:", len(results), flush=True)
 
 
 baseline = read_metrics()
 peak_sessions = 0
+clients_seen = set()
 deadline = time.monotonic() + 55
 print("Observing SH002 sessions and subscriptions for up to 55 seconds.", flush=True)
 while time.monotonic() < deadline:
     if any(line.startswith(REQUEST_TOPIC + " -> ") for line in broker_output("topics", "show", REQUEST_TOPIC)):
         break
-    peak_sessions = max(peak_sessions, cabinet_sessions())
+    current_clients = cabinet_clients()
+    peak_sessions = max(peak_sessions, len(current_clients))
+    clients_seen.update(current_clients)
     time.sleep(3)
 else:
     print("Peak visible SH002 cabinet sessions:", peak_sessions, flush=True)
     for name, value in read_metrics().items():
         if name in baseline:
             print("Broker-wide delta", name, value - baseline[name], flush=True)
+    report_denials(clients_seen)
     raise SystemExit("Cabinet subscription not observed. No query sent.")
 
 print("Cabinet subscription observed for SH002.", flush=True)
