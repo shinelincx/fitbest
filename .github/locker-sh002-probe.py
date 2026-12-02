@@ -130,9 +130,9 @@ password = (state / "operator.password").read_text().strip()
 os.umask(0o077)
 
 
-def query(path):
+def query(path, argument="{}"):
     request_id = str(uuid.uuid4())
-    request = {"method": "get", "url": path, "data": "{}", "uuid": request_id, "backTopic": REPLY_TOPIC}
+    request = {"method": "get", "url": path, "data": argument, "uuid": request_id, "backTopic": REPLY_TOPIC}
     with socket.create_connection(("127.0.0.1", 1883), timeout=12) as conn, conn.makefile("rb") as stream:
         response = read_reply(conn, stream, request)
     if response is None:
@@ -147,9 +147,12 @@ def query(path):
             data = json.loads(data)
         except ValueError:
             pass
-    print("Correlated reply for GET", path, "code:", code if type(code) is int else "(not an integer)", "data type:", type(data).__name__)
+    print("Correlated reply for GET", path, "with {}" if argument else "with empty data",
+          "code:", code if type(code) is int else "(not an integer)", "data type:", type(data).__name__, flush=True)
     if isinstance(data, list):
         summarize(path, data)
+    if code != 0:
+        summarize_error(response.get("msg"), data)
     return code == 0
 
 
@@ -186,8 +189,32 @@ def summarize(path, data):
         if field_count:
             print("GET", path, "field", key, "present in", field_count, "rows")
     print("GET", path, "total rows:", len(data))
+    if path == "/box/list":
+        lock_ids = [row.get("lockId") for row in rows]
+        if all(re.fullmatch(r"[1-9][0-9]{0,8}", str(value)) for value in lock_ids):
+            print("Distinct positive lock IDs:", len(set(map(str, lock_ids))))
+        states = [str(row.get("state")) for row in rows]
+        for value in sorted(set(states)):
+            if re.fullmatch(r"[0-9]{1,3}", value):
+                print("Box state code", value, "count:", states.count(value))
+        unassigned = sum(row.get("useUserId") in (None, "") for row in rows)
+        print("Rows with empty or null useUserId:", unassigned)
 
 
-checks = [query(path) for path in ("/box/list", "/lock/state")]
-if not all(checks):
+def summarize_error(message, data):
+    if isinstance(message, str) and re.fullmatch(r"[\u4e00-\u9fff ，。？！：]{1,60}", message):
+        print("Device error message:", message)
+    safe_labels = ("timeout", "permission", "serial", "syntax", "null", "参数", "串口", "超时", "权限", "连接", "硬件", "锁控", "开关", "未配置", "服务", "失败", "异常", "空指针")
+    for label in safe_labels:
+        if any(isinstance(value, str) and label in value.lower() for value in (message, data)):
+            print("Device error indicator:", label)
+
+
+box_ok = query("/box/list")
+lock_ok = query("/lock/state")
+if not lock_ok:
+    time.sleep(2)
+    lock_ok = query("/lock/state", "")
+    query("/cabinet/get/state")
+if not box_ok or not lock_ok:
     raise SystemExit("At least one read-only operation did not return a success code.")
