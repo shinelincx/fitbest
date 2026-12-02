@@ -5,7 +5,7 @@ on:
       operation:
         required: true
         type: choice
-        options: [prepare, verify, diagnose, vendor_contract, vendor_device, vendor_receipt, recheck_released_pilot, pilot_readiness, pilot_revoke_ordinary, pilot_create_booking, pilot_booking_status, pilot_plan_diagnosis, pilot_cancel_unready, pilot_plan_repair, pilot_plan_cleanup, pilot_resume_verified_group, pilot_hardware_receipt]
+        options: [prepare, verify, diagnose, vendor_contract, vendor_device, vendor_receipt, recheck_released_pilot, pilot_readiness, pilot_stage_rule, pilot_revoke_ordinary, pilot_create_booking, pilot_booking_status, pilot_plan_diagnosis, pilot_cancel_unready, pilot_plan_repair, pilot_plan_cleanup, pilot_resume_verified_group, pilot_hardware_receipt]
       actions_key:
         type: string
       actions_key_id:
@@ -56,7 +56,7 @@ jobs:
           script=fitbest-server/deploy/door-photo-config.py
           remote_operation=probe
           case "$OPERATION" in
-            diagnose|vendor_contract|vendor_device|vendor_receipt|recheck_released_pilot|pilot_readiness|pilot_revoke_ordinary|pilot_create_booking|pilot_booking_status|pilot_plan_diagnosis|pilot_cancel_unready|pilot_plan_repair|pilot_plan_cleanup|pilot_resume_verified_group|pilot_hardware_receipt)
+            diagnose|vendor_contract|vendor_device|vendor_receipt|recheck_released_pilot|pilot_readiness|pilot_stage_rule|pilot_revoke_ordinary|pilot_create_booking|pilot_booking_status|pilot_plan_diagnosis|pilot_cancel_unready|pilot_plan_repair|pilot_plan_cleanup|pilot_resume_verified_group|pilot_hardware_receipt)
               remote_operation="$OPERATION" ;;
           esac
           pilot_args=()

@@ -860,6 +860,62 @@ def pilot_readiness(project, pilot_account):
     print(json.dumps(evidence))
 
 
+def pilot_stage_rule(project):
+    postgres = container(project, "postgres")
+    sql = """
+        WITH target AS MATERIALIZED (
+            SELECT s.id AS gym_id, s.org_id, d.id AS device_id
+            FROM gyms s JOIN orgs o ON o.id=s.org_id
+            JOIN door_access_devices d ON d.gym_id=s.id AND d.org_id=s.org_id
+            JOIN door_access_teams t ON t.org_id=s.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+            WHERE s.name='厦门' AND o.name='FITBEST' AND s.status='active' AND s.timezone='Asia/Shanghai'
+              AND d.name='厦门运动馆' AND d.enabled AND d.managed
+              AND (SELECT count(*) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled)=1
+            FOR UPDATE OF s
+        ), schedule AS (
+            SELECT jsonb_agg(jsonb_build_object(
+                'day',day,'start',lpad(hour::text,2,'0')||':00',
+                'end',lpad((hour+1)::text,2,'0')||':00','capacity',30
+            ) ORDER BY day,hour) AS weekly
+            FROM generate_series(1,5) day CROSS JOIN generate_series(8,19) hour
+        ), inserted AS (
+            INSERT INTO store_reservation_rules(gym_id,device_id,enabled,days_ahead,cutoff_minutes,early_minutes,weekly,exceptions)
+            SELECT t.gym_id,t.device_id,false,7,30,0,s.weekly,'[]'::jsonb
+            FROM target t CROSS JOIN schedule s
+            WHERE (SELECT count(*) FROM target)=1 AND jsonb_array_length(s.weekly)=60
+              AND NOT EXISTS(SELECT 1 FROM store_reservations b WHERE b.gym_id=t.gym_id
+                  AND b.state<>'cancelled' AND b.ends_at>now())
+            ON CONFLICT(gym_id) DO NOTHING
+            RETURNING gym_id,device_id,enabled,days_ahead,cutoff_minutes,early_minutes,weekly,exceptions
+        ), audit AS (
+            INSERT INTO audit_logs(id,org_id,gym_id,action,target_type,target_id,payload)
+            SELECT gen_random_uuid()::text,t.org_id,i.gym_id,'reservation.rules.stage','door_access',i.gym_id::text,
+                jsonb_build_object('source','closed-pilot-operations','enabled',i.enabled,'deviceId',i.device_id,
+                    'daysAhead',i.days_ahead,'cutoffMinutes',i.cutoff_minutes,'earlyMinutes',i.early_minutes,
+                    'weeklyPeriods',jsonb_array_length(i.weekly),'capacityPerPeriod',30)
+            FROM inserted i JOIN target t ON t.gym_id=i.gym_id
+            RETURNING id
+        ), observed AS (
+            SELECT enabled,device_id,days_ahead,cutoff_minutes,early_minutes,weekly,exceptions FROM inserted
+            UNION ALL
+            SELECT r.enabled,r.device_id,r.days_ahead,r.cutoff_minutes,r.early_minutes,r.weekly,r.exceptions
+            FROM store_reservation_rules r JOIN target t ON t.gym_id=r.gym_id
+            WHERE (SELECT count(*) FROM target)=1 AND NOT EXISTS(SELECT 1 FROM inserted)
+        )
+        SELECT json_build_object('reviewed_closed_draft',
+            NOT p.enabled AND p.device_id=t.device_id AND p.days_ahead=7 AND p.cutoff_minutes=30
+            AND p.early_minutes=0 AND p.weekly=s.weekly AND p.exceptions='[]'::jsonb,
+            'open',p.enabled,'periods',jsonb_array_length(p.weekly),'created',EXISTS(SELECT 1 FROM audit))
+        FROM observed p CROSS JOIN target t CROSS JOIN schedule s WHERE (SELECT count(*) FROM target)=1;
+    """
+    outcome = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        input=sql.encode()).decode().strip()
+    if not outcome or not json.loads(outcome)["reviewed_closed_draft"]:
+        raise RuntimeError("The exact closed schedule was not verified. No existing rule was replaced.")
+    print(outcome)
+
+
 def run_reservation_pilot(project, pilot_account, operation):
     postgres = container(project, "postgres")
     if operation != "pilot_booking_status":
@@ -1423,6 +1479,8 @@ try:
         recheck_released_pilot(sys.argv[3], sys.argv[4])
     elif operation == "pilot_readiness":
         pilot_readiness(sys.argv[3], sys.argv[4])
+    elif operation == "pilot_stage_rule":
+        pilot_stage_rule(sys.argv[3])
     elif operation in {"pilot_revoke_ordinary", "pilot_create_booking", "pilot_booking_status", "pilot_cancel_unready"}:
         run_reservation_pilot(sys.argv[3], sys.argv[4], operation)
     elif operation in {"pilot_plan_diagnosis", "pilot_plan_repair", "pilot_plan_cleanup", "pilot_resume_verified_group"}:
