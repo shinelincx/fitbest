@@ -312,6 +312,8 @@ def retry_existing_face(project):
 
 
 def inspect_failed_group(project, pilot_account):
+    import re
+
     server = container(project, "fitbest-server")
     postgres = container(project, "postgres")
     app = application_credentials(server, postgres)
@@ -332,7 +334,8 @@ def inspect_failed_group(project, pilot_account):
                 print('{"approved_group_probe":"worker_busy"}')
                 return
             session.stdin.write("""
-                SELECT json_build_object('grant', g.id, 'serial', d.serial, 'person', m.remote_person)
+                SELECT json_build_object('grant', g.id, 'serial', d.serial, 'person', m.remote_person,
+                    'door_numbers', (SELECT array_agg(p.door_no) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled))
                 FROM door_access_grants g
                 JOIN users u ON u.id=g.user_id
                 JOIN gyms s ON s.id=g.gym_id
@@ -370,21 +373,50 @@ def inspect_failed_group(project, pilot_account):
             if any(group.get("configDesc") == description for group in groups["data"]):
                 print('{"approved_group_probe":"existing_group_found"}')
                 return
-            result = request("/issue/v1/authorityConfig/add", {
-                "configName": name, "configDesc": description, "selectSubjectType": 1,
-                "persons": [{"type": 1, "id": row["person"]}],
-                "devices": [{"type": 1, "id": row["serial"]}],
-            }, "POST")
-            msg = str(result.get("msg", ""))
-            known = (
-                "时间计划不存在", "时间计划", "门禁点不存在", "设备不存在", "设备序列号", "设备",
-                "人员不存在", "权限组", "参数", "操作成功",
-            )
-            print(json.dumps({
-                "approved_group_probe": "same_authorized_group",
-                "vendor_code": result.get("code"), "vendor_message_terms": [term for term in known if term in msg],
-                "group_created": result.get("code") == 0 and result.get("data") is not None,
-            }, ensure_ascii=False))
+            doors = request("/device/acs/v1/doorList", {"deviceSerial": row["serial"]})
+            door_rows = doors.get("data")
+            if doors.get("code") != 0 or not isinstance(door_rows, list) or len(door_rows) != 1:
+                raise RuntimeError("The pilot device does not resolve to exactly one door.")
+            door = door_rows[0]
+            if door.get("deviceSerial") != row["serial"] or row["door_numbers"] != [door.get("doorNo")]:
+                raise RuntimeError("The configured door did not match the vendor door.")
+            candidates = [
+                ("device_serial", row["serial"]),
+                ("device_serial_with_door_number", row["serial"] + "-" + str(door["doorNo"])),
+                ("door_resource_id", str(door["id"])),
+            ]
+            for shape, target in candidates:
+                result = request("/issue/v1/authorityConfig/add", {
+                    "configName": name, "configDesc": description, "selectSubjectType": 1,
+                    "persons": [{"type": 1, "id": row["person"]}],
+                    "devices": [{"type": 1, "id": target}],
+                }, "POST")
+                code = result.get("code")
+                msg = str(result.get("msg", ""))
+                for value in (row["serial"], row["person"], pilot_account, name, target, description):
+                    if value:
+                        msg = re.sub(re.escape(str(value)), "", msg, flags=re.IGNORECASE)
+                msg = re.sub(r"[^\u4e00-\u9fff ，。！？（）]", "", msg).strip()[:80]
+                print(json.dumps({
+                    "approved_group_target_shape": shape, "vendor_code": code, "vendor_message": msg,
+                }, ensure_ascii=False), flush=True)
+                if code == 0:
+                    group = str(result.get("data", ""))
+                    if not group.isdigit():
+                        raise RuntimeError("The vendor returned an unrecognized permission group identifier.")
+                    detail = request("/issue/v1/authorityConfig/detail", {"id": group}).get("data")
+                    devices = detail.get("deviceResponseVOList", []) if isinstance(detail, dict) else []
+                    people = detail.get("personResponseVOList", []) if isinstance(detail, dict) else []
+                    scoped = (len(devices) == 1 and devices[0].get("deviceSerial") in {row["serial"], candidates[1][1]}
+                              and len(people) == 1 and people[0].get("personNo") == row["person"])
+                    if not scoped:
+                        deleted = request("/issue/v1/authorityConfig/delete", {"id": group})
+                        print(json.dumps({"unverified_new_group_reverted": deleted.get("code") == 0}))
+                        raise RuntimeError("The group readback did not match the one approved person and device.")
+                    print(json.dumps({"group_readback_verified": True, "verified_target_shape": shape}))
+                    return
+                if code != 120002:
+                    return
         finally:
             if session.poll() is None:
                 session.stdin.write("ROLLBACK;\n\\q\n")
