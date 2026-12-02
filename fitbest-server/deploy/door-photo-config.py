@@ -65,10 +65,21 @@ def effective_env(directory, value):
 
 
 def diagnose(project):
+    server = container(project, "fitbest-server")
+    revision = output(
+        "docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', server
+    ).decode().strip()
     postgres = container(project, "postgres")
     sql = """
         SELECT json_build_object(
             'grant_state', g.state, 'attempts', g.attempts,
+            'face_active', COALESCE(g.face_state='active' AND g.effective_face_id=m.face_id, false),
+            'failure_kind', CASE
+                WHEN g.failure IS NULL THEN null
+                WHEN position('400014' IN g.failure)>0 THEN 'vendor_parameter_validation'
+                WHEN position('appNo' IN g.failure)>0 THEN 'app_number_missing'
+                ELSE 'other'
+            END,
             'remote_person_known', m.remote_person IS NOT NULL,
             'remote_face_present', m.remote_face_key IS NOT NULL,
             'on_current_face', COALESCE(m.remote_face_id=m.face_id, false),
@@ -83,8 +94,7 @@ def diagnose(project):
         JOIN gyms s ON s.id=g.gym_id
         JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
         JOIN door_access_requests r ON r.id=m.face_id
-        WHERE g.reservation_id IS NULL AND g.failure LIKE '%400014%'
-            AND s.name='厦门'
+        WHERE g.reservation_id IS NULL AND g.allowed AND s.name='厦门'
         ORDER BY r.created_at DESC LIMIT 1
     """
     evidence = output(
@@ -92,7 +102,7 @@ def diagnose(project):
         'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
         "door-photo", sql,
     ).decode().strip()
-    print(evidence if evidence else '{"matching_failure":false}')
+    print(json.dumps({"revision": revision, "delivery": json.loads(evidence) if evidence else None}))
 
 
 def sealed_payload(value):
