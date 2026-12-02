@@ -48,7 +48,8 @@ def receive_packet(stream):
 def subscribed():
     command = subprocess.run(
         ["emqx", "ctl", "topics", "show", REQUEST_TOPIC],
-        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=8,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        stdin=subprocess.DEVNULL, timeout=8,
     )
     return any(line.startswith(REQUEST_TOPIC + " -> ") for line in command.stdout.splitlines())
 
@@ -74,7 +75,7 @@ with socket.create_connection(("127.0.0.1", 1883), timeout=12) as conn, conn.mak
     conn.sendall(publish_packet(48, field(REQUEST_TOPIC) + json.dumps(request).encode()))
     try:
         kind, payload = receive_packet(stream)
-    except TimeoutError:
+    except socket.timeout:
         raise SystemExit("Cabinet subscribed but did not reply to GET /box/list.") from None
     assert kind == 48
     topic = field(REPLY_TOPIC)
