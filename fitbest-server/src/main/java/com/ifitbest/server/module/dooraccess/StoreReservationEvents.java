@@ -48,13 +48,13 @@ class StoreReservationEvents {
             var site = cloud.site((UUID) booking.get("gym_id"), (UUID) target.get("org_id"),
                 (UUID) booking.get("device_id"), null);
             if (!site.authTeamNo().equals(target.get("remote_team"))) return false;
-            String entrance = cloud.permissionTarget(site);
-            if (entrance.equals(site.deviceSerial())) entrance += "-1";
+            String door = cloud.permissionTarget(site);
+            String entrance = door.equals(site.deviceSerial()) ? door + "-1" : door;
             String person = (String) target.get("remote_person");
             String from = opens.atZoneSameInstant(zone).format(HIK_TIME);
             String until = to.atZoneSameInstant(zone).format(HIK_TIME);
             for (int page = 1; page <= 5; page++) {
-                var response = cloud.reservationEvents(site, person, from, until, page);
+                var response = cloud.reservationEvents(site, door, person, from, until, page);
                 var events = response.path("data");
                 if (!events.isArray()) return false;
                 for (var event : events) {

@@ -156,18 +156,18 @@ class DoorAccessSync {
         }
         db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
         UUID reservationId = (UUID) grant.get("reservation_id");
-        boolean pendingFace = face != null && !face.equals(grant.get("effective_face_id"));
+        UUID pendingFaceGrant = face != null && group == null && !face.equals(grant.get("effective_face_id")) ? id : null;
         boolean changed;
         if (!allowed && reservationId != null) {
             // Revocation must proceed if a requested credential cannot be uploaded.
-            changed = (member.get("face_id") == null && prepareReservationCredential(site, person, org, user, member, "face", 3, false))
-                | (member.get("card_id") == null && prepareReservationCredential(site, person, org, user, member, "card", 1, false));
+            changed = (member.get("face_id") == null && prepareReservationCredential(site, person, org, user, member, "face", 3, null))
+                | (member.get("card_id") == null && prepareReservationCredential(site, person, org, user, member, "card", 1, null));
         } else if (reservationId == null) {
-            changed = syncCredential(site, person, org, user, member, "face", 3, pendingFace)
-                | syncCredential(site, person, org, user, member, "card", 1, false);
+            changed = syncCredential(site, person, org, user, member, "face", 3, pendingFaceGrant)
+                | syncCredential(site, person, org, user, member, "card", 1, null);
         } else {
-            changed = prepareReservationCredential(site, person, org, user, member, "face", 3, pendingFace)
-                | prepareReservationCredential(site, person, org, user, member, "card", 1, false);
+            changed = prepareReservationCredential(site, person, org, user, member, "face", 3, pendingFaceGrant)
+                | prepareReservationCredential(site, person, org, user, member, "card", 1, null);
             var remote = access.first("SELECT remote_face_id,remote_card_id,remote_face_key,remote_card_key "
                 + "FROM door_access_members WHERE org_id=? AND user_id=?", org, user);
             boolean faceReady = face != null && face.equals(remote.get("remote_face_id")) && remote.get("remote_face_key") != null;
@@ -211,17 +211,37 @@ class DoorAccessSync {
             }
         }
         db.update("UPDATE door_access_grants SET attempted_at=now() WHERE id=?", id);
-        batch = cloud.issue(site);
+        try {
+            batch = cloud.issue(site);
+        } catch (DoorAccessCloud.Failure e) {
+            if (e.code == 120524 && allowed && reservationId == null && face != null
+                && (card == null || card.equals(grant.get("effective_card_id")))
+                && recordedFaceInstalled(site, person, member, face)) {
+                finish(id, true, face, card);
+                return;
+            }
+            throw e;
+        }
         db.update("""
             UPDATE door_access_grants SET state=?,batch_no=?,issued_revision=revision,
                 next_attempt=now()+interval '7 seconds',failure=NULL WHERE id=?
             """, allowed ? "syncing" : "revoking", batch, id);
     }
 
+    private boolean recordedFaceInstalled(DoorAccessCloud.Site site, String person, Map<String, Object> member, UUID face) {
+        String key = (String) member.get("remote_face_key");
+        if (key == null || !face.equals(member.get("remote_face_id"))) return false;
+        return cloud.credentials(site, person).stream()
+            .filter(row -> row.path("type").asInt() == 3 && key.equals(row.path("id").asText()))
+            .map(row -> row.path("content").asText())
+            .filter(photo -> photos.isShare(face, photo))
+            .anyMatch(photo -> cloud.faceInstalled(site, person, photo));
+    }
+
     private boolean prepareReservationCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,
-                                                 Map<String, Object> member, String kind, int type, boolean pendingFace) {
+                                                 Map<String, Object> member, String kind, int type, UUID pendingFaceGrant) {
         try {
-            return syncCredential(site, person, org, user, member, kind, type, pendingFace);
+            return syncCredential(site, person, org, user, member, kind, type, pendingFaceGrant);
         } catch (DoorAccessCloud.Failure | IllegalStateException e) {
             // The other credential can still be prepared. The batch reports which method reached the device.
             return false;
@@ -229,23 +249,25 @@ class DoorAccessSync {
     }
 
     private boolean syncCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,
-                                   Map<String, Object> member, String kind, int type, boolean pendingFace) {
+                                   Map<String, Object> member, String kind, int type, UUID pendingFaceGrant) {
         UUID desired = (UUID) member.get(kind + "_id");
         UUID previous = (UUID) member.get("remote_" + kind + "_id");
         String previousKey = (String) member.get("remote_" + kind + "_key");
         boolean recorded = Objects.equals(previous, desired) && previousKey != null;
-        if ((desired == null && previous == null) || (recorded && !pendingFace)) return false;
+        if ((desired == null && previous == null) || (recorded && pendingFaceGrant == null)) return false;
         List<JsonNode> list = cloud.credentials(site, person);
         if (recorded) {
             String ownedKey = previousKey;
             boolean expired = list.stream().anyMatch(row -> row.path("type").asInt() == type
                 && row.path("id").asText().equals(ownedKey) && photos.expiredShare(desired, row.path("content").asText()));
+            // An unsuccessful vendor receipt can arrive after the terminal has installed the face.
             if (!expired || Boolean.TRUE.equals(db.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
-                    WHERE s.org_id=? AND g.user_id=? AND g.effective_face_id=?
+                    WHERE s.org_id=? AND g.user_id=? AND (g.effective_face_id=?
+                        OR ((g.allowed OR g.effective_allowed) AND (g.remote_group IS NOT NULL OR g.attempted_at IS NOT NULL)))
                 )
-                """, Boolean.class, org, user, desired))) return false;
+                """, Boolean.class, org, user, desired)) || cloud.findGroup(site, pendingFaceGrant) != null) return false;
         }
         if (previous != null && previousKey == null && !Objects.equals(previous, desired)) {
             var oldRequest = access.first("SELECT card_no FROM door_access_requests WHERE id=?", previous);

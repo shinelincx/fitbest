@@ -356,28 +356,49 @@ class DoorAccessPostgresTest {
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/grants", platform,
                 Map.of("userId", user, "gymIds", List.of(GYM), "faceId", face, "cardId", card)).getStatusCode().value()).isEqualTo(200);
             assertThat(state(user)).isEqualTo("queued");
-            FAKE.offline.set(true);
+            FAKE.requiredGroupDoor.set("WRONG-DOOR");
             sync.sync();
             assertThat(state(user)).isEqualTo("failed");
+            FAKE.requiredGroupDoor.set(null);
             var oldFace = FAKE.credentials.entrySet().stream()
                 .filter(entry -> entry.getValue().get("type").equals(3)).findFirst().orElseThrow();
             String expiredUrl = oldFace.getValue().get("content").toString()
                 .replaceFirst("ticket=[0-9]{10}\\.", "ticket=1000000000.");
             FAKE.credentials.put(oldFace.getKey(), Map.of("id", oldFace.getKey(), "type", 3, "content", expiredUrl));
+            FAKE.offline.set(true);
+            step(user);
+            assertThat(state(user)).isEqualTo("failed");
+            assertThat(FAKE.credentials).doesNotContainKey(oldFace.getKey());
+            var renewedFace = FAKE.credentials.entrySet().stream()
+                .filter(entry -> entry.getValue().get("type").equals(3)).findFirst().orElseThrow();
+            assertThat(renewedFace.getValue().get("content")).isNotEqualTo(expiredUrl);
+            Long renewedKey = renewedFace.getKey();
+            Map<String, Object> renewedCredential = renewedFace.getValue();
+            String expiredAfterGroup = renewedCredential.get("content").toString()
+                .replaceFirst("ticket=[0-9]{10}\\.", "ticket=1000000000.");
+            FAKE.credentials.put(renewedKey, Map.of("id", renewedKey, "type", 3, "content", expiredAfterGroup));
             FAKE.offline.set(false);
-            FAKE.rows.set(List.of(row(1, 1, 1), row(2, 1, 1)));
+            FAKE.rows.set(List.of(row(1, 1, 2), row(2, 1, 1)));
             step(user);
             assertThat(state(user)).isEqualTo("syncing");
+            assertThat(FAKE.credentials.get(renewedKey)).containsEntry("content", expiredAfterGroup);
+            FAKE.credentials.put(renewedKey, renewedCredential);
+            step(user);
+            assertThat(state(user)).isEqualTo("partial");
+            FAKE.noPendingIssue.set(true);
+            FAKE.installedFaceUrl.set(expiredUrl);
+            step(user);
+            assertThat(state(user)).isEqualTo("failed");
+            FAKE.installedFaceUrl.set(renewedCredential.get("content").toString());
             step(user);
             assertThat(state(user)).isEqualTo("active");
+            FAKE.noPendingIssue.set(false);
             assertThat(FAKE.credentials.values()).anyMatch(x -> x.get("content").equals("001234"));
             assertThat(FAKE.issues).allMatch(x -> x.path("deviceScope").asInt() == 1
                 && x.path("issueType").asInt() == 0 && x.path("deviceSerials").size() == 1
                 && "PILOT-TEST".equals(x.path("deviceSerials").get(0).asText()));
             String photoUrl = FAKE.credentials.values().stream().filter(item -> item.get("type").equals(3))
                 .map(item -> item.get("content").toString()).findFirst().orElseThrow();
-            assertThat(photoUrl).isNotEqualTo(expiredUrl);
-            assertThat(FAKE.credentials).doesNotContainKey(oldFace.getKey());
             var photoUri = URI.create(photoUrl);
             String photoEndpoint = photoUri.getPath() + "?" + photoUri.getRawQuery();
             assertThat(http.getForEntity(photoEndpoint, byte[].class).getHeaders().getContentType())
@@ -416,6 +437,10 @@ class DoorAccessPostgresTest {
             String external = admin(externalAdmin, externalOrg, "org_admin", null, "13900000892");
             verifyOperations(platform, local, other, external, localAdmin, grant);
         } finally {
+            FAKE.noPendingIssue.set(false);
+            FAKE.installedFaceUrl.set(null);
+            FAKE.requiredGroupDoor.set(null);
+            FAKE.offline.set(false);
             db.update("DELETE FROM door_access_grants WHERE user_id=?", user);
             db.update("DELETE FROM door_access_activity WHERE org_id=?", ORG);
             db.update("DELETE FROM door_access_points WHERE device_id IN (SELECT id FROM door_access_devices WHERE org_id=?)", ORG);
@@ -603,6 +628,8 @@ class DoorAccessPostgresTest {
         final KeyPair keys;
         final ObjectMapper json = new ObjectMapper();
         final Map<Long, Map<String, Object>> credentials = new LinkedHashMap<>();
+        final AtomicBoolean noPendingIssue = new AtomicBoolean();
+        final AtomicReference<String> installedFaceUrl = new AtomicReference<>();
         final List<JsonNode> issues = new ArrayList<>();
         final AtomicBoolean offline = new AtomicBoolean();
         final AtomicReference<List<Map<String, Object>>> rows = new AtomicReference<>(List.of());
@@ -691,6 +718,10 @@ class DoorAccessPostgresTest {
                     yield "BATCH-" + issues.size();
                 }
                 case "/issue/v1/issuedJob/batchDetailPage" -> rows.get();
+                case "/issue/v1/personDevice/page" -> installedFaceUrl.get() == null ? List.of() : List.of(Map.of(
+                    "personNo", "PERSON-TEST", "deviceSerial", "PILOT-TEST", "userVO", Map.of("infoStatus", 2),
+                    "faceVO", Map.of("infoStatus", 2, "dataTypeDetail", installedFaceUrl.get()),
+                    "doorVOList", List.of(Map.of("resourceSerial", "PILOT-TEST"))));
                 case "/device/v1/page" -> {
                     deviceUserToken.set(exchange.getRequestHeaders().getFirst("User-Access-Token"));
                     yield List.of(Map.of("deviceSerial","SECOND-TEST","name","训练区门禁",
@@ -701,12 +732,21 @@ class DoorAccessPostgresTest {
                     control.set(body);
                     yield Map.of("traceId","TRACE-MOCK");
                 }
-                case "/issue/v1/event/person/page" -> body.has("personNos") ? reservationEvents.get() : List.of(Map.of("deviceSerial","SECOND-TEST-2",
-                    "originId","1234567890123456789","resourceName","训练区入口","personNo","person-9876",
-                    "accessTypeMsg","刷卡","authResultMsg","成功","cardNo","private-fixture"));
+                case "/issue/v1/event/person/page" -> {
+                    if (body.has("personNos")) {
+                        if (requiredGroupDoor.get() != null && !requiredGroupDoor.get().equals(body.path("deviceSerial").asText())) {
+                            yield List.of();
+                        }
+                        yield reservationEvents.get();
+                    }
+                    yield List.of(Map.of("deviceSerial","SECOND-TEST-2", "originId","1234567890123456789",
+                        "resourceName","训练区入口","personNo","person-9876","accessTypeMsg","刷卡",
+                        "authResultMsg","成功","cardNo","private-fixture"));
+                }
                 default -> "unexpected";
             };
             int code = data.equals("unexpected") ? 400014 : path.endsWith("/manualIssue") && offline.get() ? 160101 : 0;
+            if (path.endsWith("/manualIssue") && noPendingIssue.get()) code = 120524;
             if (path.equals("/issue/v1/authorityConfig/page") && !clearQuery.startsWith("appNo=" + APP_NO + "&")) code = 400014;
             if (path.equals("/issue/v1/authorityConfig/add") && !body.path("configName").asText().matches("[A-Za-z0-9]{1,20}")) code = 400014;
             if (path.equals("/issue/v1/authorityConfig/add") && requiredGroupDoor.get() != null

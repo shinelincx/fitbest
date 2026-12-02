@@ -453,10 +453,12 @@ class DoorAccessCloud {
         return found;
     }
 
-    JsonNode reservationEvents(Site site, String person, String from, String to, int page) {
-        return business(site, "POST", "/issue/v1/event/person/page", Map.of("deviceSerials", List.of(site.deviceSerial()),
-            "personNos", List.of(person), "authResults", List.of(1), "accessTypes", List.of(2, 4),
-            "startDate", from, "endDate", to, "page", page, "size", 20));
+    JsonNode reservationEvents(Site site, String target, String person, String from, String to, int page) {
+        var filters = new HashMap<String, Object>(Map.of("personNos", List.of(person), "authResults", List.of(1),
+            "accessTypes", List.of(2, 4), "startDate", from, "endDate", to, "page", page, "size", 20));
+        if (target.equals(site.deviceSerial())) filters.put("deviceSerials", List.of(target));
+        else filters.put("deviceSerial", target);
+        return business(site, "POST", "/issue/v1/event/person/page", filters);
     }
 
     String findGroup(Site site, UUID grant) {
@@ -494,6 +496,24 @@ class DoorAccessCloud {
     String issue(Site site) {
         return requireId(business(site, "POST", "/issue/v1/issuedJob/manualIssue",
             Map.of("issueType", 0, "deviceScope", 1, "deviceSerials", List.of(site.deviceSerial()))).path("data"));
+    }
+
+    boolean faceInstalled(Site site, String person, String photo) {
+        String target = permissionTarget(site);
+        var devices = target.equals(site.deviceSerial()) ? List.of(target) : List.of(site.deviceSerial(), target);
+        var rows = business(site, "POST", "/issue/v1/personDevice/page", Map.of(
+            "personNos", List.of(person), "deviceSerials", devices, "page", 1, "size", 20)).path("data");
+        if (!rows.isArray()) return false;
+        for (var row : rows) {
+            var face = row.path("faceVO");
+            if (!person.equals(row.path("personNo").asText()) || !devices.contains(row.path("deviceSerial").asText())
+                || row.path("userVO").path("infoStatus").asInt() != 2 || face.path("infoStatus").asInt() != 2
+                || face.path("isSending").asBoolean() || !photo.equals(face.path("dataTypeDetail").asText())) continue;
+            for (var door : row.path("doorVOList")) {
+                if (target.equals(door.path("resourceSerial").asText())) return true;
+            }
+        }
+        return false;
     }
 
     List<Result> batch(Site site, String batch, String person) {

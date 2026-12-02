@@ -63,11 +63,19 @@ class DoorAccessPhotos {
     }
 
     boolean expiredShare(UUID id, String url) {
+        String ticket = sharedTicket(id, url);
+        return ticket != null && Long.parseLong(ticket.substring(0, 10)) <= Instant.now().getEpochSecond();
+    }
+
+    boolean isShare(UUID id, String url) {
+        return sharedTicket(id, url) != null;
+    }
+
+    private String sharedTicket(UUID id, String url) {
         String prefix = sharePrefix(id);
-        if (!url.startsWith(prefix)) return false;
+        if (!url.startsWith(prefix)) return null;
         String ticket = url.substring(prefix.length());
-        return ticket.matches(TICKET_FORMAT)
-            && Long.parseLong(ticket.substring(0, 10)) <= Instant.now().getEpochSecond();
+        return ticket.matches(TICKET_FORMAT) ? ticket : null;
     }
 
     private String sharePrefix(UUID id) {
