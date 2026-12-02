@@ -311,6 +311,86 @@ def retry_existing_face(project):
     print(json.dumps(json.loads(result)))
 
 
+def inspect_failed_group(project, pilot_account):
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    app = application_credentials(server, postgres)
+    if app.get("appNo") != "__UNI__E32B021":
+        raise RuntimeError("The verified application number has not been saved.")
+    request = vendor_client(app)
+    command = [
+        "docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account,
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          universal_newlines=True, encoding="utf-8") as session:
+        session.stdin.write("BEGIN;\nSELECT pg_try_advisory_xact_lock(1161943120);\n")
+        session.stdin.flush()
+        try:
+            if session.stdout.readline().strip() != "t":
+                print('{"approved_group_probe":"worker_busy"}')
+                return
+            session.stdin.write("""
+                SELECT json_build_object('grant', g.id, 'serial', d.serial, 'person', m.remote_person)
+                FROM door_access_grants g
+                JOIN users u ON u.id=g.user_id
+                JOIN gyms s ON s.id=g.gym_id
+                JOIN door_access_devices d ON d.gym_id=s.id AND d.serial=g.remote_device
+                JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
+                JOIN door_access_requests r ON r.id=m.face_id
+                WHERE s.name='厦门' AND d.name='厦门运动馆' AND d.enabled AND d.managed
+                  AND g.reservation_id IS NULL AND g.allowed AND g.state='failed'
+                  AND g.failure='海康接口错误 120002'
+                  AND lower(trim(u.nickname))=lower(:'pilot_account')
+                  AND g.batch_no IS NULL AND g.remote_group IS NULL AND g.attempted_at IS NULL
+                  AND (g.expires_at IS NULL OR g.expires_at>now())
+                  AND r.state='approved' AND r.photo_until>now() AND r.created_at>now()-interval '3 hours'
+                  AND m.remote_face_id=m.face_id AND m.remote_face_key IS NOT NULL AND m.card_id IS NULL
+                FOR SHARE OF g,d,m,r;
+                SELECT 'end-of-pilot-rows';
+            """)
+            session.stdin.flush()
+            matched = []
+            for line in session.stdout:
+                if line.strip() == "end-of-pilot-rows":
+                    break
+                matched.append(json.loads(line))
+            if len(matched) != 1:
+                print(json.dumps({"approved_group_probe": "requires_one_matching_failure", "matching": len(matched)}))
+                return
+            row = matched[0]
+            grant = row["grant"]
+            name = "FB" + grant.replace("-", "")[:16]
+            description = "Fitbest " + grant
+            groups = request("/issue/v1/authorityConfig/page", {"page": 1, "size": 50, "appNo": app["appNo"]})
+            if groups.get("code") != 0 or not isinstance(groups.get("data"), list) or groups.get("count", 51) > 50:
+                print(json.dumps({"approved_group_probe": "existing_group_check_failed", "code": groups.get("code")}))
+                return
+            if any(group.get("configDesc") == description for group in groups["data"]):
+                print('{"approved_group_probe":"existing_group_found"}')
+                return
+            result = request("/issue/v1/authorityConfig/add", {
+                "configName": name, "configDesc": description, "selectSubjectType": 1,
+                "persons": [{"type": 1, "id": row["person"]}],
+                "devices": [{"type": 1, "id": row["serial"]}],
+            }, "POST")
+            msg = str(result.get("msg", ""))
+            known = (
+                "时间计划不存在", "时间计划", "门禁点不存在", "设备不存在", "设备序列号", "设备",
+                "人员不存在", "权限组", "参数", "操作成功",
+            )
+            print(json.dumps({
+                "approved_group_probe": "same_authorized_group",
+                "vendor_code": result.get("code"), "vendor_message_terms": [term for term in known if term in msg],
+                "group_created": result.get("code") == 0 and result.get("data") is not None,
+            }, ensure_ascii=False))
+        finally:
+            if session.poll() is None:
+                session.stdin.write("ROLLBACK;\n\\q\n")
+                session.stdin.flush()
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -378,6 +458,8 @@ try:
         check_vendor_contract(sys.argv[3])
     elif operation == "vendor_device":
         device_diagnosis(sys.argv[3])
+    elif operation == "inspect_failed_group":
+        inspect_failed_group(sys.argv[3], sys.argv[4])
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:

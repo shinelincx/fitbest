@@ -5,7 +5,7 @@ on:
       operation:
         required: true
         type: choice
-        options: [prepare, verify, diagnose, vendor_contract, retry_existing_face, vendor_device]
+        options: [prepare, verify, diagnose, vendor_contract, retry_existing_face, vendor_device, inspect_failed_group]
       actions_key:
         type: string
       actions_key_id:
@@ -40,6 +40,7 @@ jobs:
           FITBEST_PRODUCTION_ENV: ${{ secrets.FITBEST_PRODUCTION_ENV }}
           ACTIONS_KEY: ${{ inputs.actions_key }}
           ACTIONS_KEY_ID: ${{ inputs.actions_key_id }}
+          PILOT_ACCOUNT: ${{ secrets.FITBEST_TEMP_PILOT_ACCOUNT }}
         run: |
           set -euo pipefail
           : "${DEPLOY_SSH_PRIVATE_KEY:?}" "${DEPLOY_SSH_KNOWN_HOSTS:?}" "${FITBEST_PRODUCTION_ENV:?}"
@@ -54,12 +55,17 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
           script=fitbest-server/deploy/door-photo-config.py
           remote_operation=probe
-          if [[ $OPERATION == diagnose || $OPERATION == vendor_contract || $OPERATION == retry_existing_face || $OPERATION == vendor_device ]]; then
+          if [[ $OPERATION == diagnose || $OPERATION == vendor_contract || $OPERATION == retry_existing_face || $OPERATION == vendor_device || $OPERATION == inspect_failed_group ]]; then
             remote_operation="$OPERATION"
+          fi
+          pilot_args=()
+          if [[ $remote_operation == inspect_failed_group ]]; then
+            [[ $PILOT_ACCOUNT =~ ^[A-Za-z0-9_.-]{1,64}$ ]]
+            pilot_args=("$PILOT_ACCOUNT")
           fi
           ssh -i "$work/key" -p "$deploy_port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$work/known_hosts" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" \
-            python3 - "$remote_operation" "$DEPLOY_PATH" "$DEPLOY_PROJECT" < "$script" > "$work/probe.json"
+            python3 - "$remote_operation" "$DEPLOY_PATH" "$DEPLOY_PROJECT" "${pilot_args[@]}" < "$script" > "$work/probe.json"
           if [[ $remote_operation != probe ]]; then
             cat "$work/probe.json"
           else
