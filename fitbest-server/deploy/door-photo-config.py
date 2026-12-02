@@ -986,6 +986,78 @@ def run_reservation_pilot(project, pilot_account, operation):
     print(json.dumps(rows[0]))
 
 
+def pilot_hardware_receipt(project, pilot_account):
+    import re
+    import urllib.error
+    from time import sleep
+
+    postgres = container(project, "postgres")
+    server = container(project, "fitbest-server")
+    sql = """
+        SELECT json_build_object('person',m.remote_person,'serial',d.serial,
+            'door',d.serial || '-' || (SELECT min(p.door_no)::text FROM door_access_points p
+                                      WHERE p.device_id=d.id AND p.enabled HAVING count(*)=1),
+            'issue_batch',(SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text
+                AND a.user_id=g.user_id AND a.category='delivery' AND a.outcome='syncing'
+                ORDER BY a.created_at DESC LIMIT 1),
+            'revoke_batch',(SELECT a.reference FROM door_access_activity a WHERE a.target=g.id::text
+                AND a.user_id=g.user_id AND a.category='delivery' AND a.outcome='revoking' AND a.reference IS NOT NULL
+                ORDER BY a.created_at DESC LIMIT 1),
+            'end_query',to_char(LEAST(now(),b.ends_at+interval '4 minutes') AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'),
+            'entered',b.entered_at IS NOT NULL,'door_state',g.state,
+            'plan_registered',EXISTS(SELECT 1 FROM store_reservation_vendor_plans p WHERE p.team=d.auth_team_no AND p.plan_id=g.reservation_plan_id))
+        FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
+        JOIN door_access_devices d ON d.id=b.device_id AND d.gym_id=s.id AND d.org_id=s.org_id
+        JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
+        JOIN door_access_grants g ON g.reservation_id=b.id
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
+          AND b.starts_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
+          AND NOT EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=s.id AND r.enabled);
+    """
+    rows = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account, input=sql.encode()).decode().splitlines()
+    if len(rows) != 1:
+        raise RuntimeError("Could not match exactly one closed rehearsal for hardware evidence.")
+    row = json.loads(rows[0])
+    if not row["door"] or not row["person"]:
+        raise RuntimeError("The exact door point or person was unavailable.")
+    print(json.dumps({key: row[key] for key in ("entered", "door_state", "plan_registered")}))
+    request = vendor_client(application_credentials(server, postgres))
+
+    def read(path, fields, method="GET"):
+        try:
+            return request(path, fields, method)
+        except (urllib.error.URLError, TimeoutError):
+            return {}
+        finally:
+            sleep(1)
+
+    device = read("/device/v1/info", {"deviceSerial": row["serial"]})
+    data = device.get("data")
+    print(json.dumps({"device_status_code": device.get("code"),
+                      "online": data.get("status")==1 if isinstance(data, dict) else None}))
+    for kind in ("issue_batch", "revoke_batch"):
+        if not row[kind]:
+            continue
+        batch = read("/issue/v1/issuedJob/batchDetailPage", {"batchNo": row[kind], "page": 1, "size": 50}, "POST")
+        matches = [{"type": item.get("dataType"), "operation": item.get("operateType"), "status": item.get("sendStatus")}
+                   for item in (batch.get("data") or []) if item.get("personNo")==row["person"]
+                   and item.get("deviceSerial") in (row["serial"], row["door"])]
+        print(json.dumps({"receipt_for": kind, "vendor_code": batch.get("code"), "matches": matches}))
+    events = read("/issue/v1/event/person/page", {"deviceSerial": row["door"], "personNos": [row["person"]],
+                  "startDate": "2026-12-02 19:26:00", "endDate": row["end_query"], "accessTypes": [2, 4],
+                  "page": 1, "size": 20}, "POST")
+    observed = []
+    for event in (events.get("data") or []):
+        if event.get("personNo") != row["person"] or event.get("deviceSerial") not in (row["serial"], row["door"]):
+            continue
+        time = str(event.get("gmtCreate", ""))[:19]
+        observed.append({"method": event.get("accessType"), "result": event.get("authResult"),
+                         "time": time if re.match(r"^2026-12-02[ T]\d{2}:\d{2}:\d{2}$", time) else None})
+    print(json.dumps({"event_query_code": events.get("code"), "matched_events": observed}))
+
+
 def pilot_plan_diagnosis(project, pilot_account, operation):
     import re
     from time import sleep
@@ -1289,6 +1361,8 @@ try:
         run_reservation_pilot(sys.argv[3], sys.argv[4], operation)
     elif operation in {"pilot_plan_diagnosis", "pilot_plan_repair", "pilot_plan_cleanup", "pilot_resume_verified_group"}:
         pilot_plan_diagnosis(sys.argv[3], sys.argv[4], operation)
+    elif operation == "pilot_hardware_receipt":
+        pilot_hardware_receipt(sys.argv[3], sys.argv[4])
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
