@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class DoorAccessOperations {
     record ApplicationInput(String appKey, String appSecret, String developerToken, boolean encrypted,
-                            boolean enabled, Boolean internal) {
+                            boolean enabled, Boolean internal, String appNo) {
         @Override public String toString() { return "DoorAccessApplication[protected]"; }
     }
     record TeamInput(String authTeamNo, String departmentNo, boolean enabled) {}
@@ -69,7 +69,7 @@ class DoorAccessOperations {
             throw conflict("请先停用现有海康团队授权，再切换应用配置");
         }
         settings.save(new DoorAccessSettings.Credentials(input.appKey(), input.appSecret(),
-            input.developerToken(), input.encrypted(), internal), input.enabled());
+            input.developerToken(), input.encrypted(), internal, input.appNo()), input.enabled());
         record(actor, UUID.fromString(actor.orgId()), null, "door.app.update", "1",
             Map.of("enabled", input.enabled(), "internal", internal));
     }

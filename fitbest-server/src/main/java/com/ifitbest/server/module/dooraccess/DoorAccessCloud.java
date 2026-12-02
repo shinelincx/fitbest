@@ -50,6 +50,9 @@ class DoorAccessCloud {
         }
 
         private static String message(int code, String path) {
+            if (code == 400014 && path.equals("/issue/v1/authorityConfig/page")) {
+                return "海康查询权限组失败（400014），请核对海康应用编号（appNo）";
+            }
             if (code != 400024) return "海康接口错误 " + code;
             String operation = switch (path) {
                 case "/auth/exchangeAppToken" -> "获取应用访问凭证";
@@ -68,6 +71,7 @@ class DoorAccessCloud {
     private final String key;
     private final String secret;
     private final String developerToken;
+    private final String applicationNo;
     private final boolean encrypted;
     private final Map<UUID, Site> sites;
     private final JdbcTemplate db;
@@ -84,7 +88,8 @@ class DoorAccessCloud {
                     @Value("${FITBEST_HIKIOT_APP_KEY:}") String key,
                     @Value("${FITBEST_HIKIOT_APP_SECRET:}") String secret,
                     @Value("${FITBEST_HIKIOT_DEVELOPER_TOKEN:}") String developerToken,
-                    @Value("${FITBEST_HIKIOT_ENCRYPTED:true}") boolean encrypted) throws IOException {
+                    @Value("${FITBEST_HIKIOT_ENCRYPTED:true}") boolean encrypted,
+                    @Value("${FITBEST_HIKIOT_APP_NO:}") String applicationNo) throws IOException {
         this.json = json;
         this.db = db;
         this.settings = settings;
@@ -93,6 +98,7 @@ class DoorAccessCloud {
         this.key = key;
         this.secret = secret;
         this.developerToken = developerToken;
+        this.applicationNo = applicationNo.trim();
         this.encrypted = encrypted;
         sites = sitesJson.isBlank() ? Map.of() : json.readValue(sitesJson, new TypeReference<Map<UUID, Site>>() {});
         var serials = new HashSet<String>();
@@ -440,13 +446,15 @@ class DoorAccessCloud {
 
     String findGroup(Site site, UUID grant) {
         String name = groupName(grant);
+        String legacyName = "FB-" + name.substring(2);
         String description = "Fitbest " + grant;
         for (int page = 1; ; page++) {
             var response = business(site, "GET", "/issue/v1/authorityConfig/page", Map.of("page", page, "size", 50));
             var rows = response.path("data");
             if (!rows.isArray()) throw new IllegalStateException("海康配置查询格式异常");
             for (var row : rows) {
-                if (description.equals(row.path("configDesc").asText()) && name.equals(row.path("configName").asText())) {
+                String actualName = row.path("configName").asText();
+                if (description.equals(row.path("configDesc").asText()) && (name.equals(actualName) || legacyName.equals(actualName))) {
                     return requireNumericId(row.path("id"));
                 }
             }
@@ -457,7 +465,7 @@ class DoorAccessCloud {
     }
 
     private static String groupName(UUID grant) {
-        return "FB-" + grant.toString().replace("-", "").substring(0, 16);
+        return "FB" + grant.toString().replace("-", "").substring(0, 16);
     }
 
     void deleteGroup(Site site, String id) {
@@ -492,6 +500,15 @@ class DoorAccessCloud {
 
     private synchronized JsonNode business(Site site, String method, String path, Map<String, ?> fields) {
         useSettings();
+        if ("/issue/v1/authorityConfig/page".equals(path)) {
+            String appNo = current.appNo();
+            if (!appNo.matches("[A-Za-z0-9_-]{1,64}")) {
+                throw new IllegalStateException("请在海康应用配置中填写海康应用编号（appNo）");
+            }
+            var query = new HashMap<String, Object>(fields);
+            query.put("appNo", appNo);
+            fields = query;
+        }
         String userToken;
         if (current.internal()) {
             if (!Boolean.TRUE.equals(db.queryForObject("""
@@ -514,7 +531,7 @@ class DoorAccessCloud {
             app = null;
             teams.clear();
             revision = desiredRevision;
-            current = stored == null ? new DoorAccessSettings.Credentials(key, secret, developerToken, encrypted, false)
+            current = stored == null ? new DoorAccessSettings.Credentials(key, secret, developerToken, encrypted, false, applicationNo)
                 : stored.credentials();
         }
         if (current.appKey().isBlank() || current.appSecret().isBlank() || current.developerToken().isBlank()) {

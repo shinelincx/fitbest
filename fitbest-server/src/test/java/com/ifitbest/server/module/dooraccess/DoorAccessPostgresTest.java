@@ -56,6 +56,7 @@ class DoorAccessPostgresTest {
     private static final UUID GYM = UUID.randomUUID();
     private static final UUID OTHER_GYM = UUID.randomUUID();
     private static final String PHONE = "13900000887";
+    private static final String APP_NO = "__UNI__TEST01";
     private static final FakeCloud FAKE = new FakeCloud();
 
     @DynamicPropertySource
@@ -70,6 +71,7 @@ class DoorAccessPostgresTest {
         properties.add("FITBEST_HIKIOT_API_BASE", FAKE::baseUrl);
         properties.add("FITBEST_HIKIOT_ENCRYPTED", () -> "true");
         properties.add("FITBEST_HIKIOT_APP_KEY", () -> "test-key");
+        properties.add("FITBEST_HIKIOT_APP_NO", () -> APP_NO);
         properties.add("FITBEST_HIKIOT_APP_SECRET", () -> Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()));
         properties.add("FITBEST_HIKIOT_CONFIG_KEY", () -> Base64.getEncoder().encodeToString(new byte[32]));
         properties.add("FITBEST_HIKIOT_DEVELOPER_TOKEN", () -> "test-developer");
@@ -133,7 +135,7 @@ class DoorAccessPostgresTest {
         try {
             String platform = admin(actor, org, "super", null, testPhone(actor));
             settings.save(new DoorAccessSettings.Credentials("test-key",
-                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true), true);
+                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true, APP_NO), true);
             String configPath = "/api/v1/admin/store-reservations/gyms/" + gym;
             assertThat(call(HttpMethod.POST, configPath + "/devices/verification", platform, Map.of(
                 "deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", false))
@@ -190,7 +192,7 @@ class DoorAccessPostgresTest {
         try {
             String platform = admin(actor, org, "super", null, testPhone(actor));
             settings.save(new DoorAccessSettings.Credentials("test-key",
-                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true), true);
+                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true, APP_NO), true);
             var configPath = "/api/v1/admin/store-reservations/gyms/" + gym;
             assertThat(call(HttpMethod.POST, configPath + "/devices/verification", platform, Map.of(
                 "deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", true))
@@ -426,9 +428,10 @@ class DoorAccessPostgresTest {
         var root = "/api/v1/admin/door-access/operations";
         String secret = Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded());
         var app = call(HttpMethod.PUT, root + "/application", platform, Map.of(
-            "appKey", "test-key", "appSecret", secret, "developerToken", "test-developer", "encrypted", true, "enabled", true));
+            "appKey", "test-key", "appNo", APP_NO, "appSecret", secret, "developerToken", "test-developer", "encrypted", true, "enabled", true));
         assertThat(app.getStatusCode().value()).as("保存应用的响应体 %s", app.getBody()).isEqualTo(200);
-        assertThat(call(HttpMethod.GET, root + "/application", platform, null).getBody()).contains("configured").doesNotContain(secret);
+        assertThat(call(HttpMethod.GET, root + "/application", platform, null).getBody())
+            .contains("configured", APP_NO).doesNotContain(secret, "test-developer");
         assertThat(call(HttpMethod.GET, root + "/application", local, null).getStatusCode().value()).isEqualTo(403);
         String teamPath = root + "/teams/" + ORG;
         var teamInput = Map.of("authTeamNo", "TEAM-TEST", "departmentNo", "DEPT-TEST", "enabled", true);
@@ -509,7 +512,8 @@ class DoorAccessPostgresTest {
         assertThat(call(HttpMethod.PUT, teamPath, platform, Map.of(
             "authTeamNo", "TEAM-TEST", "departmentNo", "DEPT-TEST", "enabled", false)).getStatusCode().value()).isEqualTo(200);
         assertThat(call(HttpMethod.PUT, root + "/application", platform, internalApp).getStatusCode().value()).isEqualTo(200);
-        assertThat(call(HttpMethod.GET, root + "/application", platform, null).getBody()).contains("\"internal\":true");
+        assertThat(call(HttpMethod.GET, root + "/application", platform, null).getBody())
+            .contains("\"internal\":true", APP_NO);
         FAKE.unsupportedAppTypeEndpoint.set("/auth/third/saas/getSaasAccessToken");
         try {
             var wrongTeam = call(HttpMethod.PUT, teamPath, platform, Map.of("authTeamNo", "UNRELATED", "enabled", true));
@@ -689,6 +693,8 @@ class DoorAccessPostgresTest {
                 default -> "unexpected";
             };
             int code = data.equals("unexpected") ? 400014 : path.endsWith("/manualIssue") && offline.get() ? 160101 : 0;
+            if (path.equals("/issue/v1/authorityConfig/page") && !clearQuery.startsWith("appNo=" + APP_NO + "&")) code = 400014;
+            if (path.equals("/issue/v1/authorityConfig/add") && !body.path("configName").asText().matches("[A-Za-z0-9]{1,20}")) code = 400014;
             if (path.equals(unsupportedAppTypeEndpoint.get())) code = 400024;
             if (path.endsWith("/remoteControlDoor")) {
                 code = switch (body.path("payload").path("cmd").asText()) {

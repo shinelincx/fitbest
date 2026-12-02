@@ -19,7 +19,11 @@ import org.springframework.stereotype.Component;
 
 @Component
 class DoorAccessSettings {
-    record Credentials(String appKey, String appSecret, String developerToken, boolean encrypted, boolean internal) {
+    record Credentials(String appKey, String appSecret, String developerToken, boolean encrypted, boolean internal, String appNo) {
+        Credentials {
+            if (appNo == null) appNo = "";
+        }
+
         @Override public String toString() { return "DoorAccessCredentials[protected]"; }
     }
     record Application(UUID revision, boolean enabled, Credentials credentials) {}
@@ -46,17 +50,22 @@ class DoorAccessSettings {
         var app = application();
         return app == null ? Map.of("configured", false) : Map.of("configured", true, "enabled", app.enabled(),
             "encrypted", app.credentials().encrypted(), "internal", app.credentials().internal(),
-            "appKeyHint", hint(app.credentials().appKey()),
+            "appKeyHint", hint(app.credentials().appKey()), "appNo", app.credentials().appNo(),
             "revision", app.revision());
     }
 
     void save(Credentials incoming, boolean enabled) {
         Application app = application();
         var previous = app == null ? null : app.credentials();
-        var credentials = new Credentials(input(incoming.appKey(), previous == null ? "" : previous.appKey()),
+        String appKey = input(incoming.appKey(), previous == null ? "" : previous.appKey());
+        String appNo = input(incoming.appNo(), previous != null && appKey.equals(previous.appKey()) ? previous.appNo() : "");
+        if (!appNo.isEmpty() && !appNo.matches("[A-Za-z0-9_-]{1,64}")) {
+            throw BizException.badRequest("请输入有效的海康应用编号");
+        }
+        var credentials = new Credentials(appKey,
             input(incoming.appSecret(), previous == null ? "" : previous.appSecret()),
             input(incoming.developerToken(), previous == null ? "" : previous.developerToken()),
-            incoming.encrypted(), incoming.internal());
+            incoming.encrypted(), incoming.internal(), appNo);
         if (credentials.appKey().isBlank() || credentials.appSecret().isBlank() || credentials.developerToken().isBlank()) {
             throw BizException.badRequest("请填写应用 Key、应用密钥和开发者授权凭据");
         }

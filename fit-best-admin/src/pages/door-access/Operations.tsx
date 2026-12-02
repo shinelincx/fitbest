@@ -12,7 +12,7 @@ type Team = { id: string; name: string; auth_team_no?: string; department_no?: s
 type Gym = { id: string; name: string; org_id: string }
 type Point = { id: string; door_no: number; channel_no: number; name: string; enabled: boolean }
 type VendorDevice = { serial: string; name: string; model: string; online: number }
-type App = { configured: boolean; enabled?: boolean; encrypted?: boolean; internal?: boolean; appKeyHint?: string }
+type App = { configured: boolean; enabled?: boolean; encrypted?: boolean; internal?: boolean; appKeyHint?: string; appNo?: string }
 type Operator = { id: string; name: string; org_name: string; gym_name: string; granted: boolean }
 type Row = { id: string; [column: string]: unknown }
 const controls = [
@@ -70,7 +70,7 @@ export function HikConfiguration() {
     const values = new FormData(form)
     void action.run(async () => {
       await http.put(`${doorOperations}/application`, {
-        appKey: values.get('appKey'), appSecret: values.get('appSecret'), developerToken: values.get('developerToken'),
+        appKey: values.get('appKey'), appSecret: values.get('appSecret'), developerToken: values.get('developerToken'), appNo: values.get('appNo'),
         enabled: values.has('enabled'), encrypted: values.has('encrypted'), internal: values.has('internal'),
       })
       form.reset()
@@ -95,9 +95,11 @@ export function HikConfiguration() {
     {role === 'super' && app && <section aria-labelledby="hik-app-title">
       <Typography.Title level={4} id="hik-app-title">海康应用配置</Typography.Title>
       <p>{app.configured ? `应用 ${app.appKeyHint} · ${app.enabled ? '已启用' : '已停用'}。留空保留现有凭据。` : '应用尚未配置'}</p>
-      <form onSubmit={writeApp} key={`${app.configured}:${app.enabled}:${app.encrypted}:${app.internal}`}>
+      <form onSubmit={writeApp} key={`${app.configured}:${app.enabled}:${app.encrypted}:${app.internal}:${app.appNo}`}>
         <Space wrap>
           <label htmlFor="hik-key">应用 Key</label><Input id="hik-key" name="appKey" required={!app.configured} autoComplete="off" />
+          <label htmlFor="hik-app-no">海康应用编号</label><Input id="hik-app-no" name="appNo" defaultValue={app.appNo}
+            placeholder="用于门禁权限组查询" maxLength={64} autoComplete="off" />
           <label htmlFor="hik-secret">应用密钥</label><Input.Password id="hik-secret" name="appSecret" required={!app.configured} autoComplete="new-password" />
           <label htmlFor="hik-token">海康用户访问凭证</label><Input.Password id="hik-token" name="developerToken" required={!app.configured} autoComplete="new-password" />
           <Checkbox name="internal" defaultChecked={app.internal ?? false}>内部自建应用（取消勾选使用 SaaS）</Checkbox>

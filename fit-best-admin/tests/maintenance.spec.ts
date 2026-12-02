@@ -216,7 +216,7 @@ test('门禁内部自建应用可以留空部门并自动获取根部门', async
     const endpoint = new URL(route.request().url()).pathname.split('/door-access/')[1]
     if (endpoint === 'operations/application') {
       if (route.request().method() === 'PUT') {
-        expect(route.request().postDataJSON()).toMatchObject({ internal: true, appKey: '', appSecret: '' })
+        expect(route.request().postDataJSON()).toMatchObject({ internal: true, appKey: '', appSecret: '', appNo: '__UNI__TEST01' })
         internal = true
       }
       return route.fulfill({ json: { configured: true, encrypted: true, enabled: true, internal } })
@@ -232,6 +232,7 @@ test('门禁内部自建应用可以留空部门并自动获取根部门', async
     return route.fulfill({ json: [] })
   })
   await page.goto('/fit-best/door-access?view=hik')
+  await page.getByLabel('海康应用编号').fill('__UNI__TEST01')
   await page.getByRole('checkbox', { name: /内部自建应用/ }).check()
   await page.getByRole('button', { name: '保存应用配置' }).click()
   await expect(page.getByText('海康应用配置已保存')).toBeVisible()
