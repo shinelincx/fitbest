@@ -1016,23 +1016,32 @@ def pilot_plan_diagnosis(project, pilot_account, repair):
         return
     holiday = holidays[0]
     holiday_id = holiday["id"]
-    if type(holiday_id) is not int:
+    if not str(holiday_id).isdigit():
         raise RuntimeError("The selected holiday identifier was not numeric.")
 
     def matches_window(holiday):
+        if not isinstance(holiday, dict):
+            return False
         days = holiday.get("holidayList") or []
-        if len(days) != 1:
+        if not isinstance(days, list) or len(days) != 1 or not isinstance(days[0], dict):
             return False
         day = days[0]
         periods = day.get("periodList") or []
         return (day.get("holidayStartDate") == row["opens"][:10] == row["ends"][:10] == day.get("holidayEndDate")
-            and len(periods) == 1 and time.fromisoformat(periods[0].get("startTime", "")) == time.fromisoformat(row["opens"][11:])
+            and isinstance(periods, list) and len(periods) == 1 and isinstance(periods[0], dict)
+            and time.fromisoformat(periods[0].get("startTime", "")) == time.fromisoformat(row["opens"][11:])
             and time.fromisoformat(periods[0].get("endTime", "")) == time.fromisoformat(row["ends"][11:]))
 
     holiday_read = request("/time/v1/plan/holiday/group/detail", {"id": holiday_id, "showDetail": "true"})
-    if holiday_read.get("code") != 0 or not matches_window(holiday_read.get("data") or {}):
+    holiday_details = holiday_read.get("data")
+    print(json.dumps({"pilot_holiday_detail_code": holiday_read.get("code"),
+                      "pilot_holiday_data_kind": type(holiday_details).__name__,
+                      "has_expected_holiday_list": isinstance(holiday_details, dict) and "holidayList" in holiday_details}))
+    if isinstance(holiday_details, list) and len(holiday_details) == 1:
+        holiday_details = holiday_details[0]
+    if holiday_read.get("code") != 0 or not matches_window(holiday_details):
         raise RuntimeError("The holiday resource did not match the closed rehearsal window.")
-    base = {"timePlanName": name, "timePlanDesc": "Fitbest booking", "timePlanHolidayGroupId": holiday_id}
+    base = {"timePlanName": name, "timePlanDesc": "Fitbest booking", "timePlanHolidayGroupId": int(holiday_id)}
     for label, fields in (("explicit_empty_weekdays", {"timePlanWorkdayDTOList":
                            [{"weekday": n, "periodList": []} for n in range(1, 8)]}),
                           ("omit_weekdays", {})):
