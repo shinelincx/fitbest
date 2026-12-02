@@ -1,0 +1,50 @@
+name: Probe production locker TLS
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+    steps:
+      - name: Compare host and broker certificate chains
+        run: |
+          set -euo pipefail
+          [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && ${DEPLOY_PORT:-22} =~ ^[0-9]+$ ]]
+          [[ $DEPLOY_PATH =~ ^/[a-zA-Z0-9_./-]+$ && $DEPLOY_PATH != *..* && $DEPLOY_PATH != / ]]
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
+          ssh -i "$work/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o "UserKnownHostsFile=$work/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- "$DEPLOY_PATH" <<'SH'
+          set -eu
+          broker=fitbest-locker-emqx
+          config="$1/.fitbest-locker-broker/config"
+          address=$(docker inspect -f '{{(index .NetworkSettings.Networks "fitbest-net").IPAddress}}' "$broker")
+          dates() { openssl x509 -in "$1" -noout -subject -issuer -dates -fingerprint -sha256; }
+          date -u
+          openssl version
+          python3 -c 'import ssl; print(ssl.OPENSSL_VERSION)'
+          dates "$config/ca.crt"
+          dates "$config/broker/server.crt"
+          openssl verify -CAfile "$config/ca.crt" "$config/broker/server.crt" || true
+          openssl s_client -connect "$address:8883" -servername "$broker" -CAfile "$config/ca.crt" \
+              -verify_return_error -verify_hostname "$broker" -brief </dev/null || true
+          openssl s_client -connect "$address:8883" -servername "$broker" -showcerts </dev/null 2>/dev/null |
+              openssl x509 -noout -subject -issuer -dates -fingerprint -sha256 || true
+          docker exec "$broker" emqx ctl status
+          SH
