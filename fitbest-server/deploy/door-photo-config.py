@@ -757,6 +757,45 @@ def refresh_pilot_photo(project, pilot_account):
                 session.stdin.flush()
 
 
+def recheck_released_pilot(project, pilot_account):
+    server = container(project, "fitbest-server")
+    revision = output(
+        "docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', server
+    ).decode().strip()
+    if revision != "6a5607b4cf946c2c6623d6b3cf7566c8af897fd1":
+        raise RuntimeError("The revised face confirmation code is not active.")
+    postgres = container(project, "postgres")
+    sql = """
+        WITH worker AS MATERIALIZED (SELECT pg_try_advisory_xact_lock(1161943120) AS available),
+        candidate AS MATERIALIZED (
+            SELECT g.id FROM door_access_grants g JOIN users u ON u.id=g.user_id
+            JOIN gyms s ON s.id=g.gym_id JOIN door_access_devices d ON d.gym_id=s.id AND d.serial=g.remote_device
+            JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id
+            JOIN door_access_requests r ON r.id=m.face_id
+            WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
+              AND d.enabled AND d.managed AND g.allowed AND g.state='failed' AND g.reservation_id IS NULL
+              AND g.failure='海康无待下发任务，尚无对应设备确认' AND g.remote_group IS NOT NULL AND g.batch_no IS NULL
+              AND (g.expires_at IS NULL OR g.expires_at>now()) AND g.effective_face_id IS NULL
+              AND m.remote_face_id=r.id AND m.remote_face_key IS NOT NULL AND m.card_id IS NULL
+              AND r.state='approved' AND r.consent_at IS NOT NULL
+              AND NOT EXISTS(SELECT 1 FROM store_reservation_rules rr WHERE rr.gym_id=s.id AND rr.enabled)
+        ),
+        queued AS (
+            UPDATE door_access_grants SET next_attempt=now()
+            WHERE (SELECT available FROM worker) AND (SELECT count(*) FROM candidate)=1
+              AND id=(SELECT id FROM candidate LIMIT 1) AND state='failed' AND next_attempt>now()
+            RETURNING id
+        )
+        SELECT json_build_object('worker_available', (SELECT available FROM worker),
+            'pending_pilot_rechecks', (SELECT count(*) FROM candidate),
+            'pilot_status_check_scheduled', EXISTS(SELECT 1 FROM queued));
+    """
+    result = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account, input=sql.encode()).decode().strip()
+    print(json.dumps(json.loads(result)))
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -830,6 +869,8 @@ try:
         inspect_failed_group(sys.argv[3], sys.argv[4])
     elif operation == "refresh_pilot_photo":
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
+    elif operation == "recheck_released_pilot":
+        recheck_released_pilot(sys.argv[3], sys.argv[4])
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
