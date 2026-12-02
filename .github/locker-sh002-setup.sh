@@ -19,6 +19,20 @@ trap rollback EXIT
 
 systemctl is-active --quiet emqx.service
 emqx ctl status | grep -E '5\.8\.9'
+if [[ -f $state/check.log && -f $state/emqx.conf.before && ! -e $state/users.csv ]] && cmp -s "$state/emqx.conf.before" "$conf"; then
+  python3 - "$state/check.log" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+log = Path(sys.argv[1]).read_text(errors="replace")
+for line in log.splitlines():
+    if re.search(r"syntax error|parse error|permission denied|check_schema|validation_error|unknown_fields|invalid_hocon|not_found|expected|unrecognized|badmatch|more than one|deprecated|could not|ERROR|Error", line):
+        if not re.search(r"secret|cookie|token|private.key|passwd|password\s*[=:]", line, re.I):
+            print(line[:240])
+PY
+  exit 1
+fi
 [[ -f $conf && ! -e $state ]]
 emqx ctl clients list | awk '/^Client\(/ {seen=1} END {exit seen}'
 printf 'Native broker version and idle state checked.\n'
