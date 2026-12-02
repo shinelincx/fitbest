@@ -1,0 +1,37 @@
+name: Configure SH002 locker MQTT pilot
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: locker-sh002-native-broker
+jobs:
+  provision:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      CABINET_PASSWORD: ${{ secrets.LOCKER_SH002_PILOT_BOOTSTRAP }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and verify the native EMQX service
+        shell: bash
+        run: |
+          set -euo pipefail
+          port=${DEPLOY_PORT:-22}
+          [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && $port =~ ^[0-9]+$ ]]
+          [[ $CABINET_PASSWORD =~ ^[a-f0-9]{32}$ ]]
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
+          args=(-i "$work/key" -o BatchMode=yes -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15 -o "UserKnownHostsFile=$work/known_hosts")
+          probe="/root/.fitbest-sh002-probe.${{ github.run_id }}.py"
+          scp "${args[@]}" -P "$port" .github/locker-sh002-probe.py "$DEPLOY_USER@$DEPLOY_HOST:$probe"
+          { printf '%s\n' "$CABINET_PASSWORD"; cat .github/locker-sh002-setup.sh; } | \
+            ssh "${args[@]}" -p "$port" "$DEPLOY_USER@$DEPLOY_HOST" "IFS= read -r CABINET_PASSWORD && export CABINET_PASSWORD && bash -s -- '$probe'"
