@@ -244,7 +244,6 @@ state = Path(sys.argv[1])
 host, port, user = sys.argv[2], int(sys.argv[3]), sys.argv[4]
 password = (state / "password").read_text().strip()
 tls = ssl.create_default_context(cafile=str(state / "ca.crt"))
-tls.options |= getattr(ssl, "OP_NO_TLSv1_3", 0)
 reply = "fitbest/lockers/reply/pilot/000000"
 
 def field(text):
@@ -257,6 +256,7 @@ def frame(kind, data):
     while size >= 128:
         length.append((size & 127) | 128)
         size >>= 7
+    length.append(size)
     return bytes([kind]) + length + data
 
 def receive(stream):
@@ -275,16 +275,27 @@ def receive(stream):
 def connect(conn, secret):
     client_id = "sh002-tls-" + uuid.uuid4().hex[:9]
     flags = 194 if secret else 2
-    payload = field("MQTT") + bytes([4, flags, 0, 20]) + field(client_id)
+    payload = field("MQTT") + bytes([5, flags, 0, 20, 0]) + field(client_id)
     if secret:
         payload += field(user) + field(secret)
     conn.sendall(frame(16, payload))
+
+def check_session(stream):
+    kind, data = receive(stream)
+    assert kind == 32 and len(data) >= 3 and data[:2] == b"\0\0"
+
+def subscribe(conn, stream, topic, packet_id):
+    message_id = struct.pack("!H", packet_id)
+    conn.sendall(frame(130, message_id + b"\0" + field(topic) + b"\0"))
+    kind, data = receive(stream)
+    assert kind == 144 and len(data) >= 4 and data.startswith(message_id)
+    return data[-1]
 
 for _ in range(5):
     try:
         with socket.create_connection((host,port),timeout=5) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
             connect(conn,password)
-            assert receive(stream) == (32,b"\0\0")
+            check_session(stream)
             print("Validated MQTT CONNECT with the private TLS account.", flush=True)
             break
     except (EOFError, ConnectionResetError, socket.timeout):
@@ -300,34 +311,38 @@ for invalid in (None, "incorrect"):
         except (EOFError, ConnectionResetError):
             # An EMQX listener may close a failed CONNECT without sending CONNACK.
             continue
-        assert kind == 32 and data[1] in (4,5)
+        assert kind == 32 and data[1] in (0x86,0x87)
 with socket.create_connection((host,port),timeout=4) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
     connect(conn,password)
-    assert receive(stream) == (32,b"\0\0")
-    conn.sendall(frame(130,b"\0\1"+field("#")+b"\0"))
+    check_session(stream)
     try:
-        assert receive(stream) == (144,b"\0\1\x80")
+        assert subscribe(conn,stream,"#",1) in (0x80,0x87)
     except (EOFError, ConnectionResetError):
         pass
 with socket.create_connection((host,port),timeout=4) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
     connect(conn,password)
-    assert receive(stream) == (32,b"\0\0")
-    conn.sendall(frame(130,b"\0\2"+field(reply)+b"\0"))
-    assert receive(stream) == (144,b"\0\2\0")
+    check_session(stream)
+    assert subscribe(conn,stream,reply,2) == 0
     print("Validated private TLS trust and name, MQTT authentication, exact reply authorization and wildcard denial.")
 for attempt in range(4):
     try:
         with socket.create_connection((host,port),timeout=7) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
             connect(conn,password)
-            assert receive(stream) == (32,b"\0\0")
-            conn.sendall(frame(130,b"\0\1"+field(reply)+b"\0"))
-            assert receive(stream) == (144,b"\0\1\0")
+            check_session(stream)
+            assert subscribe(conn,stream,reply,1) == 0
             request_id = str(uuid.uuid4())
             request = dict(method="get",url="/cabinet/get/state",data="{}",uuid=request_id,backTopic=reply)
-            conn.sendall(frame(48,field("/device/forward/000000")+json.dumps(request).encode()))
+            conn.sendall(frame(48,field("/device/forward/000000")+b"\0"+json.dumps(request).encode()))
             kind, payload = receive(stream)
             assert kind == 48 and payload.startswith(field(reply))
-            data = json.loads(payload[len(field(reply)):])
+            offset, properties_size = len(field(reply)), 0
+            for shift in range(0,28,7):
+                byte = payload[offset]
+                offset += 1
+                properties_size += (byte & 127) << shift
+                if byte < 128:
+                    break
+            data = json.loads(payload[offset + properties_size:])
             assert data.get("uuid") == request_id and data.get("code") == 0
             print("Authenticated SH002 returned a successful read-only cabinet state from the application network.")
             break
