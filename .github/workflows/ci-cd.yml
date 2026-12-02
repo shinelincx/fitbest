@@ -5,7 +5,7 @@ on:
       operation:
         required: true
         type: choice
-        options: [prepare, verify, diagnose, vendor_contract, vendor_device, vendor_receipt, recheck_released_pilot, pilot_readiness, pilot_revoke_ordinary, pilot_create_booking, pilot_booking_status, pilot_plan_diagnosis, pilot_cancel_unready, pilot_plan_repair, pilot_plan_cleanup]
+        options: [prepare, verify, diagnose, vendor_contract, vendor_device, vendor_receipt, recheck_released_pilot, pilot_readiness, pilot_revoke_ordinary, pilot_create_booking, pilot_booking_status, pilot_plan_diagnosis, pilot_cancel_unready, pilot_plan_repair, pilot_plan_cleanup, pilot_resume_verified_group]
       actions_key:
         type: string
       actions_key_id:
@@ -56,12 +56,12 @@ jobs:
           script=fitbest-server/deploy/door-photo-config.py
           remote_operation=probe
           case "$OPERATION" in
-            diagnose|vendor_contract|vendor_device|vendor_receipt|recheck_released_pilot|pilot_readiness|pilot_revoke_ordinary|pilot_create_booking|pilot_booking_status|pilot_plan_diagnosis|pilot_cancel_unready|pilot_plan_repair|pilot_plan_cleanup)
+            diagnose|vendor_contract|vendor_device|vendor_receipt|recheck_released_pilot|pilot_readiness|pilot_revoke_ordinary|pilot_create_booking|pilot_booking_status|pilot_plan_diagnosis|pilot_cancel_unready|pilot_plan_repair|pilot_plan_cleanup|pilot_resume_verified_group)
               remote_operation="$OPERATION" ;;
           esac
           pilot_args=()
           case "$remote_operation" in
-            vendor_receipt|recheck_released_pilot|pilot_readiness|pilot_revoke_ordinary|pilot_create_booking|pilot_booking_status|pilot_plan_diagnosis|pilot_cancel_unready|pilot_plan_repair|pilot_plan_cleanup)
+            vendor_receipt|recheck_released_pilot|pilot_readiness|pilot_revoke_ordinary|pilot_create_booking|pilot_booking_status|pilot_plan_diagnosis|pilot_cancel_unready|pilot_plan_repair|pilot_plan_cleanup|pilot_resume_verified_group)
               [[ $PILOT_ACCOUNT =~ ^[A-Za-z0-9_.-]{1,64}$ ]]
               pilot_args=("$PILOT_ACCOUNT") ;;
           esac

@@ -1026,7 +1026,7 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
     vendor_request = vendor_client(application)
 
     def request(*args, **kwargs):
-        if operation in {"pilot_plan_cleanup", "pilot_plan_diagnosis"}:
+        if operation in {"pilot_plan_cleanup", "pilot_plan_diagnosis", "pilot_resume_verified_group"}:
             sleep(2)
         return vendor_request(*args, **kwargs)
 
@@ -1042,6 +1042,55 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
             and isinstance(periods, list) and len(periods) == 1 and isinstance(periods[0], dict)
             and periods[0].get("startTime") in (row["opens"][11:], row["opens"][11:]+":00")
             and periods[0].get("endTime") in (row["ends"][11:], row["ends"][11:]+":00"))
+
+    if operation == "pilot_resume_verified_group":
+        if not str(row["plan"]).isdigit() or not row["door"] or not row["has_face"] or not row["has_card"]:
+            raise RuntimeError("The exact pilot permissions are not ready for reconciliation.")
+        plan = request("/time/v1/plan/detail", {"id": row["plan"], "showDetail": "true"})
+        details = plan.get("data") or {}
+        weekdays = details.get("timePlanWorkdayVOList")
+        if (plan.get("code") != 0 or details.get("timePlanName") != name or details.get("isDefault") != 0
+            or not isinstance(weekdays, list) or len(weekdays) != 7
+            or any(day.get("periodList") != [] for day in weekdays) or not matches_window(details.get("timePlanHolidayGroupVO"))):
+            raise RuntimeError("The vendor time plan does not match the exact closed rehearsal.")
+        groups = request("/issue/v1/authorityConfig/page", {"page": 1, "size": 50, "appNo": application["appNo"]})
+        data = groups.get("data")
+        matched = [group for group in data if group.get("configName") == "FB" + row["grant"].replace("-", "")[:16]
+                   and group.get("configDesc") == "Fitbest " + row["grant"]] if isinstance(data, list) else []
+        if groups.get("code") != 0 or len(matched) != 1 or not str(matched[0].get("id")).isdigit():
+            raise RuntimeError("No unique existing permission group matched the exact pilot.")
+        group_id = str(matched[0]["id"])
+        reply = request("/issue/v1/authorityConfig/detail", {"id": group_id})
+        group = reply.get("data") or {}
+        people = group.get("personResponseVOList") or []
+        devices = group.get("deviceResponseVOList") or []
+        if (reply.get("code") != 0 or str(group.get("timePlanId")) != str(row["plan"])
+            or len(people) != 1 or row["person"] not in (people[0].get("personNo"), people[0].get("subjectNo"))
+            or len(devices) != 1 or devices[0].get("deviceSerial") != row["door"]):
+            raise RuntimeError("The existing group does not match the pilot person, door and plan.")
+        resume = """
+            WITH worker AS MATERIALIZED (SELECT pg_try_advisory_xact_lock(1161943120) AS available),
+            resumed AS (
+                UPDATE door_access_grants g SET remote_group=:'group_id', next_attempt=now()
+                FROM store_reservations b
+                WHERE (SELECT available FROM worker) AND g.id=:'grant_id'::uuid AND g.reservation_id=b.id
+                  AND g.user_id=b.user_id AND g.gym_id=b.gym_id AND g.device_id=b.device_id
+                  AND g.allowed AND g.state='failed' AND g.failure='海康接口错误 400029'
+                  AND g.remote_group IS NULL AND g.batch_no IS NULL AND g.reservation_plan_id=:'plan_id'
+                  AND b.state='confirmed' AND b.entered_at IS NULL
+                  AND b.opens_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
+                  AND b.opens_at>now()+interval '1 minute'
+                  AND NOT EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=b.gym_id AND r.enabled)
+                RETURNING g.id
+            )
+            SELECT json_build_object('worker_available',(SELECT available FROM worker),
+                'verified_vendor_group',true,'normal_worker_resumed',EXISTS(SELECT 1 FROM resumed));
+        """
+        result = output("docker", "exec", "-i", postgres, "sh", "-c",
+            'exec psql -qXAt -v ON_ERROR_STOP=1 -v "grant_id=$1" -v "group_id=$2" -v "plan_id=$3" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+            "door-pilot", str(UUID(row["grant"])), group_id, str(row["plan"]), input=resume.encode()).decode().strip()
+        print(json.dumps(json.loads(result)))
+        return
 
     resources = []
     for path, key in (("/time/v1/plan/list", "timePlanName"), ("/time/v1/plan/holiday/group/list", "holidayGroupName")):
@@ -1234,7 +1283,7 @@ try:
         pilot_readiness(sys.argv[3], sys.argv[4])
     elif operation in {"pilot_revoke_ordinary", "pilot_create_booking", "pilot_booking_status", "pilot_cancel_unready"}:
         run_reservation_pilot(sys.argv[3], sys.argv[4], operation)
-    elif operation in {"pilot_plan_diagnosis", "pilot_plan_repair", "pilot_plan_cleanup"}:
+    elif operation in {"pilot_plan_diagnosis", "pilot_plan_repair", "pilot_plan_cleanup", "pilot_resume_verified_group"}:
         pilot_plan_diagnosis(sys.argv[3], sys.argv[4], operation)
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
