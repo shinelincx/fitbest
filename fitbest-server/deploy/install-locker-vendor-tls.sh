@@ -243,7 +243,13 @@ with socket.create_connection((host,port),timeout=4) as raw, tls.wrap_socket(raw
     connect(conn,password)
     assert receive(stream) == (32,b"\0\0")
     conn.sendall(frame(130,b"\0\1"+field("#")+b"\0"))
-    assert receive(stream) == (144,b"\0\1\x80")
+    try:
+        assert receive(stream) == (144,b"\0\1\x80")
+    except (EOFError, ConnectionResetError):
+        pass
+with socket.create_connection((host,port),timeout=4) as raw, tls.wrap_socket(raw,server_hostname=host) as conn, conn.makefile("rb") as stream:
+    connect(conn,password)
+    assert receive(stream) == (32,b"\0\0")
     conn.sendall(frame(130,b"\0\2"+field(reply)+b"\0"))
     assert receive(stream) == (144,b"\0\2\0")
     print("Validated private TLS trust and name, MQTT authentication, exact reply authorization and wildcard denial.")
