@@ -1,0 +1,244 @@
+package com.ifitbest.server.module.locker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ifitbest.server.common.auth.JwtCodec;
+import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
+import com.ifitbest.server.common.error.BizException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@EnabledIfEnvironmentVariable(named = "FITBEST_SYNC_PG_URL", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "FITBEST_FEEDBACK_REDIS_URL", matches = ".+")
+class LockerPostgresTest {
+    @Autowired JdbcTemplate db;
+    @Autowired StoreLockers lockers;
+    @Autowired LockerObservations observations;
+    @Autowired ObjectMapper json;
+    @Autowired JwtCodec jwt;
+    @Autowired TestRestTemplate http;
+    @MockitoBean LockerGateway gateway;
+    UUID org, gym, entrance, user, other, booking, cabinet, box, second, actor;
+    String device;
+    AdminPayload admin;
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", () -> System.getenv("FITBEST_SYNC_PG_URL"));
+        properties.add("spring.datasource.username", () -> System.getenv("FITBEST_SYNC_PG_USER"));
+        properties.add("spring.datasource.password", () -> System.getenv("FITBEST_SYNC_PG_PASSWORD"));
+        properties.add("spring.data.redis.url", () -> System.getenv("FITBEST_FEEDBACK_REDIS_URL"));
+        properties.add("FITBEST_LOCKER_POLL_MS", () -> "3600000");
+        properties.add("server.address", () -> "127.0.0.1");
+    }
+
+    @BeforeEach
+    void fixtures() {
+        org=UUID.randomUUID(); gym=UUID.randomUUID(); entrance=UUID.randomUUID(); actor=UUID.randomUUID();
+        user=UUID.randomUUID(); other=UUID.randomUUID(); device="T-"+gym;
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?,'locker org',?)",org,org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code) VALUES (?,?,'locker gym',?)",gym,org,gym.toString());
+        db.update("""
+            INSERT INTO door_access_teams(org_id,auth_team_no,department_no,enabled) VALUES (?,?,'DEP',true)
+            """,org,device);
+        db.update("""
+            INSERT INTO door_access_devices(id,org_id,gym_id,auth_team_no,serial,name,enabled,managed)
+            VALUES(?,?,?,?,?,'entrance',true,true)
+            """,entrance,org,gym,device,device);
+        db.update("""
+            INSERT INTO admin_users(id,org_id,gym_id,name,phone,password_hash,role)
+            VALUES(?,?,?,'staff',?,'test','super')
+            """,actor,org,gym,"9"+Integer.toUnsignedString(actor.hashCode()));
+        admin=new AdminPayload(actor.toString(),"super",org.toString(),gym.toString());
+        for (UUID owner : List.of(user,other)) {
+            db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'member',now())",owner);
+        }
+        booking=booking(user);
+        booking(other);
+        when(gateway.configured()).thenReturn(true);
+        cabinet=lockers.register(admin,gym,new StoreLockers.CabinetInput("Cabinet A",device,"F","10086",List.of(1,2)));
+        lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,true));
+        var boxes=db.queryForList("SELECT id FROM locker_compartments WHERE cabinet_id=? ORDER BY lock_no",UUID.class,cabinet);
+        box=boxes.get(0); second=boxes.get(1);
+        observed(true,false);
+    }
+
+    private UUID booking(UUID owner) {
+        UUID id=UUID.randomUUID();
+        db.update("""
+            INSERT INTO store_reservations(id,user_id,gym_id,device_id,starts_at,ends_at,opens_at,timezone,cutoff_minutes)
+            VALUES (?,?,?,?,now()+interval '5 minutes',now()+interval '65 minutes',now()-interval '5 minutes','UTC',0)
+            """,id,owner,gym,entrance);
+        return id;
+    }
+
+    @Test
+    void preWindowAndEndBoundariesUseReservationSnapshotWithoutEntryEvent() {
+        db.update("""
+            UPDATE store_reservations SET starts_at=now()+interval '15 minutes',opens_at=now()+interval '5 minutes' WHERE id=?
+            """,booking);
+        assertThatThrownBy(() -> lockers.deposit(user,gym,box,UUID.randomUUID())).isInstanceOf(BizException.class);
+        db.update("UPDATE store_reservations SET opens_at=clock_timestamp() WHERE id=?",booking);
+        openReply(0,true);
+        assertThat(lockers.deposit(user,gym,box,UUID.randomUUID()).result()).isEqualTo("opened");
+        assertThat(db.queryForObject("SELECT entered_at IS NULL FROM store_reservations WHERE id=?",Boolean.class,booking)).isTrue();
+        expire();
+        assertThatThrownBy(() -> lockers.deposit(user,gym,second,UUID.randomUUID())).isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void pickupSurvivesExpiredCancelledReservationAndRequiresProvenPhysicalClosure() {
+        openReply(0,true);
+        UUID request=UUID.randomUUID();
+        var deposit=lockers.deposit(user,gym,box,request);
+        assertThat(lockers.deposit(user,gym,box,request)).isEqualTo(deposit);
+        expire();
+        db.update("UPDATE store_reservations SET state='cancelled' WHERE id=?",booking);
+        assertThatThrownBy(() -> lockers.reopen(other,deposit.useId(),UUID.randomUUID(),"pickup")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> lockers.reopen(user,deposit.useId(),UUID.randomUUID(),"add")).isInstanceOf(BizException.class);
+        assertThat(lockers.reopen(user,deposit.useId(),UUID.randomUUID(),"pickup").result()).isEqualTo("opened");
+        observed(false,false);
+        assertThatThrownBy(() -> lockers.finish(user,deposit.useId())).isInstanceOf(BizException.class);
+        observed(true,false);
+        lockers.finish(user,deposit.useId());
+        lockers.finish(user,deposit.useId());
+        assertThat(active(deposit.useId())).isFalse();
+        assertThat(lockers.deposit(other,gym,box,UUID.randomUUID()).result()).isEqualTo("opened");
+    }
+
+    @Test
+    void missingDoorEvidenceRetainsOccupancyUntilAuditedAssistance() {
+        openReply(0,null);
+        var deposit=lockers.deposit(user,gym,box,UUID.randomUUID());
+        assertThat(deposit.result()).isEqualTo("unknown");
+        assertThat(active(deposit.useId())).isTrue();
+        assertThatThrownBy(() -> lockers.deposit(other,gym,box,UUID.randomUUID())).isInstanceOf(BizException.class);
+        db.update("UPDATE locker_operations SET expires_at=now()-interval '1 second' WHERE id=?",deposit.requestId());
+        assertThatThrownBy(() -> lockers.assist(admin,gym,deposit.useId(),new StoreLockers.Assistance("test",false,true)))
+            .isInstanceOf(BizException.class);
+        lockers.assist(admin,gym,deposit.useId(),new StoreLockers.Assistance("身份、空箱与关门已核实",true,true));
+        assertThat(active(deposit.useId())).isFalse();
+        assertThat(db.queryForObject("SELECT count(*) FROM locker_operations WHERE use_id=? AND admin_id=?",Integer.class,deposit.useId(),actor)).isEqualTo(1);
+        openReply(500,false);
+        var failed=lockers.deposit(user,gym,second,UUID.randomUUID());
+        assertThat(failed.result()).isEqualTo("not_opened");
+        assertThat(active(failed.useId())).isFalse();
+    }
+
+    @Test
+    void concurrentClaimsAllowOnlyOneUserAndOneBoxPerGym() throws Exception {
+        var pool=Executors.newFixedThreadPool(2);
+        var ready=new CountDownLatch(2);
+        var begin=new CountDownLatch(1);
+        openReply(0,true);
+        try {
+            var tasks=List.of(user,other).stream().map(owner -> pool.submit(() -> {
+                ready.countDown();
+                begin.await();
+                try {
+                    return lockers.deposit(owner,gym,box,UUID.randomUUID()).useId();
+                } catch (BizException busy) {
+                    return null;
+                }
+            })).toList();
+            assertThat(ready.await(5,TimeUnit.SECONDS)).isTrue();
+            begin.countDown();
+            int wins=0;
+            for (var task : tasks) if (task.get(10,TimeUnit.SECONDS)!=null) wins++;
+            assertThat(wins).isEqualTo(1);
+            UUID winner=db.queryForObject("SELECT user_id FROM locker_uses WHERE compartment_id=? AND ended_at IS NULL",UUID.class,box);
+            assertThatThrownBy(() -> lockers.deposit(winner,gym,second,UUID.randomUUID())).isInstanceOf(BizException.class);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void httpAuthorizationAndAvailabilityRespectsScopeAndOfflineState() {
+        assertThat(http.getForEntity("/api/v1/me/lockers",String.class).getStatusCode().value()).isEqualTo(401);
+        var userHeaders=new HttpHeaders();
+        userHeaders.setBearerAuth(jwt.signAccess(user.toString()));
+        var initial=http.exchange("/api/v1/me/lockers/gyms/"+gym,HttpMethod.GET,new HttpEntity<>(userHeaders),String.class);
+        assertThat(initial.getStatusCode().value()).withFailMessage(initial.getBody()).isEqualTo(200);
+        assertThat(initial.getBody()).contains("available").doesNotContain("device_key","nickname");
+        var otherScope=new AdminPayload(actor.toString(),"org_admin",UUID.randomUUID().toString(),null);
+        assertThatThrownBy(() -> lockers.adminView(otherScope,gym,0)).isInstanceOf(BizException.class);
+        db.update("UPDATE locker_cabinets SET last_seen_at=now()-interval '90 seconds' WHERE id=?",cabinet);
+        assertThatThrownBy(() -> lockers.deposit(user,gym,box,UUID.randomUUID())).isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void explicitStoreClosureKeepsPickupClaimAndOffersAssistance() {
+        openReply(0,true);
+        var deposit=lockers.deposit(user,gym,box,UUID.randomUUID());
+        db.update("""
+            INSERT INTO store_reservation_rules(gym_id,exceptions)
+            SELECT id,jsonb_build_array(jsonb_build_object('date',to_char(clock_timestamp() AT TIME ZONE timezone,
+              'YYYY-MM-DD'),'periods',jsonb_build_array())) FROM gyms WHERE id=?
+            """,gym);
+        assertThat(lockers.gyms(user).get(0).get("can_store")).isEqualTo(false);
+        assertThatThrownBy(() -> lockers.reopen(user,deposit.useId(),UUID.randomUUID(),"pickup"))
+            .isInstanceOf(BizException.class).hasMessageContaining("取物资格仍保留");
+        assertThat(active(deposit.useId())).isTrue();
+        lockers.assist(admin,gym,deposit.useId(),new StoreLockers.Assistance("现场已核实",true,true));
+        assertThat(active(deposit.useId())).isFalse();
+    }
+
+    private void openReply(int code, Boolean opened) {
+        var reply=json.createObjectNode().put("code",code);
+        if (opened!=null) reply.put("doorOpened",opened);
+        when(gateway.request(eq(device),any(UUID.class),eq("POST"),eq("/box/open"),anyMap(),any(Instant.class)))
+            .thenReturn(reply);
+    }
+
+    private void observed(boolean closed, boolean unlocked) {
+        var listReply=json.createObjectNode().put("code",0);
+        var lockReply=json.createObjectNode().put("code",0);
+        var list=listReply.putArray("data");
+        var locks=lockReply.putArray("data");
+        for (int no : List.of(1,2)) {
+            list.addObject().put("lockId",Integer.toString(no)).put("state","F").put("useUserId","");
+            locks.addObject().put("lockId",Integer.toString(no)).put("unLock",unlocked).put("doorClosed",closed);
+        }
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/box/list"),anyMap(),any(Instant.class)))
+            .thenReturn(listReply);
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/lock/state"),anyMap(),any(Instant.class)))
+            .thenReturn(lockReply);
+        assertThat(observations.refresh(cabinet,device)).isTrue();
+    }
+
+    private void expire() {
+        db.update("""
+            UPDATE store_reservations SET opens_at=now()-interval '2 day',starts_at=now()-interval '47 hour',
+              ends_at=now()-interval '1 day' WHERE id=?
+            """,booking);
+    }
+
+    private boolean active(UUID use) {
+        return Boolean.TRUE.equals(db.queryForObject("SELECT ended_at IS NULL FROM locker_uses WHERE id=?",Boolean.class,use));
+    }
+}

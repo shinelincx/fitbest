@@ -23,6 +23,7 @@ const Events = lazy(() => import('@/pages/events'))
 const Feedback = lazy(() => import('@/pages/feedback'))
 const DoorAccess = lazy(() => import('@/pages/door-access'))
 const StoreReservations = lazy(() => import('@/pages/StoreReservations'))
+const StoreLockers = lazy(() => import('@/pages/StoreLockers'))
 const Audit = lazy(() => import('@/pages/audit'))
 const Accounts = lazy(() => import('@/pages/system/Accounts'))
 const Organizations = lazy(() => import('@/pages/system/Organizations'))
@@ -87,6 +88,7 @@ export const router = createBrowserRouter(
           { path: 'events', handle: '赛事管理', element: withSuspense(<Events />) },
           { path: 'feedback', handle: '意见反馈', element: <Restricted allowed={canAccessFeedback}><Feedback /></Restricted> },
           { path: 'store-reservations', handle: '门店预约', element: <Restricted allowed={canManageDoorAccess}><StoreReservations /></Restricted> },
+          { path: 'store-lockers', handle: '储物柜管理', element: <Restricted allowed={canManageDoorAccess}><StoreLockers /></Restricted> },
           { path: 'door-access', handle: '门禁管理', element: <Restricted allowed={canManageDoorAccess}><DoorAccess /></Restricted> },
           { path: 'audit', handle: '审计日志', element: withSuspense(<Audit />) },
           { path: 'my-password', handle: '修改密码', element: withSuspense(<Password />) },

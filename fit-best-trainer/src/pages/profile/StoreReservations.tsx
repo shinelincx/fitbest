@@ -16,7 +16,7 @@ type Gym = { id: string; name: string; address: string | null; timezone: string;
 type Slot = { startsAt: string; endsAt: string; opensAt: string; cutoffAt: string; bookable: boolean; remaining: number }
 type Availability = { eligibility: string; slots: Slot[] }
 type Booking = {
-  id: string; gym_name: string; entrance_name: string; timezone: string
+  id: string; gym_id: string; gym_name: string; entrance_name: string; timezone: string
   starts_at: string; ends_at: string; opens_at: string; state: string; door_state: string
   face_state: string | null; card_state: string | null; entered_at: string | null; cancel_reason: string | null
 }
@@ -174,6 +174,7 @@ export default function StoreReservations() {
             const methods = [item.face_state === 'active' && t('刷脸'), item.card_state === 'active' && t('刷卡')].filter(Boolean)
             return <article key={item.id} className={card}>
               <h2 className="font-semibold">{item.gym_name} · {item.entrance_name}</h2>
+              {item.state === 'confirmed' && <Link className={button} to={'/profile/store-lockers?gym=' + item.gym_id}>{t('门店储物柜')}</Link>}
               <p>{time(item.starts_at, item.timezone)} – {time(item.ends_at, item.timezone)} · {item.timezone}</p>
               <p className="text-sm text-text-sub">{t('入场时间')} · {time(item.opens_at, item.timezone)} – {time(item.ends_at, item.timezone)}</p>
               <p>{t(states[item.state] || item.state)}</p>
