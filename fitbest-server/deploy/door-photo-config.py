@@ -208,6 +208,45 @@ def check_vendor_contract(project):
         }))
 
 
+def retry_existing_face(project):
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    if application_credentials(server, postgres).get("appNo") != "__UNI__E32B021":
+        raise RuntimeError("The verified application number has not been saved.")
+    sql = """
+        WITH eligible AS MATERIALIZED (
+            SELECT g.id FROM door_access_grants g
+            JOIN gyms s ON s.id=g.gym_id
+            JOIN door_access_devices d ON d.gym_id=s.id AND d.serial=g.remote_device
+            JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
+            JOIN door_access_requests r ON r.id=m.face_id
+            WHERE s.name='厦门' AND d.name='厦门运动馆' AND d.enabled AND d.managed
+              AND g.reservation_id IS NULL AND g.allowed AND g.state='failed'
+              AND g.batch_no IS NULL AND g.remote_group IS NULL AND g.attempted_at IS NULL
+              AND (position('appNo' IN g.failure)>0 OR g.failure='海康接口错误 400014')
+              AND r.state='approved' AND r.photo IS NOT NULL AND r.photo_until>now()
+              AND r.created_at>now()-interval '3 hours'
+              AND m.remote_face_id=m.face_id AND m.remote_face_key IS NOT NULL AND m.card_id IS NULL
+        ), requeued AS (
+            UPDATE door_access_grants SET next_attempt=now()
+            WHERE id IN (SELECT id FROM eligible) AND (SELECT count(*) FROM eligible)=1
+                AND allowed AND state='failed' AND next_attempt>now()
+                AND (position('appNo' IN failure)>0 OR failure='海康接口错误 400014')
+            RETURNING id
+        )
+        SELECT json_build_object(
+            'eligible_existing_face_deliveries', (SELECT count(*) FROM eligible),
+            'retry_brought_forward', EXISTS(SELECT 1 FROM requeued)
+        )
+    """
+    result = output(
+        "docker", "exec", postgres, "sh", "-c",
+        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+        "door-photo", sql,
+    )
+    print(json.dumps(json.loads(result)))
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -273,6 +312,8 @@ try:
         diagnose(sys.argv[3])
     elif operation == "vendor_contract":
         check_vendor_contract(sys.argv[3])
+    elif operation == "retry_existing_face":
+        retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
         check(operation, json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))
     else:
