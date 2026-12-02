@@ -19,19 +19,10 @@ trap rollback EXIT
 
 systemctl is-active --quiet emqx.service
 emqx ctl status | grep -E '5\.8\.9'
-if [[ -f $state/check.log && -f $state/emqx.conf.before && ! -e $state/users.csv ]] && cmp -s "$state/emqx.conf.before" "$conf"; then
-  python3 - "$state/check.log" <<'PY'
-from pathlib import Path
-import re
-import sys
-
-log = Path(sys.argv[1]).read_text(errors="replace")
-for line in log.splitlines():
-    if re.search(r"syntax error|parse error|permission denied|check_schema|validation_error|unknown_fields|invalid_hocon|not_found|expected|unrecognized|badmatch|more than one|deprecated|could not|ERROR|Error", line):
-        if not re.search(r"secret|cookie|token|private.key|passwd|password\s*[=:]", line, re.I):
-            print(line[:240])
-PY
-  exit 1
+if [[ -f $state/check.log && -f $state/emqx.conf.before && ! -e $state/users.csv ]] &&
+    cmp -s "$state/emqx.conf.before" "$conf"; then
+  rm -f -- "$state/operator.password"
+  mv -- "$state" "$state.failed.$(date +%s)"
 fi
 [[ -f $conf && ! -e $state ]]
 emqx ctl clients list | awk '/^Client\(/ {seen=1} END {exit seen}'
@@ -47,8 +38,8 @@ printf 'user_id,password,is_superuser\nfitbest-sh002-cabinet,%s,false\nfitbest-s
   "$CABINET_PASSWORD" "$operator_password" > "$state/users.csv"
 cat > "$state/acl.conf" <<'ACL'
 {allow, {username, "fitbest-sh002-cabinet"}, subscribe, [{eq, "/device/forward/000000"}]}.
-{allow, {username, "fitbest-sh002-cabinet"}, {publish, {retain, false}}, [{eq, "fitbest/lockers/reply/pilot/000000"}]}.
-{allow, {'and', [{username, "fitbest-sh002-probe"}, {ipaddr, "127.0.0.1/32"}]}, {publish, {retain, false}}, [{eq, "/device/forward/000000"}]}.
+{allow, {username, "fitbest-sh002-cabinet"}, {publish, [{retain, false}]}, [{eq, "fitbest/lockers/reply/pilot/000000"}]}.
+{allow, {'and', [{username, "fitbest-sh002-probe"}, {ipaddr, "127.0.0.1/32"}]}, {publish, [{retain, false}]}, [{eq, "/device/forward/000000"}]}.
 {allow, {'and', [{username, "fitbest-sh002-probe"}, {ipaddr, "127.0.0.1/32"}]}, subscribe, [{eq, "fitbest/lockers/reply/pilot/000000"}]}.
 {deny, all}.
 ACL
@@ -76,6 +67,7 @@ retainer.enable = false
 HOCON
 if ! emqx check_config > "$state/check.log" 2>&1; then
   rm -f -- "$state/users.csv"
+  grep -oE 'failed_to_check_schema|invalid_authorization_[a-z_]+|permission_denied|syntax_error' "$state/check.log" | sort -u || true
   printf 'Native EMQX configuration check failed. Restricted check log is on the server.\n'
   exit 1
 fi
