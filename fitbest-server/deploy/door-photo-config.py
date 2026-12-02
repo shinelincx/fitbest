@@ -1072,7 +1072,11 @@ def pilot_hardware_receipt(project, pilot_account):
                         "exact_door_count": len(doors),
                         "door_field_names": sorted(doors[0]) if len(doors)==1 else [],
                         "door_plan_matches": len(doors)==1 and bool(row["plan"])
-                            and str(doors[0].get("timePlanId"))==str(row["plan"])})
+                            and str(row["plan"]) in [str(plan) for plan in (doors[0].get("timePlanIds") or [])],
+                        "exact_door_delivery": {key: doors[0].get(key) for key in ("infoStatus","isSending","isSupport","isValid","waitIssue")
+                                                if type(doors[0].get(key)) in (int,bool)} if len(doors)==1 else None,
+                        "face_sending": face.get("isSending") if type(face.get("isSending")) in (bool,int) else None,
+                        "card_sending": card.get("isSending") if type(card.get("isSending")) in (bool,int) else None})
     print(json.dumps({"permission_readback_code": permissions.get("code"), "exact_target_credential_status": summary}))
     events = read("/issue/v1/event/person/page", {"deviceSerial": row["door"], "personNos": [row["person"]],
                   "startDate": "2026-12-02 19:26:00", "endDate": row["end_query"], "accessTypes": [2, 4],
