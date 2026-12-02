@@ -1,96 +1,93 @@
+import json
 import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
+import time
 import uuid
 
 
-def pack(value):
-    if isinstance(value, str):
-        value = value.encode()
-    return struct.pack("!H", len(value)) + value
+REQUEST_TOPIC = "/device/forward/000000"
+REPLY_TOPIC = "fitbest/lockers/reply/pilot/000000"
 
 
-def send(sock, kind, payload):
-    assert len(payload) < 128
-    sock.sendall(bytes([kind, len(payload)]) + payload)
+def field(value):
+    data = value.encode()
+    return struct.pack("!H", len(data)) + data
 
 
-def read(sock, size):
-    data = b""
-    while len(data) < size:
-        chunk = sock.recv(size - len(data))
-        if not chunk:
-            raise EOFError()
-        data += chunk
-    return data
+def publish_packet(kind, data):
+    size = len(data)
+    length = bytearray()
+    while size >= 128:
+        length.append((size & 127) | 128)
+        size >>= 7
+    length.append(size)
+    return bytes([kind]) + length + data
 
 
-def packet(sock):
-    kind, size = read(sock, 2)
-    assert size < 128
-    return kind, read(sock, size)
+def receive_packet(stream):
+    header = stream.read(1)
+    if not header:
+        raise EOFError()
+    size = 0
+    for shift in range(0, 28, 7):
+        flag, = stream.read(1)
+        size += (flag & 127) << shift
+        if flag < 128:
+            if size > 1024 * 1024:
+                raise ValueError("MQTT packet exceeds the probe limit")
+            payload = stream.read(size)
+            if len(payload) != size:
+                raise EOFError()
+            return header[0], payload
+    raise ValueError("Bad MQTT size")
 
 
-def connect(user=None, password=None, reject=False):
-    sock = socket.create_connection(("127.0.0.1", 1883), timeout=5)
-    flags = 2
-    payload = pack("sh002-" + uuid.uuid4().hex[:12])
-    if user:
-        flags |= 192
-        payload += pack(user) + pack(password)
-    send(sock, 16, pack("MQTT") + bytes([4, flags, 0, 15]) + payload)
-    kind, reply = packet(sock)
-    assert kind == 32 and len(reply) == 2
-    if reject:
-        assert reply[1] in (4, 5)
-        sock.close()
-    else:
-        assert reply[1] == 0
-    return sock
+def subscribed():
+    command = subprocess.run(
+        ["emqx", "ctl", "topics", "show", REQUEST_TOPIC],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=8,
+    )
+    return any(line.startswith(REQUEST_TOPIC + " -> ") for line in command.stdout.splitlines())
 
 
-def subscribe(sock, topic, allowed):
-    send(sock, 130, b"\x00\x01" + pack(topic) + b"\x00")
+deadline = time.monotonic() + 90
+while not subscribed():
+    if time.monotonic() >= deadline:
+        raise SystemExit("Cabinet subscription not observed. No query sent.")
+    time.sleep(4)
+
+print("Cabinet subscription observed for SH002.", flush=True)
+state = Path("/etc/emqx/fitbest-sh002-pilot")
+password = (state / "operator.password").read_text().strip()
+request_id = str(uuid.uuid4())
+request = {"method": "get", "url": "/box/list", "data": "{}", "uuid": request_id, "backTopic": REPLY_TOPIC}
+with socket.create_connection(("127.0.0.1", 1883), timeout=12) as conn, conn.makefile("rb") as stream:
+    auth = field("MQTT") + bytes([4, 194, 0, 20])
+    auth += field("sh002-box-" + uuid.uuid4().hex[:12]) + field("fitbest-sh002-probe") + field(password)
+    conn.sendall(publish_packet(16, auth))
+    assert receive_packet(stream) == (32, b"\0\0")
+    conn.sendall(publish_packet(130, b"\0\1" + field(REPLY_TOPIC) + b"\0"))
+    assert receive_packet(stream) == (144, b"\0\1\0")
+    conn.sendall(publish_packet(48, field(REQUEST_TOPIC) + json.dumps(request).encode()))
     try:
-        kind, reply = packet(sock)
-    except (EOFError, ConnectionResetError):
-        assert not allowed
-        return
-    assert (kind, reply) == (144, b"\x00\x01" + (b"\x00" if allowed else b"\x80"))
-
-
-def deny_publish(sock, topic, retained=False):
-    send(sock, 50 | retained, pack(topic) + b"\x00\x01" + b"broker-preflight")
-    try:
-        packet(sock)
-    except (EOFError, ConnectionResetError):
-        return
-    raise AssertionError("Unexpected acknowledgment for forbidden publish")
-
-
-cabinet = "fitbest-sh002-cabinet"
-operator = "fitbest-sh002-probe"
-password = os.environ["CABINET_PASSWORD"]
-operator_password = (Path(os.environ["STATE"]) / "operator.password").read_text().strip()
-request = "/device/forward/000000"
-reply = "fitbest/lockers/reply/pilot/000000"
-
-connect(reject=True)
-connect(cabinet, "invalid", reject=True)
-with connect(cabinet, password) as sock:
-    subscribe(sock, request, True)
-with connect(cabinet, password) as sock:
-    subscribe(sock, "/device/forward/#", False)
-with connect(cabinet, password) as sock:
-    subscribe(sock, reply, False)
-with connect(cabinet, password) as sock:
-    deny_publish(sock, "fitbest/lockers/reply/pilot/invalid")
-with connect(cabinet, password) as sock:
-    deny_publish(sock, reply, retained=True)
-with connect(operator, operator_password) as receiver, connect(cabinet, password) as sender:
-    subscribe(receiver, reply, True)
-    probe = b"sh002-broker-preflight"
-    send(sender, 48, pack(reply) + probe)
-    assert packet(receiver) == (48, pack(reply) + probe)
-print("Authentication, exact request subscription, callback delivery, and forbidden topics verified.")
+        kind, payload = receive_packet(stream)
+    except TimeoutError:
+        raise SystemExit("Cabinet subscribed but did not reply to GET /box/list.") from None
+    assert kind == 48
+    topic = field(REPLY_TOPIC)
+    assert payload.startswith(topic)
+    response = json.loads(payload[len(topic):])
+    assert response.get("uuid") == request_id
+    os.umask(0o077)
+    (state / ("box-list-" + request_id + ".json")).write_text(json.dumps(response, ensure_ascii=False), encoding="utf-8")
+    code = response.get("code")
+    data = response.get("data")
+    print("Correlated GET /box/list response. Code:", code if type(code) is int else "(not an integer)")
+    print("Data type:", type(data).__name__)
+    if isinstance(data, list):
+        print("Rows:", len(data))
+    if code != 0:
+        raise SystemExit("The cabinet returned an application error.")
