@@ -177,6 +177,11 @@ class DoorAccessCloud {
         return stored != null && stored.credentials().internal();
     }
 
+    UUID reservationApplicationRevision() {
+        var app = settings.application();
+        return app != null && app.enabled() && app.credentials().internal() ? app.revision() : null;
+    }
+
     synchronized String verifyTeam(String team, String department) {
         useSettings();
         if (!current.internal()) {

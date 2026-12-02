@@ -54,8 +54,8 @@ public class DoorAccessController {
 
     @Authed
     @GetMapping("/me/door-access")
-    public ResponseEntity<Map<String, Object>> mine(@CurrentUser UUID user) {
-        return privateResponse(access.mine(user));
+    public ResponseEntity<Map<String, Object>> mine(@CurrentUser UUID user, @RequestParam(required = false) UUID gymId) {
+        return privateResponse(access.mine(user, gymId == null ? null : reservations.openOrganization(gymId)));
     }
 
     @Authed

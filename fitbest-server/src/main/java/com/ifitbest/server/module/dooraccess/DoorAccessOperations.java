@@ -93,7 +93,7 @@ class DoorAccessOperations {
         db.queryForObject("SELECT pg_advisory_xact_lock(1161943120)", (rs, n) -> Boolean.TRUE);
         boolean internal = cloud.internalApplication();
         if (first("SELECT id FROM orgs WHERE id=? FOR UPDATE", org) == null) throw notFound("组织不存在");
-        var before = first("SELECT auth_team_no,department_no FROM door_access_teams WHERE org_id=?", org);
+        var before = first("SELECT auth_team_no,department_no FROM door_access_teams WHERE org_id=? FOR UPDATE", org);
         String rawDepartment = input.departmentNo();
         if (internal && !input.enabled() && (rawDepartment == null || rawDepartment.isBlank()) && before != null) {
             rawDepartment = (String) before.get("department_no");
@@ -184,6 +184,7 @@ class DoorAccessOperations {
                 """, id, input.gymId(), org, team, serial, name, input.enabled(), input.managed());
             if (inserted == 0) throw conflict("该设备已经绑定门店");
         } else {
+            db.queryForList("SELECT id FROM door_access_devices WHERE id=? FOR UPDATE", id);
             var before = device(actor, id);
             if (!org.equals(before.get("org_id")) || !serial.equals(before.get("serial"))
                 || !team.equals(before.get("auth_team_no"))) throw conflict("设备归属变更需重新绑定");

@@ -129,11 +129,15 @@ class DoorAccessPostgresTest {
             INSERT INTO door_access_devices(id,org_id,gym_id,auth_team_no,serial,name,enabled,managed)
             VALUES(?,?,?,?,?,'正门',true,true)
             """, device, org, gym, team, "D-" + device);
-        db.update("INSERT INTO store_reservation_device_checks(device_id,evidence,min_lead_minutes) VALUES (?,'isolated',5)", device);
 
         try {
             String platform = admin(actor, org, "super", null, testPhone(actor));
+            settings.save(new DoorAccessSettings.Credentials("test-key",
+                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true), true);
             String configPath = "/api/v1/admin/store-reservations/gyms/" + gym;
+            assertThat(call(HttpMethod.POST, configPath + "/devices/verification", platform, Map.of(
+                "deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", false))
+                .getStatusCode().is2xxSuccessful()).isTrue();
             var tomorrow = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1);
             var start = tomorrow.atTime(18, 0).atOffset(java.time.ZoneOffset.UTC);
             assertThat(call(HttpMethod.PUT, configPath, platform, Map.of(
@@ -145,7 +149,7 @@ class DoorAccessPostgresTest {
             String first = reservationUser(org);
             String second = reservationUser(org);
             String root = "/api/v1/me/store-reservations";
-            var body = Map.of("gymId", gym, "startsAt", start.toString());
+            var body = Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString());
             var a = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, first, body));
             var b = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, second, body));
             assertThat(List.of(a.join().getStatusCode().value(), b.join().getStatusCode().value())).containsExactlyInAnyOrder(200, 409);
@@ -161,7 +165,10 @@ class DoorAccessPostgresTest {
             assertThat(cancelled.getStatusCode().value()).isEqualTo(200);
             assertThat(new ObjectMapper().readTree(cancelled.getBody()).path("state").asText()).isEqualTo("cancelled");
             assertThat(call(HttpMethod.POST, root, loser, body).getStatusCode().value()).isEqualTo(200);
-        } finally { clearReservationFixture(org, gym); }
+        } finally {
+            db.update("DELETE FROM door_access_application WHERE id=1");
+            clearReservationFixture(org, gym);
+        }
     }
 
 
@@ -210,7 +217,7 @@ class DoorAccessPostgresTest {
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/requests/" + request + "/review", platform,
                 Map.of("approve", true)).getStatusCode().value()).isEqualTo(200);
             var root = "/api/v1/me/store-reservations";
-            String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString())));
+            String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString())));
             FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial,
                 "dataType", 2, "operateType", 1, "sendStatus", 1)));
             step(user);
@@ -225,6 +232,11 @@ class DoorAccessPostgresTest {
             var now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).withNano(0);
             db.update("UPDATE store_reservations SET opens_at=?,starts_at=?,ends_at=? WHERE id=?",
                 now.minusMinutes(5), now.plusMinutes(5), now.plusMinutes(60), UUID.fromString(id));
+            var pending = call(HttpMethod.POST, root + "/" + id + "/cancel", token, null);
+            assertThat(pending.getStatusCode().value()).isEqualTo(200);
+            assertThat(pending.getBody()).contains("\"state\":\"cancel_pending\"");
+            assertThat(call(HttpMethod.POST, "/api/v1/admin/store-reservations/" + id + "/cancel", platform,
+                Map.of("reason", "现场核对", "verifiedNoEntry", true)).getStatusCode().value()).isEqualTo(409);
             FAKE.reservationEvents.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial,
                 "accessType", 4, "authResult", 1, "originId", "entry-verified", "gmtCreate", now.minusMinutes(1).toString())));
             var attempted = call(HttpMethod.POST, root + "/" + id + "/cancel", token, null);

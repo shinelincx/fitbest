@@ -157,7 +157,11 @@ class DoorAccessSync {
         db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
         UUID reservationId = (UUID) grant.get("reservation_id");
         boolean changed;
-        if (reservationId == null || !allowed) {
+        if (!allowed && reservationId != null) {
+            // Revocation must proceed if a requested credential cannot be uploaded.
+            changed = (member.get("face_id") == null && prepareReservationCredential(site, person, org, user, member, "face", 3))
+                | (member.get("card_id") == null && prepareReservationCredential(site, person, org, user, member, "card", 1));
+        } else if (reservationId == null) {
             changed = syncCredential(site, person, org, user, member, "face", 3)
                 | syncCredential(site, person, org, user, member, "card", 1);
         } else {
@@ -289,11 +293,12 @@ class DoorAccessSync {
         Object time = grant.get("attempted_at");
         Instant attempted = time instanceof OffsetDateTime offset ? offset.toInstant() : ((Timestamp) time).toInstant();
         boolean withinWindow = attempted.isAfter(Instant.now().minusSeconds(180));
-        if ((rows.isEmpty() || rows.stream().anyMatch(r -> r.status() == 3)) && withinWindow) {
+        boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
+        boolean reservation = grant.get("reservation_id") != null;
+        if ((!reservation || !allowed) && (rows.isEmpty() || rows.stream().anyMatch(r -> r.status() == 3)) && withinWindow) {
             db.update("UPDATE door_access_grants SET next_attempt=now()+interval '7 seconds' WHERE id=?", id);
             return;
         }
-        boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
         if (outdated) {
             db.update("UPDATE door_access_grants SET batch_no=NULL,state=?,next_attempt=now() WHERE id=?",
                 allowed ? "queued" : "revoking", id);
@@ -318,8 +323,18 @@ class DoorAccessSync {
             finish(id, true, face, card);
             return;
         }
-        if (withinWindow && rows.stream().noneMatch(r -> r.status() == 2)) {
-            db.update("UPDATE door_access_grants SET next_attempt=now()+interval '7 seconds' WHERE id=?", id);
+        if (withinWindow && (rows.stream().noneMatch(r -> r.status() == 2)
+            || (reservation && rows.stream().anyMatch(r -> r.status() == 3)))) {
+            if (reservation && ((face != null && faceOk) || (card != null && cardOk))) {
+                db.update("""
+                    UPDATE door_access_grants SET effective_face_id=?,effective_card_id=?,face_state=?,card_state=?,
+                        state='partial',next_attempt=now()+interval '7 seconds' WHERE id=?
+                    """, faceOk ? face : effectiveFace, cardOk ? card : effectiveCard,
+                    face == null ? null : faceOk ? "active" : "syncing",
+                    card == null ? null : cardOk ? "active" : "syncing", id);
+            } else {
+                db.update("UPDATE door_access_grants SET next_attempt=now()+interval '7 seconds' WHERE id=?", id);
+            }
             return;
         }
         db.update("""

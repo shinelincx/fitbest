@@ -65,6 +65,12 @@ class StoreReservationEvents {
                         || reference.isBlank() || reference.length() > 128) continue;
                     var time = eventTime(event.path("gmtCreate").asText(), zone);
                     if (time == null || time.isBefore(opens) || !time.isBefore(ends) || time.isAfter(now)) continue;
+                    var owner = access.first("""
+                        SELECT id FROM store_reservations WHERE user_id=? AND device_id=?
+                          AND (state<>'cancelled' OR entered_at IS NOT NULL) AND opens_at<=? AND ends_at>?
+                        ORDER BY (starts_at<=?) DESC,starts_at,id LIMIT 1
+                        """, booking.get("user_id"), booking.get("device_id"), time, time, time);
+                    if (owner == null || !id.equals(owner.get("id"))) continue;
                     db.update("""
                         UPDATE store_reservations SET entered_at=?,entry_reference=?,state='confirmed'
                         WHERE id=? AND state<>'cancelled' AND entered_at IS NULL
@@ -105,9 +111,10 @@ class StoreReservationEvents {
         if (!cloud.enabled()) return;
         transactions.executeWithoutResult(tx -> {
             var row = access.first("""
-                SELECT * FROM store_reservations WHERE state='cancel_pending'
-                  AND ends_at>now()-interval '1 day' AND cancel_check_after<=now()
-                ORDER BY cancel_check_after LIMIT 1 FOR UPDATE SKIP LOCKED
+                SELECT * FROM store_reservations WHERE state IN ('confirmed','cancel_pending')
+                  AND entered_at IS NULL AND opens_at<=now() AND ends_at>now()-interval '1 day'
+                  AND cancel_check_after<=now()
+                ORDER BY (state='cancel_pending') DESC,cancel_check_after LIMIT 1 FOR UPDATE SKIP LOCKED
                 """);
             if (row != null && !markEntered(row)) {
                 db.update("UPDATE store_reservations SET cancel_check_after=now()+interval '1 minute' WHERE id=?", row.get("id"));

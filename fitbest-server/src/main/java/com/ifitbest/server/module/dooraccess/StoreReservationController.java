@@ -64,7 +64,11 @@ class StoreReservationController {
     @PostMapping("/{id}/cancel")
     Map<String, Object> cancel(@CurrentAdmin AdminPayload actor, @PathVariable UUID id,
                                @RequestBody StoreReservations.Cancellation input) {
-        return reservations.cancelByAdmin(actor, id, input);
+        var result = reservations.cancelByAdmin(actor, id, input);
+        if (result.get("entered_at") != null && !"cancelled".equals(result.get("state"))) {
+            throw com.ifitbest.server.common.error.BizException.conflict("已经入场不能取消");
+        }
+        return result;
     }
 
     @PostMapping("/{id}/contact")

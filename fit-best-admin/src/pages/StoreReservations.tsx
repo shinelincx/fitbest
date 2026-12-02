@@ -74,6 +74,7 @@ export default function StoreReservations() {
   const [closureDate, setClosureDate] = useState<string>()
   const [cancel, setCancel] = useState<Booking>()
   const [reason, setReason] = useState('')
+  const [verifiedNoEntry, setVerifiedNoEntry] = useState(false)
   const [contact, setContact] = useState<string>()
   const [proof, setProof] = useState('')
   const [lead, setLead] = useState<number | null>(null)
@@ -144,8 +145,11 @@ export default function StoreReservations() {
           const result = await http.post<{ phone: string }>(api + '/' + item.id + '/contact')
           setContact(result.phone)
         }, '')}>联系预约人</Button>}
-      {['confirmed', 'cancel_pending'].includes(item.state) &&
-        <Button danger disabled={busy} onClick={() => { setReason(''); setCancel(item) }}>取消预约</Button>}
+      {(['confirmed', 'cancel_pending'].includes(item.state)) &&
+        <Button danger disabled={busy || (item.state === 'cancel_pending' && item.door_state !== 'revoked')}
+          onClick={() => { setReason(''); setVerifiedNoEntry(false); setCancel(item) }}>
+          {item.state === 'cancel_pending' ? '核实未入场并取消' : '取消预约'}
+        </Button>}
     </div> },
   ]
 
@@ -159,8 +163,8 @@ export default function StoreReservations() {
       {canConfigure && <Button type={view === 'rules' ? 'primary' : 'default'} onClick={() => setView('rules')}>预约配置</Button>}
       <Button disabled={!gym || busy} onClick={reload}>刷新</Button>
     </div>
-    {error && <Alert type="error" showIcon message={error} />}
-    {notice && <Alert type="success" showIcon message={notice} />}
+    {error && <Alert type="error" showIcon title={error} />}
+    {notice && <Alert type="success" showIcon title={notice} />}
     {!gyms.length && !error && <p>暂无可管理门店</p>}
     {gym && view === 'bookings' && <>
       <div style={flex}>
@@ -242,7 +246,7 @@ export default function StoreReservations() {
         <h3 style={{ margin: 0 }}>入口设备验收</h3>
         <div style={flex}>
           <label style={field}>实测最短准备时间
-            <InputNumber aria-label="实测最短准备时间" min={1} max={1440} value={lead} addonAfter="分钟" onChange={setLead} />
+            <InputNumber aria-label="实测最短准备时间" min={1} max={1440} value={lead} onChange={setLead} />
           </label>
           <label style={field}>提前入场已验证
             <Switch aria-label="提前入场已验证" checked={early} onChange={setEarly} />
@@ -276,9 +280,9 @@ export default function StoreReservations() {
     <Modal title={cancel ? '取消预约' : '确认临时闭店'} open={affected !== null || !!cancel}
       onCancel={() => { if (!busy) { setAffected(null); setCancel(undefined) } }}
       okText={cancel ? '确认取消' : '确认闭店并取消'}
-      confirmLoading={busy} okButtonProps={{ danger: true, disabled: !reason.trim() }}
+      confirmLoading={busy} okButtonProps={{ danger: true, disabled: !reason.trim() || (cancel?.state === 'cancel_pending' && !verifiedNoEntry) }}
       onOk={() => void action(async () => {
-        if (cancel) await http.post(api + '/' + cancel.id + '/cancel', { reason })
+        if (cancel) await http.post(api + '/' + cancel.id + '/cancel', { reason, verifiedNoEntry })
         else await http.post(path + '/closure', { date: closureDate, reason })
         setAffected(null)
         setCancel(undefined)
@@ -288,6 +292,10 @@ export default function StoreReservations() {
         <p>{closureDate} · 受影响 {affected.length} 笔预约</p>
         <ul>{affected.map(item => <li key={item.id}>{item.nickname || item.id} · {local(item.starts_at, item.timezone)}</li>)}</ul>
       </>}
+      {cancel?.state === 'cancel_pending' && <label style={flex}>
+        <Switch aria-label="已通过现场记录核实未入场" checked={verifiedNoEntry} onChange={setVerifiedNoEntry} />
+        已通过现场记录核实未入场
+      </label>}
       <label style={field}>处理理由
         <Input.TextArea aria-label="处理理由" value={reason} maxLength={240} onChange={event => setReason(event.target.value)} />
       </label>

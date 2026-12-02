@@ -3,6 +3,10 @@ CREATE TABLE store_reservation_device_checks (
     evidence text NOT NULL,
     min_lead_minutes integer NOT NULL CHECK (min_lead_minutes BETWEEN 1 AND 1440),
     early_entry_verified boolean NOT NULL DEFAULT false,
+    team varchar(64) NOT NULL,
+    timezone text NOT NULL,
+    gym_id uuid NOT NULL REFERENCES gyms(id),
+    app_revision uuid NOT NULL,
     verified_at timestamptz NOT NULL DEFAULT now()
 );
 

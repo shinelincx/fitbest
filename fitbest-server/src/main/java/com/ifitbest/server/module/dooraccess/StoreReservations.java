@@ -90,9 +90,10 @@ class StoreReservations {
             var devices = db.queryForList("""
                 SELECT c.min_lead_minutes,c.early_entry_verified FROM door_access_devices d
                 JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-                LEFT JOIN store_reservation_device_checks c ON c.device_id=d.id
+                LEFT JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
+                  AND c.timezone=? AND c.app_revision=?
                 WHERE d.id=? AND d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed
-                """, rule.deviceId(), id, gym.orgId());
+                """, gym.timezone(), cloud.reservationApplicationRevision(), rule.deviceId(), id, gym.orgId());
             if (devices.isEmpty()) throw conflict("请选择本门店已绑定且启用的门禁设备");
             var check = devices.get(0);
             if (rule.enabled() && (check.get("min_lead_minutes") == null
@@ -127,23 +128,25 @@ class StoreReservations {
     }
 
 
-    record Selection(UUID gymId, OffsetDateTime startsAt) {}
+    record Selection(UUID gymId, OffsetDateTime startsAt, OffsetDateTime endsAt) {}
     record Slot(OffsetDateTime startsAt, OffsetDateTime endsAt, OffsetDateTime opensAt,
                 OffsetDateTime cutoffAt, int remaining, boolean bookable) {}
     record SlotRange(OffsetDateTime start, OffsetDateTime end, int capacity) {}
     record Availability(String eligibility, List<Slot> slots) {}
 
     List<Map<String, Object>> openGyms() {
-        if (!cloud.enabled()) return List.of();
+        UUID revision = cloud.reservationApplicationRevision();
+        if (revision == null) return List.of();
         return db.queryForList("""
             SELECT s.id, s.name, s.address, s.timezone, o.name AS org_name FROM gyms s JOIN orgs o ON o.id=s.org_id
             JOIN store_reservation_rules r ON r.gym_id=s.id
             JOIN door_access_devices d ON d.id=r.device_id AND d.gym_id=s.id AND d.org_id=s.org_id AND d.enabled AND d.managed
             JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-            JOIN store_reservation_device_checks c ON c.device_id=d.id
+            JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
+              AND c.timezone=s.timezone AND c.app_revision=?
             WHERE s.status='active' AND r.enabled AND c.min_lead_minutes<=r.cutoff_minutes-r.early_minutes
               AND (r.early_minutes=0 OR c.early_entry_verified) ORDER BY s.name,s.id
-            """);
+            """, revision);
     }
 
     UUID openOrganization(UUID gymId) {
@@ -155,7 +158,7 @@ class StoreReservations {
     Availability availability(UUID user, UUID gymId) {
         var gym = gym(gymId, false);
         var rule = rule(gymId);
-        requireAvailable(gym, rule);
+        requireAvailable(gym, rule, true);
         var now = OffsetDateTime.now(ZoneOffset.UTC);
         var slots = ranges(gym, rule, now);
         var occupied = db.query("""
@@ -179,18 +182,22 @@ class StoreReservations {
 
     @Transactional
     public Map<String, Object> create(UUID user, Selection selection) {
-        if (selection.gymId() == null || selection.startsAt() == null) throw badRequest("请选择门店及预约时段");
+        if (selection.gymId() == null || selection.startsAt() == null || selection.endsAt() == null) throw badRequest("请选择门店及预约时段");
+        db.queryForObject("SELECT pg_advisory_xact_lock_shared(1161943131)", (rs, row) -> Boolean.TRUE);
         lockUser(user);
         var gym = gym(selection.gymId(), true);
         var start = selection.startsAt().withOffsetSameInstant(ZoneOffset.UTC);
         var existing = access.first("""
-            SELECT id FROM store_reservations WHERE user_id=? AND gym_id=? AND starts_at=? AND state<>'cancelled'
+            SELECT id,ends_at FROM store_reservations WHERE user_id=? AND gym_id=? AND starts_at=? AND state<>'cancelled'
             """, user, gym.id(), start);
-        if (existing != null) return booking((UUID) existing.get("id"));
+        if (existing != null) {
+            if (!selection.endsAt().isEqual(time(existing, "ends_at"))) throw conflict("该时段与已有预约时间不同");
+            return booking((UUID) existing.get("id"));
+        }
         var rule = rule(gym.id());
-        requireAvailable(gym, rule);
+        requireAvailable(gym, rule, true);
         var now = OffsetDateTime.now(ZoneOffset.UTC);
-        var slot = ranges(gym, rule, now).stream().filter(s -> s.start().equals(start)).findFirst()
+        var slot = ranges(gym, rule, now).stream().filter(s -> s.start().equals(start) && s.end().isEqual(selection.endsAt())).findFirst()
             .orElseThrow(() -> conflict("此预约时段当前不可用"));
         if (!now.isBefore(start.minusMinutes(rule.cutoffMinutes()))) throw conflict("该时段已过预约截止时间");
         if (!"ready".equals(eligibility(user, gym.orgId()))) throw conflict("请先完成该门店所属组织的门禁开通");
@@ -261,7 +268,9 @@ class StoreReservations {
             SELECT m.user_id FROM door_access_members m
             LEFT JOIN door_access_requests f ON f.id=m.face_id AND f.state='approved'
             LEFT JOIN door_access_requests c ON c.id=m.card_id AND c.state='approved'
-            WHERE m.org_id=? AND m.user_id=? AND (f.id IS NOT NULL OR c.id IS NOT NULL)
+            WHERE m.org_id=? AND m.user_id=? AND (c.card_no IS NOT NULL OR
+              f.id IS NOT NULL AND ((f.photo IS NOT NULL AND f.photo_until>now())
+                                   OR (m.remote_face_id=f.id AND m.remote_face_key IS NOT NULL)))
             """, org, user);
         if (member != null) return "ready";
         if (access.first("""
@@ -271,14 +280,20 @@ class StoreReservations {
     }
 
     private void requireAvailable(Gym gym, Rule rule) {
+        requireAvailable(gym, rule, false);
+    }
+
+    private void requireAvailable(Gym gym, Rule rule, boolean lock) {
         if (!"active".equals(gym.status()) || !rule.enabled()) throw conflict("该门店暂未开放预约");
-        if (!cloud.enabled() || access.first("""
+        var revision = cloud.reservationApplicationRevision();
+        if (revision == null || access.first("""
             SELECT d.id FROM door_access_devices d JOIN door_access_teams t
               ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-            JOIN store_reservation_device_checks c ON c.device_id=d.id
+            JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
+              AND c.timezone=? AND c.app_revision=?
             WHERE d.id=? AND d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed
               AND c.min_lead_minutes<=? AND (?=0 OR c.early_entry_verified)
-            """, rule.deviceId(), gym.id(), gym.orgId(), rule.cutoffMinutes() - rule.earlyMinutes(), rule.earlyMinutes()) == null) {
+            """ + (lock ? " FOR SHARE OF d,t" : ""), gym.timezone(), revision, rule.deviceId(), gym.id(), gym.orgId(), rule.cutoffMinutes() - rule.earlyMinutes(), rule.earlyMinutes()) == null) {
             throw conflict("该门店预约入口暂不可用");
         }
     }
@@ -303,6 +318,10 @@ class StoreReservations {
                 if (starts.size() != 1 || ends.size() != 1 || !starts.get(0).equals(ends.get(0))) continue;
                 var a = start.atOffset(starts.get(0)).withOffsetSameInstant(ZoneOffset.UTC);
                 var b = end.atOffset(ends.get(0)).withOffsetSameInstant(ZoneOffset.UTC);
+                var opens = a.minusMinutes(rule.earlyMinutes()).atZoneSameInstant(zone);
+                if (!opens.getOffset().equals(starts.get(0))
+                    || zone.getRules().getValidOffsets(opens.toLocalDateTime()).size() != 1) continue;
+                if (opens.toLocalDate().isBefore(date) && closures.contains(opens.toLocalDate())) continue;
                 all.add(new SlotRange(a, b, period.capacity()));
             }
         }
@@ -336,7 +355,7 @@ class StoreReservations {
 
     record DeviceCheck(UUID deviceId, int minLeadMinutes, boolean earlyEntryVerified, String evidence) {}
     record Closure(LocalDate date, String reason) {}
-    record Cancellation(String reason) {}
+    record Cancellation(String reason, boolean verifiedNoEntry) {}
 
     List<Map<String, Object>> devices(AdminPayload actor, UUID gymId) {
         scopedGym(actor, gymId, false, false);
@@ -344,9 +363,11 @@ class StoreReservations {
             SELECT d.id,d.name,c.min_lead_minutes,c.early_entry_verified,c.verified_at
             FROM door_access_devices d JOIN door_access_teams t
               ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-            LEFT JOIN store_reservation_device_checks c ON c.device_id=d.id
+            JOIN gyms s ON s.id=d.gym_id
+            LEFT JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
+              AND c.timezone=s.timezone AND c.app_revision=?
             WHERE d.gym_id=? AND d.enabled AND d.managed ORDER BY d.name,d.id
-            """, gymId);
+            """, cloud.reservationApplicationRevision(), gymId);
     }
 
     @Transactional
@@ -357,17 +378,21 @@ class StoreReservations {
             throw badRequest("请选择设备并填写验收测得的最短准备时间");
         }
         String evidence = requiredReason(check.evidence());
-        if (!cloud.internalApplication() || !cloud.enabled()) throw conflict("当前海康应用未启用内部时间计划能力");
+        UUID revision = cloud.reservationApplicationRevision();
+        if (revision == null) throw conflict("当前海康应用未启用内部时间计划能力");
+        DoorAccessCloud.Site site;
         try {
-            cloud.site(gymId, gym.orgId(), check.deviceId(), null);
+            site = cloud.site(gymId, gym.orgId(), check.deviceId(), null);
         } catch (IllegalStateException e) {
             throw conflict("请选择本门店已绑定且启用的门禁设备");
         }
         db.update("""
-            INSERT INTO store_reservation_device_checks(device_id,evidence,min_lead_minutes,early_entry_verified)
-            VALUES(?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET evidence=excluded.evidence,
-             min_lead_minutes=excluded.min_lead_minutes,early_entry_verified=excluded.early_entry_verified,verified_at=now()
-            """, check.deviceId(), evidence, check.minLeadMinutes(), check.earlyEntryVerified());
+            INSERT INTO store_reservation_device_checks(device_id,evidence,min_lead_minutes,early_entry_verified,team,timezone,app_revision,gym_id)
+            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET evidence=excluded.evidence,
+             min_lead_minutes=excluded.min_lead_minutes,early_entry_verified=excluded.early_entry_verified,
+             team=excluded.team,timezone=excluded.timezone,app_revision=excluded.app_revision,gym_id=excluded.gym_id,verified_at=now()
+            """, check.deviceId(), evidence, check.minLeadMinutes(), check.earlyEntryVerified(),
+            site.authTeamNo(), gym.timezone(), revision, gymId);
         access.record(actor, gym.orgId(), gymId, "reservation.device.verify", check.deviceId(),
             Map.of("evidence", evidence, "leadMinutes", check.minLeadMinutes(), "earlyEntryVerified", check.earlyEntryVerified()));
     }
@@ -391,7 +416,7 @@ class StoreReservations {
     private List<Map<String, Object>> impacted(UUID gymId, LocalDate date) {
         return db.queryForList(ADMIN_BOOKING + """
              WHERE b.gym_id=? AND b.state<>'cancelled' AND b.ends_at>now()
-               AND b.starts_at < ((?::date+1)::timestamp AT TIME ZONE b.timezone)
+               AND b.opens_at < ((?::date+1)::timestamp AT TIME ZONE b.timezone)
                AND b.ends_at > (?::date::timestamp AT TIME ZONE b.timezone)
              ORDER BY b.starts_at,b.id
             """, gymId, date, date);
@@ -425,9 +450,18 @@ class StoreReservations {
         String reason = requiredReason(input.reason());
         var row = adminBooking(actor, id);
         var gym = scopedGym(actor, (UUID) row.get("gym_id"), false, false);
-        if (time(row, "ends_at").isBefore(OffsetDateTime.now(ZoneOffset.UTC))) throw conflict("预约时段已结束");
+        if ("cancel_pending".equals(row.get("state"))) {
+            if (events.markEntered(row)) return booking(id);
+            if (!input.verifiedNoEntry() || access.first("""
+                SELECT id FROM door_access_grants WHERE reservation_id=? AND state='revoked' AND NOT effective_allowed
+                """, id) == null) {
+                throw conflict("需核实未入场并等待设备确认撤权");
+            }
+        } else if (!time(row, "ends_at").isAfter(OffsetDateTime.now(ZoneOffset.UTC))) {
+            throw conflict("预约时段已结束");
+        }
         if (finishCancellation(row, reason)) {
-            access.record(actor, gym.orgId(), gym.id(), "reservation.cancel", id, Map.of("reason", reason));
+            access.record(actor, gym.orgId(), gym.id(), "reservation.cancel", id, Map.of("reason", reason, "verifiedNoEntry", input.verifiedNoEntry()));
         }
         return booking(id);
     }
@@ -443,6 +477,7 @@ class StoreReservations {
     public Map<String, String> contact(AdminPayload actor, UUID id) {
         var row = adminBooking(actor, id);
         var gym = scopedGym(actor, (UUID) row.get("gym_id"), false, false);
+        if (row.get("notified_at") == null && !"cancelled".equals(row.get("state"))) throw forbidden("仅在通知或取消处置时联系预约人");
         String phone = access.phone((UUID) row.get("user_id"));
         if (phone == null) throw notFound("该预约人没有可联系的已验证手机号");
         access.record(actor, gym.orgId(), gym.id(), "reservation.contact", id, Map.of());

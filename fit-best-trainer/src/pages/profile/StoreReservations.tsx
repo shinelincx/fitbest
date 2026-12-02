@@ -80,7 +80,7 @@ export default function StoreReservations() {
     setBusy(slot.startsAt)
     setError('')
     try {
-      const result = await request<Booking>(api, { method: 'POST', userId, body: { gymId, startsAt: slot.startsAt } })
+      const result = await request<Booking>(api, { method: 'POST', userId, body: { gymId, startsAt: slot.startsAt, endsAt: slot.endsAt } })
       setParams({ reservation: result.id })
     } catch (err) {
       setError((err as Error).message)

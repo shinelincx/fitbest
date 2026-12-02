@@ -49,9 +49,9 @@ export default function DoorAccess() {
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     if (!userId || !isCloudAccount()) return
-    const data = await request<Snapshot>('/me/door-access', { userId, signal })
+    const data = await request<Snapshot>('/me/door-access' + (reservationGym ? '?gymId=' + encodeURIComponent(reservationGym) : ''), { userId, signal })
     if (!signal?.aborted) setResult({ userId, data })
-  }, [userId])
+  }, [userId, reservationGym])
 
   useEffect(() => {
     const controller = new AbortController()

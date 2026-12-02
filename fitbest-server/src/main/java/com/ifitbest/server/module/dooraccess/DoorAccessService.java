@@ -55,9 +55,14 @@ public class DoorAccessService {
         this.cloud = cloud;
     }
 
-    Map<String, Object> mine(UUID user) {
-        return Map.of("phoneReady", phone(user) != null, "requests", requests(user, null, true),
-            "grants", db.queryForList(GRANT + " WHERE g.user_id = ? AND g.reservation_id IS NULL ORDER BY s.name", user));
+    Map<String, Object> mine(UUID user, UUID org) {
+        var requests = org == null ? requests(user, null, true) : db.queryForList("SELECT " + REQUEST + """
+            FROM door_access_requests r WHERE r.user_id=? AND r.org_id=?
+            ORDER BY r.created_at DESC LIMIT 30
+            """, user, org);
+        return Map.of("phoneReady", phone(user) != null, "requests", requests,
+            "grants", db.queryForList(GRANT + " WHERE g.user_id=? AND g.reservation_id IS NULL"
+                + " AND (?::uuid IS NULL OR s.org_id=?) ORDER BY s.name", user, org, org));
     }
 
     @Transactional
@@ -88,10 +93,19 @@ public class DoorAccessService {
         db.update("INSERT INTO door_access_members(org_id,user_id) VALUES (?,?) ON CONFLICT DO NOTHING", org, user);
         var member = first("SELECT " + column + " FROM door_access_members WHERE org_id=? AND user_id=? FOR UPDATE", org, user);
         if (member.get(column) != null && !request.equals(member.get(column))) {
-            throw conflict("该账号已有同类门禁凭证，请先按组织凭证变更流程处理");
+            if (!"face".equals(kind) || first("""
+                SELECT r.id FROM door_access_requests r JOIN door_access_members m ON m.face_id=r.id
+                WHERE m.org_id=? AND m.user_id=? AND
+                    ((r.photo IS NOT NULL AND r.photo_until>now()) OR
+                     (m.remote_face_id=r.id AND m.remote_face_key IS NOT NULL))
+                """, org, user) != null) {
+                throw conflict("该账号已有同类门禁凭证，请先按组织凭证变更流程处理");
+            }
         }
         if ("card".equals(kind)) claimCard(org, user, (String) credential.get("card_no"));
         db.update("UPDATE door_access_members SET " + column + "=? WHERE org_id=? AND user_id=?", request, org, user);
+        db.update("UPDATE door_access_grants g SET " + kind + "_state='queued',state='queued'," + RESET
+            + " FROM gyms s WHERE g.gym_id=s.id AND s.org_id=? AND g.user_id=? AND g.allowed", org, user);
     }
 
     private UUID saveRequest(UUID user, UUID org, String kind, String cardNo,
