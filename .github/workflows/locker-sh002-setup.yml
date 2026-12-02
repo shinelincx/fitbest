@@ -31,7 +31,8 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
           args=(-i "$work/key" -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o ConnectTimeout=15 -o "UserKnownHostsFile=$work/known_hosts")
-          probe="/root/.fitbest-sh002-probe.${{ github.run_id }}.py"
-          scp "${args[@]}" -P "$port" .github/locker-sh002-probe.py "$DEPLOY_USER@$DEPLOY_HOST:$probe"
-          { printf '%s\n' "$CABINET_PASSWORD"; cat .github/locker-sh002-setup.sh; } | \
-            ssh "${args[@]}" -p "$port" "$DEPLOY_USER@$DEPLOY_HOST" "IFS= read -r CABINET_PASSWORD && export CABINET_PASSWORD && bash -s -- '$probe'"
+          prefix="/root/.fitbest-sh002.${{ github.run_id }}"
+          scp "${args[@]}" -P "$port" .github/locker-sh002-probe.py "$DEPLOY_USER@$DEPLOY_HOST:$prefix.py"
+          scp "${args[@]}" -P "$port" .github/locker-sh002-setup.sh "$DEPLOY_USER@$DEPLOY_HOST:$prefix.sh"
+          printf '%s\n' "$CABINET_PASSWORD" | \
+            ssh "${args[@]}" -p "$port" "$DEPLOY_USER@$DEPLOY_HOST" "IFS= read -r CABINET_PASSWORD && export CABINET_PASSWORD && bash '$prefix.sh' '$prefix.py' </dev/null"

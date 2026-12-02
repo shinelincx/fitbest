@@ -7,7 +7,7 @@ backup=
 restarted=false
 rollback() {
   local result=$?
-  rm -f -- "$probe"
+  rm -f -- "$probe" "$0" /root/.fitbest-sh002-probe.46858032189.py
   if [[ -n $backup ]]; then
     rm -f -- "$state/users.csv"
     cp -p -- "$backup" "$conf"
