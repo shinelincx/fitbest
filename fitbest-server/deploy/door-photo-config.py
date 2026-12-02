@@ -894,6 +894,7 @@ def run_reservation_pilot(project, pilot_account, operation):
                     'entered_at',b.entered_at AT TIME ZONE 'Asia/Shanghai','door_state',g.state,
                     'face_state',g.face_state,'card_state',g.card_state,'has_time_plan',g.reservation_plan_id IS NOT NULL,
                     'has_group',g.remote_group IS NOT NULL,'has_batch',g.batch_no IS NOT NULL,
+                    'next_retry_seconds',GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (g.next_attempt-now()))))::int,
                     'remote_error_code', substring(g.failure from '[0-9]{6}'),
                     'no_pending_delivery',g.failure='海康无待下发任务，尚无对应设备确认',
                     'failure', CASE WHEN g.failure IN ('部分凭证未获设备确认','设备尚未确认撤销','海康权限制定门店不可用',
@@ -1076,7 +1077,10 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
                 WHERE (SELECT available FROM worker) AND g.id=:'grant_id'::uuid AND g.reservation_id=b.id
                   AND g.user_id=b.user_id AND g.gym_id=b.gym_id AND g.device_id=b.device_id
                   AND g.allowed AND g.state='failed' AND g.failure='海康接口错误 400029'
-                  AND g.remote_group IS NULL AND g.batch_no IS NULL AND g.reservation_plan_id=:'plan_id'
+                  AND (g.remote_group IS NULL OR g.remote_group=:'group_id')
+                  AND g.batch_no IS NULL AND g.reservation_plan_id=:'plan_id'
+                  AND (g.attempted_at IS NULL OR g.attempted_at<now()-interval '30 seconds')
+                  AND g.next_attempt>now()+interval '5 seconds'
                   AND b.state='confirmed' AND b.entered_at IS NULL
                   AND b.opens_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
                   AND b.opens_at>now()+interval '1 minute'
