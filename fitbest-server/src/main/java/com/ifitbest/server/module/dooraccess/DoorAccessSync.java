@@ -156,17 +156,18 @@ class DoorAccessSync {
         }
         db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
         UUID reservationId = (UUID) grant.get("reservation_id");
+        boolean pendingFace = face != null && !face.equals(grant.get("effective_face_id"));
         boolean changed;
         if (!allowed && reservationId != null) {
             // Revocation must proceed if a requested credential cannot be uploaded.
-            changed = (member.get("face_id") == null && prepareReservationCredential(site, person, org, user, member, "face", 3))
-                | (member.get("card_id") == null && prepareReservationCredential(site, person, org, user, member, "card", 1));
+            changed = (member.get("face_id") == null && prepareReservationCredential(site, person, org, user, member, "face", 3, false))
+                | (member.get("card_id") == null && prepareReservationCredential(site, person, org, user, member, "card", 1, false));
         } else if (reservationId == null) {
-            changed = syncCredential(site, person, org, user, member, "face", 3)
-                | syncCredential(site, person, org, user, member, "card", 1);
+            changed = syncCredential(site, person, org, user, member, "face", 3, pendingFace)
+                | syncCredential(site, person, org, user, member, "card", 1, false);
         } else {
-            changed = prepareReservationCredential(site, person, org, user, member, "face", 3)
-                | prepareReservationCredential(site, person, org, user, member, "card", 1);
+            changed = prepareReservationCredential(site, person, org, user, member, "face", 3, pendingFace)
+                | prepareReservationCredential(site, person, org, user, member, "card", 1, false);
             var remote = access.first("SELECT remote_face_id,remote_card_id,remote_face_key,remote_card_key "
                 + "FROM door_access_members WHERE org_id=? AND user_id=?", org, user);
             boolean faceReady = face != null && face.equals(remote.get("remote_face_id")) && remote.get("remote_face_key") != null;
@@ -218,9 +219,9 @@ class DoorAccessSync {
     }
 
     private boolean prepareReservationCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,
-                                                 Map<String, Object> member, String kind, int type) {
+                                                 Map<String, Object> member, String kind, int type, boolean pendingFace) {
         try {
-            return syncCredential(site, person, org, user, member, kind, type);
+            return syncCredential(site, person, org, user, member, kind, type, pendingFace);
         } catch (DoorAccessCloud.Failure | IllegalStateException e) {
             // The other credential can still be prepared. The batch reports which method reached the device.
             return false;
@@ -228,12 +229,24 @@ class DoorAccessSync {
     }
 
     private boolean syncCredential(DoorAccessCloud.Site site, String person, UUID org, UUID user,
-                                   Map<String, Object> member, String kind, int type) {
+                                   Map<String, Object> member, String kind, int type, boolean pendingFace) {
         UUID desired = (UUID) member.get(kind + "_id");
         UUID previous = (UUID) member.get("remote_" + kind + "_id");
         String previousKey = (String) member.get("remote_" + kind + "_key");
-        if (Objects.equals(previous, desired) && (desired == null || previousKey != null)) return false;
+        boolean recorded = Objects.equals(previous, desired) && previousKey != null;
+        if ((desired == null && previous == null) || (recorded && !pendingFace)) return false;
         List<JsonNode> list = cloud.credentials(site, person);
+        if (recorded) {
+            String ownedKey = previousKey;
+            boolean expired = list.stream().anyMatch(row -> row.path("type").asInt() == type
+                && row.path("id").asText().equals(ownedKey) && photos.expiredShare(desired, row.path("content").asText()));
+            if (!expired || Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
+                    WHERE s.org_id=? AND g.user_id=? AND g.effective_face_id=?
+                )
+                """, Boolean.class, org, user, desired))) return false;
+        }
         if (previous != null && previousKey == null && !Objects.equals(previous, desired)) {
             var oldRequest = access.first("SELECT card_no FROM door_access_requests WHERE id=?", previous);
             previousKey = credentialKey(list, type, kind, previous,
@@ -244,7 +257,8 @@ class DoorAccessSync {
             String content;
             if ("face".equals(kind)) {
                 var row = access.first("""
-                    SELECT id FROM door_access_requests WHERE id=? AND state='approved' AND photo IS NOT NULL AND photo_until>now()
+                    SELECT id FROM door_access_requests WHERE id=? AND state='approved' AND consent_at IS NOT NULL
+                      AND photo IS NOT NULL AND photo_until>now()
                     """, desired);
                 if (row == null) throw new IllegalStateException("待下发的人脸原图已清理，请重新采集");
                 content = photos.share(desired);
@@ -253,7 +267,8 @@ class DoorAccessSync {
                 if (row == null || row.get("card_no") == null) throw new IllegalStateException("待下发的卡号已移除");
                 content = row.get("card_no").toString();
             }
-            actualKey = credentialKey(list, type, kind, desired, content);
+            // A recorded, expired face must be replaced even though the URL still identifies this request.
+            if (!recorded) actualKey = credentialKey(list, type, kind, desired, content);
             if (actualKey == null) {
                 String oldKey = previousKey;
                 if ("face".equals(kind) && list.stream().anyMatch(row ->

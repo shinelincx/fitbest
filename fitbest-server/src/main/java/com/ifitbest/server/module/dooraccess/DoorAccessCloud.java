@@ -53,6 +53,9 @@ class DoorAccessCloud {
             if (code == 400014 && path.equals("/issue/v1/authorityConfig/page")) {
                 return "海康查询权限组失败（400014），请核对海康应用编号（appNo）";
             }
+            if (code == 120002 && path.equals("/issue/v1/authorityConfig/add")) {
+                return "海康创建权限组失败（120002），请核对已启用的入口门点";
+            }
             if (code != 400024) return "海康接口错误 " + code;
             String operation = switch (path) {
                 case "/auth/exchangeAppToken" -> "获取应用访问凭证";
@@ -305,26 +308,38 @@ class DoorAccessCloud {
     }
 
     String group(Site site, UUID grant, String person, String timePlan) {
+        String target = permissionTarget(site);
         String existing = findGroup(site, grant);
         if (existing == null) {
             var fields = new HashMap<String, Object>(Map.of(
                 "configName", groupName(grant), "configDesc", "Fitbest " + grant, "selectSubjectType", 1,
                 "persons", List.of(Map.of("type", 1, "id", person)),
-                "devices", List.of(Map.of("type", 1, "id", site.deviceSerial()))));
+                "devices", List.of(Map.of("type", 1, "id", target))));
             if (timePlan != null) fields.put("timePlanId", new BigInteger(timePlan));
             existing = requireNumericId(business(site, "POST", "/issue/v1/authorityConfig/add", fields).path("data"));
         }
-        if (timePlan != null) verifyReservationGroup(site, existing, person, timePlan);
+        if (timePlan != null) verifyReservationGroup(site, existing, person, timePlan, target);
         return existing;
     }
 
-    private void verifyReservationGroup(Site site, String groupId, String person, String timePlan) {
+    String permissionTarget(Site site) {
+        Integer door = db.queryForObject("""
+            SELECT CASE WHEN count(*)=1 THEN min(p.door_no) END FROM door_access_points p
+            JOIN door_access_devices d ON d.id=p.device_id
+            WHERE d.org_id=? AND d.auth_team_no=? AND d.serial=? AND d.enabled AND d.managed AND p.enabled
+            """, Integer.class, site.orgId(), site.authTeamNo(), site.deviceSerial());
+        return door == null ? site.deviceSerial() : site.deviceSerial() + "-" + door;
+    }
+
+    private void verifyReservationGroup(Site site, String groupId, String person, String timePlan, String target) {
         var detail = business(site, "GET", "/issue/v1/authorityConfig/detail", Map.of("id", groupId)).path("data");
         var devices = detail.path("deviceResponseVOList");
         var persons = detail.path("personResponseVOList");
+        var subject = persons.path(0);
         if (!timePlan.equals(detail.path("timePlanId").asText())
-            || !devices.isArray() || devices.size() != 1 || !site.deviceSerial().equals(devices.path(0).path("deviceSerial").asText())
-            || !persons.isArray() || persons.size() != 1 || !person.equals(persons.path(0).path("personNo").asText())) {
+            || !devices.isArray() || devices.size() != 1 || !target.equals(devices.path(0).path("deviceSerial").asText())
+            || !persons.isArray() || persons.size() != 1
+            || !person.equals(subject.path("personNo").asText(subject.path("subjectNo").asText()))) {
             deleteGroup(site, groupId);
             throw new IllegalStateException("海康权限组与该次预约的人员、入口或时间窗不匹配");
         }
@@ -483,13 +498,15 @@ class DoorAccessCloud {
 
     List<Result> batch(Site site, String batch, String person) {
         var result = new ArrayList<Result>();
+        String target = permissionTarget(site);
         for (int page = 1; ; page++) {
             var response = business(site, "POST", "/issue/v1/issuedJob/batchDetailPage",
                 Map.of("batchNo", batch, "page", page, "size", 50));
             var rows = response.path("data");
             if (!rows.isArray()) throw new IllegalStateException("海康下发结果格式异常");
             for (var row : rows) {
-                if (person.equals(row.path("personNo").asText()) && site.deviceSerial().equals(row.path("deviceSerial").asText())) {
+                String serial = row.path("deviceSerial").asText();
+                if (person.equals(row.path("personNo").asText()) && (site.deviceSerial().equals(serial) || target.equals(serial))) {
                     result.add(new Result(row.path("dataType").asInt(), row.path("operateType").asInt(), row.path("sendStatus").asInt()));
                 }
             }

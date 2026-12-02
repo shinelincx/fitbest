@@ -48,6 +48,8 @@ class StoreReservationEvents {
             var site = cloud.site((UUID) booking.get("gym_id"), (UUID) target.get("org_id"),
                 (UUID) booking.get("device_id"), null);
             if (!site.authTeamNo().equals(target.get("remote_team"))) return false;
+            String entrance = cloud.permissionTarget(site);
+            if (entrance.equals(site.deviceSerial())) entrance += "-1";
             String person = (String) target.get("remote_person");
             String from = opens.atZoneSameInstant(zone).format(HIK_TIME);
             String until = to.atZoneSameInstant(zone).format(HIK_TIME);
@@ -60,7 +62,7 @@ class StoreReservationEvents {
                     int kind = event.path("accessType").asInt();
                     String reference = event.path("originId").asText();
                     if (!person.equals(event.path("personNo").asText())
-                        || !(serial.equals(site.deviceSerial()) || serial.equals(site.deviceSerial() + "-1"))
+                        || !(serial.equals(site.deviceSerial()) || serial.equals(entrance))
                         || event.path("authResult").asInt() != 1 || (kind != 2 && kind != 4)
                         || reference.isBlank() || reference.length() > 128) continue;
                     var time = eventTime(event.path("gmtCreate").asText(), zone);

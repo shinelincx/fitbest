@@ -181,6 +181,7 @@ class DoorAccessPostgresTest {
         UUID device = UUID.randomUUID();
         UUID actor = UUID.randomUUID();
         String serial = "D-" + device;
+        String doorSerial = serial + "-3";
         String team = "T-" + org;
         db.update("INSERT INTO orgs(id,name,code) VALUES (?, '预约门禁测试', ?)", org, org.toString());
         db.update("INSERT INTO gyms(id,org_id,name,code,timezone) VALUES (?,?,'试点',?,'UTC')", gym, org, gym.toString());
@@ -189,6 +190,9 @@ class DoorAccessPostgresTest {
             INSERT INTO door_access_devices(id,org_id,gym_id,auth_team_no,serial,name,enabled,managed)
             VALUES(?,?,?,?,?,'正门',true,true)
             """, device, org, gym, team, serial);
+        db.update("INSERT INTO door_access_points(id,device_id,door_no,channel_no,name) VALUES (?,?,3,1,'预约入口')",
+            UUID.randomUUID(), device);
+        FAKE.requiredGroupDoor.set(doorSerial);
         try {
             String platform = admin(actor, org, "super", null, testPhone(actor));
             settings.save(new DoorAccessSettings.Credentials("test-key",
@@ -220,13 +224,13 @@ class DoorAccessPostgresTest {
                 Map.of("approve", true)).getStatusCode().value()).isEqualTo(200);
             var root = "/api/v1/me/store-reservations";
             String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString())));
-            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial,
+            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
                 "dataType", 2, "operateType", 1, "sendStatus", 1)));
             step(user);
             step(user);
             assertThat(call(HttpMethod.GET, root, token, null).getBody()).contains("\"card_state\":\"active\"");
             assertThat(FAKE.reservationGroup.get().path("timePlanId").asInt()).isEqualTo(735);
-            assertThat(FAKE.reservationGroup.get().path("devices").path(0).path("id").asText()).isEqualTo(serial);
+            assertThat(FAKE.reservationGroup.get().path("devices").path(0).path("id").asText()).isEqualTo(doorSerial);
             var period = FAKE.holiday.get().path("holidayList").path(0);
             assertThat(period.path("holidayStartDate").asText()).isEqualTo(tomorrow.toString());
             assertThat(period.path("periodList").path(0).path("startTime").asText()).isEqualTo("17:50:00");
@@ -239,7 +243,7 @@ class DoorAccessPostgresTest {
             assertThat(pending.getBody()).contains("\"state\":\"cancel_pending\"");
             assertThat(call(HttpMethod.POST, "/api/v1/admin/store-reservations/" + id + "/cancel", platform,
                 Map.of("reason", "现场核对", "verifiedNoEntry", true)).getStatusCode().value()).isEqualTo(409);
-            FAKE.reservationEvents.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial,
+            FAKE.reservationEvents.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
                 "accessType", 4, "authResult", 1, "originId", "entry-verified", "gmtCreate", now.minusMinutes(1).toString())));
             var attempted = call(HttpMethod.POST, root + "/" + id + "/cancel", token, null);
             assertThat(attempted.getStatusCode().value()).isEqualTo(409);
@@ -248,6 +252,7 @@ class DoorAccessPostgresTest {
             assertThat(bookings.path(0).path("state").asText()).isEqualTo("confirmed");
             assertThat(bookings.path(0).path("entered_at").isNull()).isFalse();
         } finally {
+            FAKE.requiredGroupDoor.set(null);
             FAKE.reservationEvents.set(List.of());
             FAKE.reservationGroup.set(null);
             FAKE.holiday.set(null);
@@ -268,6 +273,7 @@ class DoorAccessPostgresTest {
         db.update("DELETE FROM store_reservations WHERE gym_id=?", gym);
         db.update("DELETE FROM store_reservation_rules WHERE gym_id=?", gym);
         db.update("DELETE FROM store_reservation_device_checks WHERE device_id IN (SELECT id FROM door_access_devices WHERE gym_id=?)", gym);
+        db.update("DELETE FROM door_access_points WHERE device_id IN (SELECT id FROM door_access_devices WHERE gym_id=?)", gym);
         db.update("DELETE FROM door_access_devices WHERE gym_id=?", gym);
         db.update("DELETE FROM door_access_teams WHERE org_id=?", org);
         db.update("DELETE FROM door_access_card_claims WHERE org_id=?", org);
@@ -353,6 +359,11 @@ class DoorAccessPostgresTest {
             FAKE.offline.set(true);
             sync.sync();
             assertThat(state(user)).isEqualTo("failed");
+            var oldFace = FAKE.credentials.entrySet().stream()
+                .filter(entry -> entry.getValue().get("type").equals(3)).findFirst().orElseThrow();
+            String expiredUrl = oldFace.getValue().get("content").toString()
+                .replaceFirst("ticket=[0-9]{10}\\.", "ticket=1000000000.");
+            FAKE.credentials.put(oldFace.getKey(), Map.of("id", oldFace.getKey(), "type", 3, "content", expiredUrl));
             FAKE.offline.set(false);
             FAKE.rows.set(List.of(row(1, 1, 1), row(2, 1, 1)));
             step(user);
@@ -365,6 +376,8 @@ class DoorAccessPostgresTest {
                 && "PILOT-TEST".equals(x.path("deviceSerials").get(0).asText()));
             String photoUrl = FAKE.credentials.values().stream().filter(item -> item.get("type").equals(3))
                 .map(item -> item.get("content").toString()).findFirst().orElseThrow();
+            assertThat(photoUrl).isNotEqualTo(expiredUrl);
+            assertThat(FAKE.credentials).doesNotContainKey(oldFace.getKey());
             var photoUri = URI.create(photoUrl);
             String photoEndpoint = photoUri.getPath() + "?" + photoUri.getRawQuery();
             assertThat(http.getForEntity(photoEndpoint, byte[].class).getHeaders().getContentType())
@@ -596,6 +609,7 @@ class DoorAccessPostgresTest {
         final AtomicReference<JsonNode> control = new AtomicReference<>();
         final AtomicReference<JsonNode> holiday = new AtomicReference<>();
         final AtomicReference<JsonNode> reservationGroup = new AtomicReference<>();
+        final AtomicReference<String> requiredGroupDoor = new AtomicReference<>();
         final AtomicReference<List<Map<String, Object>>> reservationEvents = new AtomicReference<>(List.of());
         final AtomicReference<String> unsupportedAppTypeEndpoint = new AtomicReference<>();
         final AtomicReference<String> deviceUserToken = new AtomicReference<>();
@@ -655,7 +669,7 @@ class DoorAccessPostgresTest {
                     "timePlanHolidayGroupVO", Map.of("id", 731, "holidayList", holiday.get().path("holidayList")));
                 case "/issue/v1/authorityConfig/detail" -> Map.of("timePlanId", 735,
                     "deviceResponseVOList", List.of(Map.of("deviceSerial", reservationGroup.get().path("devices").path(0).path("id").asText())),
-                    "personResponseVOList", List.of(Map.of("personNo", "PERSON-TEST")));
+                    "personResponseVOList", List.of(Map.of("subjectNo", "PERSON-TEST")));
                 case "/team/v1/person/add" -> Map.of("personNo", "PERSON-TEST");
                 case "/team/v1/person/listIdentifications" -> List.copyOf(credentials.values());
                 case "/team/v1/person/addIdentification" -> {
@@ -695,6 +709,8 @@ class DoorAccessPostgresTest {
             int code = data.equals("unexpected") ? 400014 : path.endsWith("/manualIssue") && offline.get() ? 160101 : 0;
             if (path.equals("/issue/v1/authorityConfig/page") && !clearQuery.startsWith("appNo=" + APP_NO + "&")) code = 400014;
             if (path.equals("/issue/v1/authorityConfig/add") && !body.path("configName").asText().matches("[A-Za-z0-9]{1,20}")) code = 400014;
+            if (path.equals("/issue/v1/authorityConfig/add") && requiredGroupDoor.get() != null
+                && !requiredGroupDoor.get().equals(body.path("devices").path(0).path("id").asText())) code = 120002;
             if (path.equals(unsupportedAppTypeEndpoint.get())) code = 400024;
             if (path.endsWith("/remoteControlDoor")) {
                 code = switch (body.path("payload").path("cmd").asText()) {

@@ -32,6 +32,7 @@ import org.springframework.stereotype.Component;
 @Component
 class DoorAccessPhotos {
     private static final int MAX_CAMERA_BYTES = 5 * 1024 * 1024;
+    private static final String TICKET_FORMAT = "[0-9]{10}\\.[A-Za-z0-9_-]{43}";
     private final JdbcTemplate db;
     private final String origin;
     private final String secret;
@@ -58,11 +59,23 @@ class DoorAccessPhotos {
             throw new IllegalStateException("未配置门禁照片的 HTTPS 站点");
         }
         long expires = Instant.now().getEpochSecond() + 900;
-        return origin + "/api/v1/door-access/photo/" + id + "?ticket=" + expires + "." + ticket(id, expires);
+        return sharePrefix(id) + expires + "." + ticket(id, expires);
+    }
+
+    boolean expiredShare(UUID id, String url) {
+        String prefix = sharePrefix(id);
+        if (!url.startsWith(prefix)) return false;
+        String ticket = url.substring(prefix.length());
+        return ticket.matches(TICKET_FORMAT)
+            && Long.parseLong(ticket.substring(0, 10)) <= Instant.now().getEpochSecond();
+    }
+
+    private String sharePrefix(UUID id) {
+        return origin + "/api/v1/door-access/photo/" + id + "?ticket=";
     }
 
     byte[] shared(UUID id, String ticket) {
-        if (secret.length() < 32 || ticket == null || !ticket.matches("[0-9]{10}\\.[A-Za-z0-9_-]{43}")) {
+        if (secret.length() < 32 || ticket == null || !ticket.matches(TICKET_FORMAT)) {
             throw BizException.notFound("照片不可用");
         }
         long expires = Long.parseLong(ticket.substring(0, 10));
