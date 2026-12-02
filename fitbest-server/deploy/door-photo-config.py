@@ -898,7 +898,9 @@ def run_reservation_pilot(project, pilot_account, operation):
                     'no_pending_delivery',g.failure='海康无待下发任务，尚无对应设备确认',
                     'failure', CASE WHEN g.failure IN ('部分凭证未获设备确认','设备尚未确认撤销','海康权限制定门店不可用',
                         '海康尚未准备好可用预约凭证','海康权限组与该次预约的人员、入口或时间窗不匹配',
-                        '海康时间计划与预约时间窗不匹配') THEN g.failure END)
+                        '海康时间计划与预约时间窗不匹配','海康实际时间计划与预约时段不一致',
+                        '海康时间计划无法核对为单次预约窗口','海康预约时间计划包含循环时段',
+                        '海康权限组和本次预约的人员、设备或时间计划不匹配') THEN g.failure END)
                  FROM store_reservations b JOIN door_access_grants g ON g.reservation_id=b.id
                  WHERE b.user_id=target.account_id AND b.gym_id=target.gym_id AND b.device_id=target.device_id
                     AND b.created_at>now()-interval '2 hours'
@@ -912,7 +914,7 @@ def run_reservation_pilot(project, pilot_account, operation):
                 FROM target JOIN door_access_grants g ON g.user_id=target.account_id AND g.device_id=target.device_id
                 WHERE (SELECT available FROM worker) AND (SELECT count(*) FROM target)=1 AND g.reservation_id=b.id
                     AND b.user_id=target.account_id AND b.gym_id=target.gym_id AND b.device_id=target.device_id
-                    AND b.starts_at='2026-12-02 16:36:00+08'::timestamptz AND b.ends_at='2026-12-02 16:48:00+08'::timestamptz
+                    AND b.starts_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
                     AND b.opens_at>now() AND b.entered_at IS NULL AND b.state='confirmed' AND g.state<>'active'
                 RETURNING b.id
             ), revoked AS (
@@ -1006,7 +1008,7 @@ def pilot_plan_diagnosis(project, pilot_account, operation):
         JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
         JOIN door_access_grants g ON g.reservation_id=b.id
         WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
-          AND b.starts_at='2026-12-02 16:36:00+08'::timestamptz
+          AND b.starts_at='2026-12-02 19:29:00+08'::timestamptz AND b.ends_at='2026-12-02 19:41:00+08'::timestamptz
           AND NOT EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=s.id AND r.enabled)
     """
     rows = output("docker", "exec", "-i", postgres, "sh", "-c",
