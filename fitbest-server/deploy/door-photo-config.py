@@ -968,9 +968,10 @@ def run_reservation_pilot(project, pilot_account, operation):
     print(json.dumps(rows[0]))
 
 
-def pilot_plan_diagnosis(project, pilot_account, repair):
+def pilot_plan_diagnosis(project, pilot_account, operation):
     import re
     from uuid import UUID
+    repair = operation == "pilot_plan_repair"
 
     postgres = container(project, "postgres")
     server = container(project, "fitbest-server")
@@ -981,7 +982,9 @@ def pilot_plan_diagnosis(project, pilot_account, repair):
             'has_card',m.remote_card_key IS NOT NULL,'has_face',m.remote_face_key IS NOT NULL,
             'can_prepare',b.state='confirmed' AND b.opens_at>now()+interval '2 minutes'
                 AND g.allowed AND g.remote_group IS NULL AND g.batch_no IS NULL
-                AND g.state='failed' AND g.failure='海康接口错误 400014')
+                AND g.state='failed' AND g.failure='海康接口错误 400014',
+            'can_remove',b.state='cancelled' AND b.entered_at IS NULL AND NOT g.allowed AND g.state='revoked'
+                AND g.reservation_plan_id IS NULL AND g.remote_group IS NULL AND g.batch_no IS NULL)
         FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
         JOIN door_access_devices d ON d.id=b.device_id AND d.gym_id=s.id AND d.org_id=s.org_id
         JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
@@ -999,6 +1002,20 @@ def pilot_plan_diagnosis(project, pilot_account, repair):
     name = "FB-R-" + UUID(bytes=hashlib.md5("|".join(row[key] for key in ("team", "opens", "ends")).encode()).digest(), version=3).hex[:20]
     print(json.dumps({"team_face_registered": row["has_face"], "team_card_registered": row["has_card"]}))
     request = vendor_client(application_credentials(server, postgres))
+
+    def matches_window(holiday):
+        if not isinstance(holiday, dict):
+            return False
+        days = holiday.get("holidayList") or []
+        if not isinstance(days, list) or len(days) != 1 or not isinstance(days[0], dict):
+            return False
+        day = days[0]
+        periods = day.get("periodList") or []
+        return (day.get("holidayStartDate") == row["opens"][:10] == row["ends"][:10] == day.get("holidayEndDate")
+            and isinstance(periods, list) and len(periods) == 1 and isinstance(periods[0], dict)
+            and periods[0].get("startTime") in (row["opens"][11:], row["opens"][11:]+":00")
+            and periods[0].get("endTime") in (row["ends"][11:], row["ends"][11:]+":00"))
+
     resources = []
     for path, key in (("/time/v1/plan/list", "timePlanName"), ("/time/v1/plan/holiday/group/list", "holidayGroupName")):
         reply = request(path, {})
@@ -1009,6 +1026,32 @@ def pilot_plan_diagnosis(project, pilot_account, repair):
         print(json.dumps({"vendor_path": path, "vendor_code": reply.get("code"), "vendor_message": msg,
                           "found_only_pilot_resource": len(current)==1, "data_kind": type(data).__name__}, ensure_ascii=False))
     plans, holidays = resources
+    if operation == "pilot_plan_cleanup":
+        if not row["can_remove"] or plans is None or holidays is None or len(plans)>1 or len(holidays)>1:
+            raise RuntimeError("Could not verify one revoked rehearsal and its uniquely named resources.")
+        if holidays:
+            holiday_id = holidays[0].get("id")
+            holiday = request("/time/v1/plan/holiday/group/detail", {"id": holiday_id, "showDetail": "true"})
+            owned = holiday.get("data") or {}
+            if holiday.get("code") != 0 or not matches_window(owned) or owned.get("holidayGroupName") != name:
+                raise RuntimeError("The specific holiday could not be verified as the original rehearsal resource.")
+        if plans:
+            plan_id = plans[0].get("id")
+            if not str(plan_id).isdigit() or not holidays:
+                raise RuntimeError("The original rehearsal plan could not be verified.")
+            detail = request("/time/v1/plan/detail", {"id": plan_id, "showDetail": "true"})
+            owned = detail.get("data") or {}
+            if (detail.get("code") != 0 or owned.get("timePlanName") != name or owned.get("isDefault") != 0
+                or not matches_window(owned.get("timePlanHolidayGroupVO"))):
+                raise RuntimeError("The specific plan could not be verified as the original rehearsal resource.")
+            removed = request("/time/v1/plan/del", {"id": plan_id})
+            print(json.dumps({"pilot_plan_removed": removed.get("code")==0, "vendor_code": removed.get("code")}))
+            if removed.get("code") != 0:
+                return
+        if holidays:
+            removed = request("/time/v1/plan/holiday/group/del", {"id": holiday_id})
+            print(json.dumps({"pilot_holiday_removed": removed.get("code")==0, "vendor_code": removed.get("code")}))
+        return
     if not repair and plans is not None and len(plans) == 1:
         for expanded in (False, True):
             fields = {"id": plans[0].get("id")}
@@ -1038,19 +1081,6 @@ def pilot_plan_diagnosis(project, pilot_account, repair):
     holiday_id = holiday["id"]
     if not str(holiday_id).isdigit():
         raise RuntimeError("The selected holiday identifier was not numeric.")
-
-    def matches_window(holiday):
-        if not isinstance(holiday, dict):
-            return False
-        days = holiday.get("holidayList") or []
-        if not isinstance(days, list) or len(days) != 1 or not isinstance(days[0], dict):
-            return False
-        day = days[0]
-        periods = day.get("periodList") or []
-        return (day.get("holidayStartDate") == row["opens"][:10] == row["ends"][:10] == day.get("holidayEndDate")
-            and isinstance(periods, list) and len(periods) == 1 and isinstance(periods[0], dict)
-            and periods[0].get("startTime") in (row["opens"][11:], row["opens"][11:]+":00")
-            and periods[0].get("endTime") in (row["ends"][11:], row["ends"][11:]+":00"))
 
     holiday_read = request("/time/v1/plan/holiday/group/detail", {"id": holiday_id, "showDetail": "true"})
     holiday_details = holiday_read.get("data")
@@ -1161,8 +1191,8 @@ try:
         pilot_readiness(sys.argv[3], sys.argv[4])
     elif operation in {"pilot_revoke_ordinary", "pilot_create_booking", "pilot_booking_status", "pilot_cancel_unready"}:
         run_reservation_pilot(sys.argv[3], sys.argv[4], operation)
-    elif operation in {"pilot_plan_diagnosis", "pilot_plan_repair"}:
-        pilot_plan_diagnosis(sys.argv[3], sys.argv[4], operation == "pilot_plan_repair")
+    elif operation in {"pilot_plan_diagnosis", "pilot_plan_repair", "pilot_plan_cleanup"}:
+        pilot_plan_diagnosis(sys.argv[3], sys.argv[4], operation)
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
