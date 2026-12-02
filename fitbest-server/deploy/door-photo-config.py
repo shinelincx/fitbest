@@ -550,6 +550,94 @@ def inspect_failed_group(project, pilot_account):
                 session.stdin.flush()
 
 
+def refresh_pilot_photo(project, pilot_account):
+    import re
+    import time
+    import urllib.parse
+    from uuid import UUID
+
+    server = container(project, "fitbest-server")
+    postgres = container(project, "postgres")
+    app = application_credentials(server, postgres)
+    if app.get("appNo") != "__UNI__E32B021":
+        raise RuntimeError("The verified application number has not been saved.")
+    request = vendor_client(app)
+    command = [
+        "docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "door-pilot", pilot_account,
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          universal_newlines=True, encoding="utf-8") as session:
+        session.stdin.write("BEGIN;\nSELECT pg_try_advisory_xact_lock(1161943120);\n")
+        session.stdin.flush()
+        try:
+            if session.stdout.readline().strip() != "t":
+                print('{"pilot_photo_retry":"worker_busy"}')
+                return
+            session.stdin.write("""
+                SELECT json_build_object('grant',g.id,'user',g.user_id,'org',s.org_id,'request',r.id,
+                    'person',m.remote_person,'face_key',m.remote_face_key)
+                FROM door_access_grants g JOIN users u ON u.id=g.user_id JOIN gyms s ON s.id=g.gym_id
+                JOIN door_access_devices d ON d.gym_id=s.id AND d.serial=g.remote_device
+                JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
+                JOIN door_access_requests r ON r.id=m.face_id
+                WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND s.name='厦门' AND d.name='厦门运动馆'
+                  AND d.enabled AND d.managed AND g.allowed AND g.reservation_id IS NULL AND g.state='failed'
+                  AND g.batch_no IS NULL AND g.remote_group IS NOT NULL AND g.effective_face_id IS NULL
+                  AND (g.failure='部分凭证未获设备确认' OR g.failure='海康无待下发任务，尚无对应设备确认')
+                  AND (g.expires_at IS NULL OR g.expires_at>now())
+                  AND m.remote_face_id=r.id AND m.remote_face_key IS NOT NULL AND m.card_id IS NULL
+                  AND r.state='approved' AND r.consent_at IS NOT NULL AND r.photo IS NOT NULL AND r.photo_until>now()
+                  AND NOT EXISTS(
+                      SELECT 1 FROM door_access_grants e JOIN gyms eg ON eg.id=e.gym_id
+                      WHERE e.id<>g.id AND e.user_id=g.user_id AND eg.org_id=s.org_id AND (e.allowed OR e.effective_allowed))
+                FOR UPDATE OF g,m;
+                SELECT 'end-of-photo-rows';
+            """)
+            session.stdin.flush()
+            rows = []
+            for line in session.stdout:
+                if line.strip() == "end-of-photo-rows":
+                    break
+                rows.append(json.loads(line))
+            if len(rows) != 1:
+                print(json.dumps({"eligible_failed_pilot_photo": len(rows)}))
+                return
+            row = rows[0]
+            creds = request("/team/v1/person/listIdentifications", {"personNo": row["person"]})
+            if creds.get("code") != 0 or not isinstance(creds.get("data"), list):
+                raise RuntimeError("Could not verify the owned vendor face entry.")
+            faces = [face for face in creds["data"] if str(face.get("type")) == "3"]
+            if faces:
+                if len(faces) != 1 or str(faces[0].get("id")) != row["face_key"] or not row["face_key"].isdigit():
+                    raise RuntimeError("The vendor face no longer matches the stored credential.")
+                link = urllib.parse.urlsplit(faces[0].get("content", ""))
+                ticket = urllib.parse.parse_qs(link.query).get("ticket", [])
+                if (link.scheme != "https" or link.netloc != "cloud.thinkfiter.com"
+                    or link.path != "/api/v1/door-access/photo/" + row["request"] or len(ticket) != 1
+                    or not re.fullmatch(r"[0-9]{10}\.[A-Za-z0-9_-]{43}", ticket[0])
+                    or int(ticket[0][:10]) > time.time()):
+                    raise RuntimeError("Only the owned expired photo link is eligible.")
+                deleted = request("/team/v1/person/deleteIdentification", {"id": int(row["face_key"])}, "POST")
+                if deleted.get("code") != 0 or deleted.get("data") is not True:
+                    print(json.dumps({"expired_vendor_link_removed": False, "vendor_code": deleted.get("code")}))
+                    return
+            user, org, grant = (str(UUID(row[key])) for key in ("user", "org", "grant"))
+            session.stdin.write(
+                "UPDATE door_access_members SET remote_face_key=NULL WHERE user_id='" + user + "' AND org_id='" + org + "';\n"
+                "UPDATE door_access_grants SET state='queued',next_attempt=now(),failure=NULL WHERE id='" + grant + "';\n"
+                "COMMIT;\nSELECT 'pilot-photo-requeued';\n"
+            )
+            session.stdin.flush()
+            print(json.dumps({"expired_vendor_link_removed": bool(faces),
+                              "existing_approval_requeued": session.stdout.readline().strip() == "pilot-photo-requeued"}))
+        finally:
+            if session.poll() is None:
+                session.stdin.write("ROLLBACK;\n\\q\n")
+                session.stdin.flush()
+
+
 def sealed_payload(value):
     key = base64.b64decode(os.environ["ACTIONS_KEY"], validate=True)
     if len(key) != 32:
@@ -621,6 +709,8 @@ try:
         vendor_receipt(sys.argv[3], sys.argv[4])
     elif operation == "inspect_failed_group":
         inspect_failed_group(sys.argv[3], sys.argv[4])
+    elif operation == "refresh_pilot_photo":
+        refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "retry_existing_face":
         retry_existing_face(sys.argv[3])
     elif operation in {"prepare", "verify"}:
