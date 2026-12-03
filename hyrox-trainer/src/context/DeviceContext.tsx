@@ -1,4 +1,6 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+import { connectPrivate } from './privateBle'
+import { cacheKey, matchBleRule, readMachineNavigation, validate } from '../../../fit-best-trainer/src/api/machineNavigationRules'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   FTMS_SERVICE, CONTROL_POINT, HEART_RATE_SERVICE, HEART_RATE_MEASUREMENT,
   ftmsMeasurement, parseHeartRateData, startFtms, stopFtms, type DeviceMetrics, type DeviceType,
@@ -35,7 +37,9 @@ function idle(type: DeviceType): DeviceState {
 }
 
 interface Connection {
+  deviceId?: string
   server?: BluetoothRemoteGATTServer
+  privateBle?: Awaited<ReturnType<typeof connectPrivate>>
   control?: BluetoothRemoteGATTCharacteristic
   release?: () => void
   collect: boolean
@@ -50,7 +54,7 @@ interface DeviceContextValue {
   connectDevice: (type: DeviceType) => Promise<void>
   disconnectDevice: (type: DeviceType) => void
   startDevice: (type: DeviceType, reset?: boolean) => Promise<boolean>
-  stopDevice: (type: DeviceType) => Promise<boolean>
+  stopDevice: (type: DeviceType, pause?: boolean) => Promise<boolean>
   resetAllDevices: () => void
 }
 
@@ -61,6 +65,28 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     Object.fromEntries(types.map((type) => [type, idle(type)])) as Record<DeviceType, DeviceState>,
   )
   const connections = useRef<Partial<Record<DeviceType, Connection>>>({})
+  const rules = useRef(readMachineNavigation())
+  useEffect(() => {
+    const controller = new AbortController()
+    const base = import.meta.env.VITE_API_BASE?.trim() || '/fit-best/api/v1'
+    void fetch(base.replace(/\/$/, '') + '/machine-navigation', { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return
+        const config = validate(await response.json())
+        if (controller.signal.aborted) return
+        rules.current = config
+        localStorage.setItem(cacheKey, JSON.stringify(config))
+      }).catch(() => { /* Cached rules remain usable offline. */ })
+    return () => {
+      controller.abort()
+      const current = connections.current
+      connections.current = {}
+      for (const connection of Object.values(current)) {
+        connection.release?.()
+        connection.server?.disconnect()
+      }
+    }
+  }, [])
   const supported = typeof navigator !== 'undefined' && Boolean(navigator.bluetooth?.requestDevice)
 
   const update = useCallback((type: DeviceType, patch: Partial<DeviceState>) => {
@@ -90,20 +116,35 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         ? { uuid: HEART_RATE_MEASUREMENT, parse: parseHeartRateData }
         : ftmsMeasurement(type)
       const serviceId = type === 'heartRate' ? HEART_RATE_SERVICE : FTMS_SERVICE
-      const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [serviceId] }] })
-      if (!device.gatt) throw new Error('GATT 不可用')
-      connection.server = await device.gatt.connect()
-      const service = await connection.server.getPrimaryService(serviceId)
-      const characteristic = await service.getCharacteristic(measurement.uuid)
-      const notify = () => {
-        if (connections.current[type] !== connection || !connection.collect || !characteristic.value) return
-        try {
-          const patch = measurement.parse(characteristic.value)
-          setDevices((prev) => ({ ...prev, [type]: { ...prev[type], metrics: { ...prev[type].metrics, ...patch } } }))
-        } catch (error) {
-          if (!(error instanceof RangeError)) console.warn('读取蓝牙训练数据失败', error)
+      const cardio = ['treadmill', 'bike', 'rower', 'ski'].includes(type)
+      const patterns = rules.current?.bleRules.filter(rule => rule.machineType === type) ?? []
+      const filters: BluetoothLEScanFilter[] = [{ services: [FTMS_SERVICE] }, { services: [0xfff0] }]
+      for (const rule of patterns) {
+        for (const pattern of rule.patterns.filter(Boolean)) {
+          if (rule.match === 'prefix') filters.push({ namePrefix: pattern })
+          if (rule.match === 'exact') filters.push({ name: pattern })
         }
       }
+      const scan = type === 'treadmill' || patterns.some(rule => rule.match === 'contains') ? { acceptAllDevices: true } : { filters }
+      const device = await navigator.bluetooth.requestDevice(cardio
+        ? { ...scan, optionalServices: [FTMS_SERVICE, 0xfff0] }
+        : { filters: [{ services: [serviceId] }] })
+      if (connections.current[type] !== connection) return
+      if (Object.values(connections.current).some(other => other !== connection && other.deviceId === device.id)) {
+        throw new Error('这台器械已连接到其他训练项目')
+      }
+      connection.deviceId = device.id
+      const rule = matchBleRule(rules.current, device.name ?? '')
+      if (cardio && rule && rule.machineType !== type) throw new Error('所选器械与当前训练项目不匹配')
+      if (!device.gatt) throw new Error('GATT 不可用')
+      const server = await device.gatt.connect()
+      connection.server = server
+      if (connections.current[type] !== connection) { server.disconnect(); return }
+      function receive(patch: DeviceMetrics) {
+        if (connections.current[type] !== connection || !connection.collect) return
+        setDevices(prev => ({ ...prev, [type]: { ...prev[type], metrics: { ...prev[type].metrics, ...patch } } }))
+      }
+      let releaseData: (() => void) | undefined
       const disconnected = () => {
         if (connections.current[type] !== connection) return
         delete connections.current[type]
@@ -111,25 +152,53 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         update(type, { status: 'failed', connected: false, running: false, error: '器械已断开，请重新连接' })
       }
       device.addEventListener('gattserverdisconnected', disconnected)
-      characteristic.addEventListener('characteristicvaluechanged', notify)
       connection.release = () => {
         device.removeEventListener('gattserverdisconnected', disconnected)
-        characteristic.removeEventListener('characteristicvaluechanged', notify)
+        releaseData?.()
+        connection.privateBle?.dispose()
       }
-      await characteristic.startNotifications()
-      if (type !== 'heartRate') {
-        try {
-          const control = await service.getCharacteristic(CONTROL_POINT)
-          await control.startNotifications()
-          connection.control = control
-        } catch { /* read-only connection */ }
+      async function standard() {
+        const service = await server.getPrimaryService(serviceId)
+        const characteristic = await service.getCharacteristic(measurement.uuid)
+        await characteristic.startNotifications()
+        const notify = () => {
+          if (!characteristic.value) return
+          try {
+            const metrics = measurement.parse(characteristic.value)
+            if (measurement.uuid === 0x2ad1 && metrics.speed !== undefined) metrics.speed = Math.round(metrics.speed * 36) / 10
+            receive(metrics)
+          }
+          catch (error) { if (!(error instanceof RangeError)) console.warn('读取器械数据失败', error) }
+        }
+        characteristic.addEventListener('characteristicvaluechanged', notify)
+        releaseData = () => characteristic.removeEventListener('characteristicvaluechanged', notify)
+        if (type !== 'heartRate') {
+          try {
+            const control = await service.getCharacteristic(CONTROL_POINT)
+            await control.startNotifications()
+            connection.control = control
+          } catch { /* Some machines only broadcast measurements. */ }
+        }
       }
-      if (connections.current[type] !== connection) return
+      const proprietary = async () => {
+        connection.privateBle = await connectPrivate(server, type === 'treadmill', receive)
+      }
+      if (!cardio) await standard()
+      else {
+        const privateFirst = rule?.preferredProtocol === 'PRIVATE'
+        try { await (privateFirst ? proprietary() : standard()) }
+        catch (error) {
+          if (!server.connected || connections.current[type] !== connection) throw error
+          await (privateFirst ? standard() : proprietary())
+        }
+      }
+      if (connections.current[type] !== connection) { connection.release(); return }
       update(type, { status: 'connected', connected: true, name: device.name || names[type] })
-    } catch {
-      if (connections.current[type] !== connection) return
+    } catch (error) {
+      if (connections.current[type] !== connection) { connection.release?.(); return }
       disconnectDevice(type)
-      update(type, { status: 'failed', error: '器械连接失败，请重试' })
+      if (error instanceof DOMException && error.name === 'NotFoundError' && !connection.server) return
+      update(type, { status: 'failed', error: error instanceof Error ? error.message : '器械连接失败，请重试' })
     }
   }, [disconnectDevice, supported, update])
 
@@ -141,7 +210,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     update(type, { error: undefined, ...(reset ? { metrics: {} } : {}) })
     const job = Promise.resolve().then(async () => {
       try {
-        if (connection.control) {
+        if (connection.privateBle) {
+          connection.mayBeRunning = true
+          await connection.privateBle.control(reset ? 'start' : 'resume')
+        } else if (connection.control) {
           connection.mayBeRunning = true
           await startFtms(connection.control, reset)
         }
@@ -160,7 +232,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     return job
   }, [update])
 
-  const stopDevice = useCallback(async (type: DeviceType): Promise<boolean> => {
+  const stopDevice = useCallback(async (type: DeviceType, pause = false): Promise<boolean> => {
     const connection = connections.current[type]
     if (!connection || type === 'heartRate') return true
     if (connection.starting) await connection.starting
@@ -171,8 +243,9 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     connection.collect = false
     const job = Promise.resolve().then(async () => {
       try {
-        if (connection.control) await stopFtms(connection.control)
-        connection.mayBeRunning = false
+        if (connection.privateBle) await connection.privateBle.control(pause ? 'pause' : 'stop')
+        else if (connection.control) await stopFtms(connection.control, pause)
+        connection.mayBeRunning = pause
         if (connections.current[type] !== connection) return false
         update(type, { running: false, error: undefined })
         return true

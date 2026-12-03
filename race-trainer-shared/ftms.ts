@@ -60,8 +60,8 @@ export async function startFtms(control: ControlPoint, reset: boolean) {
   await command(control, CP_START)
 }
 
-export async function stopFtms(control: ControlPoint) {
-  await command(control, CP_STOP, 0x01)
+export async function stopFtms(control: ControlPoint, pause = false) {
+  await command(control, CP_STOP, pause ? 0x02 : 0x01)
 }
 
 export function ftmsMeasurement(type: Exclude<DeviceType, 'heartRate'>) {

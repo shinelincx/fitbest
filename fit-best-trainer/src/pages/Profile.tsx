@@ -62,6 +62,15 @@ function Row(props: { to: string; icon: ReactNode; label: string; desc: string }
   )
 }
 
+function ProfileShortcuts() {
+  const { t } = useTranslation()
+  const link = 'flex min-h-[72px] min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-surface-2 px-3 text-sm font-medium transition-colors active:bg-border'
+  return <nav className="flex gap-3 border-t border-border p-3">
+    <Link to="/profile/body-measurements" className={link}><HeartPulse size={17} className="text-primary" aria-hidden="true" />{t('体测记录')}</Link>
+    {supportsDoorAccess && <Link to="/profile/door-access" className={link}><KeyRound size={17} className="text-primary" aria-hidden="true" />{t('门禁信息')}</Link>}
+  </nav>
+}
+
 export default function Profile() {
   const { t } = useTranslation()
   const [weeklyOpen, setWeeklyOpen] = useState(false)
@@ -90,7 +99,8 @@ export default function Profile() {
         <div className="space-y-4 hd:lg:space-y-5">
           {/* 用户卡片 */}
           {user ? (
-            <header className="reveal reveal-2 flex items-center gap-3 rounded-lg border border-border bg-surface p-5 hd:lg:gap-5 hd:lg:p-6">
+            <header className="reveal reveal-2 overflow-hidden rounded-lg border border-border bg-surface">
+              <div className="flex items-center gap-3 p-5 hd:lg:gap-5 hd:lg:p-6">
               <Avatar user={user} size={64} />
               <div className="min-w-0 flex-1">
                 <h2 className="truncate font-display text-[20px] font-bold hd:lg:text-[24px]">{user.nickname}</h2>
@@ -105,15 +115,20 @@ export default function Profile() {
               >
                 {t('编辑')}
               </Link>
+              </div>
+              <ProfileShortcuts />
             </header>
           ) : (
             <>
-              <header className="reveal reveal-2 flex items-center gap-3 rounded-lg border border-border bg-surface p-5 hd:lg:gap-5 hd:lg:p-6">
+              <header className="reveal reveal-2 overflow-hidden rounded-lg border border-border bg-surface">
+              <div className="flex items-center gap-3 p-5 hd:lg:gap-5 hd:lg:p-6">
                 <img src="./logo.png" alt="FITBEST" className="h-[70px] w-[70px] shrink-0 rounded-full object-contain hd:lg:h-[88px] hd:lg:w-[88px]" />
                 <div className="min-w-0 flex-1">
                   <h2 className="font-display text-xl font-bold hd:lg:text-[24px]">{t('FITBEST 训练者')}</h2>
                   <p className="mt-0.5 text-xs text-text-sub hd:lg:mt-1 hd:lg:text-[13px]">{t('登录后可编辑资料、设置目标并备份数据')}</p>
                 </div>
+                </div>
+                <ProfileShortcuts />
               </header>
               <Link
                 to="/login"
@@ -231,13 +246,13 @@ export default function Profile() {
             </Link>
           </section>
 
-          {/* 设置入口 */}
+          {supportsDoorAccess && (
           <section className="reveal reveal-7 overflow-hidden rounded-md border border-border bg-surface">
             <Row to="/profile/messages" icon={<Bell size={16} aria-hidden="true" />} label={t('消息中心')} desc={t('查看系统消息')} />
             {supportsDoorAccess && <Row to="/profile/store-reservations" icon={<CalendarDays size={16} />} label={t('门店预约')} desc={t('选择门店和时段，查看预约与通行状态')} />}
             {supportsDoorAccess && <Row to="/profile/store-lockers" icon={<Package size={16} aria-hidden="true" />} label={t('门店储物柜')} desc={t('查看空闲箱格、存物和取物')} />}
-            {supportsDoorAccess && <Row to="/profile/door-access" icon={<KeyRound size={16} />} label={t('门店门禁')} desc={t('申请人脸或门禁卡，查看通行状态')} />}
-            <Row to="/profile/body-measurements" icon={<HeartPulse size={16} aria-hidden="true" />} label={t('体测记录')} desc={t('查看体重、体脂与身体成分')} />
+          </section>)}
+          <section className="overflow-hidden rounded-md border border-border bg-surface">
             <Row to="/profile/settings" icon={<Settings size={16} />} label={t('设置')} desc={t('首页提醒 · 安全 · 数据 · 偏好')} />
           </section>
         </div>

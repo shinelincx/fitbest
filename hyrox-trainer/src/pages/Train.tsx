@@ -230,7 +230,7 @@ export default function Train({ userId }: { userId: string | null }) {
 
   // 暂停：停止器械计时（保留数据）
   async function pause() {
-    if (await stopDevice(phaseDeviceType)) setRunning(false)
+    if (await stopDevice(phaseDeviceType, true)) setRunning(false)
   }
 
   // 训练页内连接心率带：展开面板时按偏好自动暂停训练

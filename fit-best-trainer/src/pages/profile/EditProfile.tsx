@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { Camera } from 'lucide-react'
+import { Camera, ChevronRight } from 'lucide-react'
 import Avatar from '../../components/Avatar'
 import PageHeader from '../../components/PageHeader'
 import { useToast } from '../../components/Toast'
@@ -12,6 +12,24 @@ import { isNative } from '../../platform/runtime'
 
 const inputClass =
   'mt-1.5 min-h-11 w-full rounded-md border border-border bg-surface px-4 py-3 text-base outline-none placeholder:text-text-sub/70 focus:border-text'
+
+const profileRow = 'flex min-h-12 w-full items-center justify-between gap-3 text-start'
+const profileInputClass = 'min-h-11 min-w-0 flex-1 rounded-sm bg-transparent px-1 text-end text-base font-medium tabular-nums outline-none placeholder:font-normal placeholder:text-text-sub focus-visible:ring-2 focus-visible:ring-primary aria-invalid:ring-2 aria-invalid:ring-danger'
+
+function ProfileField({ label, value, children, invalid }: { label: string; value: string; children: ReactNode; invalid?: boolean }) {
+  const [editing, setEditing] = useState(false)
+  const editor = useRef<HTMLLabelElement>(null)
+  useEffect(() => { if (invalid) setEditing(true) }, [invalid])
+  useEffect(() => { if (editing) editor.current?.querySelector<HTMLElement>('input, select')?.focus() }, [editing])
+  return <div className="border-b border-border last:border-0">
+    {editing ? <label ref={editor} className={profileRow} onBlur={() => setEditing(false)}>
+      <span className="text-sm font-medium">{label}</span>{children}
+    </label> : <button type="button" className={profileRow} onClick={() => setEditing(true)}>
+      <span className="text-sm font-medium">{label}</span>
+      <span className="flex min-w-0 items-center gap-1.5 text-text-sub"><span className="truncate">{value || '—'}</span><ChevronRight size={15} aria-hidden="true" /></span>
+    </button>}
+  </div>
+}
 
 type FieldError = { message: string; field?: string }
 
@@ -176,58 +194,55 @@ function EditDetails({ user }: { user: Account }) {
   return (
     <ProfileForm title={t('编辑资料')} description={t('身体资料选填，用于完善个人档案。')} label={t('保存资料')}
       dirty={dirty} busy={busy || reading} error={error} onSubmit={save}>
-      <div className="flex flex-col items-center gap-2">
-        <Avatar user={{ ...user, avatar }} size={96} />
-        <div className="flex flex-wrap justify-center gap-2">
-          <button type="button" onClick={() => fileRef.current?.click()}
-            className="flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-[13px] text-text-sub">
-            <Camera size={14} /> {t('更换头像')}
+      <section className="px-1">
+        <div className="mb-3 flex items-center gap-4 py-2">
+          <button type="button" aria-label={t('更换头像')} onClick={() => fileRef.current?.click()}
+            className="relative rounded-full focus-visible:outline-primary">
+            <Avatar user={{ ...user, avatar }} size={88} />
+            <span className="absolute bottom-0 end-0 grid size-7 place-items-center rounded-full border-2 border-bg bg-text text-bg"><Camera size={14} /></span>
           </button>
-          {avatar && <button type="button" onClick={() => setAvatar('')} className="min-h-11 rounded-full border border-border px-3 text-[13px]">{t('移除头像')}</button>}
+          <span className="min-w-0 break-words font-display text-2xl font-bold">{nickname || user.nickname}</span>
+          <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
         </div>
-        <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
-      </div>
-      <label className="block">
-        <span className="text-[13px] text-text-sub">{t('昵称')}</span>
-        <input id="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={20}
-          autoComplete="nickname" placeholder={t('如 {{example}}', { example: 'Alex' })}
-          aria-invalid={error?.field === 'nickname'} aria-describedby={error?.field === 'nickname' ? 'profile-form-error' : undefined} className={inputClass} />
-      </label>
-      <label className="block">
-        <span className="text-[13px] text-text-sub">{t('性别')}</span>
-        <select value={gender} onChange={(event) => setGender(event.target.value as typeof gender)} className={inputClass}>
-          {genderOptions.map(({ value, label }) => <option key={value} value={value}>{t(label)}</option>)}
-        </select>
-      </label>
-      <label className="block">
-        <span className="text-[13px] text-text-sub">{t('完整生日（体测选填）')}</span>
-        <input id="birthDate" type="date" autoComplete="bday" value={birthDate} min="1900-01-01" max={today}
-          onChange={(event) => {
-            const date = event.target.value
-            setBirthDate(date)
-            if (date) setBody((previous) => ({ ...previous, birthYear: date.slice(0, 4) }))
-          }}
-          aria-invalid={error?.field === 'birthDate'}
-          aria-describedby={error?.field === 'birthDate' ? 'profile-form-error' : undefined}
-          className={inputClass} />
-      </label>
-      {bodyFields.map(({ id, label, min, max, integer, example }) => (
-        <label key={id} className="block">
-          <span className="text-[13px] text-text-sub">{t(label)}</span>
-          <input id={id} name={id} value={body[id]} onChange={(event) => {
-            const value = event.target.value
-            setBody({ ...body, [id]: value })
-            if (id === 'birthYear' && birthDate && value !== birthDate.slice(0, 4)) setBirthDate('')
-          }}
-            type={touchInput ? 'text' : 'number'} inputMode={integer ? 'numeric' : 'decimal'}
-            min={touchInput ? undefined : min} max={touchInput ? undefined : max}
-            step={touchInput ? undefined : integer ? 1 : 0.1}
-            autoComplete={id === 'birthYear' ? 'bday-year' : undefined}
-            placeholder={t('如 {{example}}', { example: example.toLocaleString(i18n.language, { useGrouping: false }) })}
-            className={inputClass}
-            aria-invalid={error?.field === id} aria-describedby={error?.field === id ? 'profile-form-error' : undefined} />
-        </label>
-      ))}
+        <ProfileField label={t('昵称')} value={nickname} invalid={error?.field === 'nickname'}>
+          <input id="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={20}
+            autoComplete="nickname" placeholder={t('如 {{example}}', { example: 'Alex' })}
+            aria-invalid={error?.field === 'nickname'} aria-describedby={error?.field === 'nickname' ? 'profile-form-error' : undefined} className={profileInputClass} />
+        </ProfileField>
+
+        <ProfileField label={t('性别')} value={gender ? t(genderOptions.find(option => option.value === gender)!.label) : ''}>
+          <select value={gender} onChange={(event) => setGender(event.target.value as typeof gender)} className={profileInputClass}>
+            {genderOptions.map(({ value, label }) => <option key={value} value={value}>{t(label)}</option>)}
+          </select>
+        </ProfileField>
+        <ProfileField label={t('完整生日（体测选填）')} value={birthDate} invalid={error?.field === 'birthDate'}>
+          <input id="birthDate" type="date" autoComplete="bday" value={birthDate} min="1900-01-01" max={today}
+            onChange={(event) => {
+              const date = event.target.value
+              setBirthDate(date)
+              if (date) setBody((previous) => ({ ...previous, birthYear: date.slice(0, 4) }))
+            }}
+            aria-invalid={error?.field === 'birthDate'}
+            aria-describedby={error?.field === 'birthDate' ? 'profile-form-error' : undefined}
+            className={profileInputClass} />
+        </ProfileField>
+        {bodyFields.map(({ id, label, min, max, integer, example }) => (
+          <ProfileField key={id} label={t(label)} value={body[id]} invalid={error?.field === id}>
+            <input id={id} name={id} value={body[id]} onChange={(event) => {
+              const value = event.target.value
+              setBody({ ...body, [id]: value })
+              if (id === 'birthYear' && birthDate && value !== birthDate.slice(0, 4)) setBirthDate('')
+            }}
+              type={touchInput ? 'text' : 'number'} inputMode={integer ? 'numeric' : 'decimal'}
+              min={touchInput ? undefined : min} max={touchInput ? undefined : max}
+              step={touchInput ? undefined : integer ? 1 : 0.1}
+              autoComplete={id === 'birthYear' ? 'bday-year' : undefined}
+              placeholder={t('如 {{example}}', { example: example.toLocaleString(i18n.language, { useGrouping: false }) })}
+              className={profileInputClass}
+              aria-invalid={error?.field === id} aria-describedby={error?.field === id ? 'profile-form-error' : undefined} />
+          </ProfileField>
+        ))}
+      </section>
     </ProfileForm>
   )
 }

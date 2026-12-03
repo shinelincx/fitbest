@@ -59,7 +59,7 @@ export default function StoreLockers() {
         if (!controller.signal.aborted) setData(detail)
       } else {
         setData(undefined)
-        if (result.length > 0) setParams({ gym: result[0].id }, { replace: true })
+        if (!selected && result.length > 0) setParams({ gym: result[0].id }, { replace: true })
       }
     }).catch((err: Error) => {
       if (!controller.signal.aborted) setError(err.message)
@@ -127,6 +127,7 @@ export default function StoreLockers() {
     }
   }
 
+  const free = selectedData?.boxes.filter(box => box.state === 'available').length ?? 0
   return <>
     <PageHeader title={t('门店储物柜')} />
     <div className="mx-auto max-w-xl space-y-4 px-4 pb-8">
@@ -140,6 +141,7 @@ export default function StoreLockers() {
               setRetry(undefined)
               setParams({ gym: event.target.value })
             }}>
+            {selected && !gyms.some(gym => gym.id === selected) && <option value={selected}>{t('预约门店')}</option>}
             {gyms.map(gym => <option key={gym.id} value={gym.id}>{gym.name}</option>)}
           </select>
         </label>
@@ -155,6 +157,7 @@ export default function StoreLockers() {
         <p>{t('当前没有可用储物服务的预约，也没有正在使用的箱格。')}</p>
         <Link className={button} to="/profile/store-reservations">{t('查看门店预约')}</Link>
       </div>}
+      {selected && !loading && !error && !selectedData && gyms.length > 0 && <p className={card}>{t('该门店当前暂无可用储物服务。')}</p>}
       {own && <section className={card} aria-label={t('我的箱格')}>
         <h2 className="font-semibold">{t('我的箱格')} · {own.cabinet} {own.lockNo}</h2>
         <p>{own.lastResult ? t(openLabel[own.lastResult] || '已登记现场处置') : t('使用中')}</p>
@@ -176,7 +179,8 @@ export default function StoreLockers() {
           ? <a className="underline" href={'tel:' + own.contact.replace(/[ ()-]/g, '')}>{own.contact}</a> : own.contact}</p>
       </section>}
       {selectedData && <section className={card} aria-label={t('箱格状态')}>
-        <h2 className="font-semibold">{t('箱格状态')}</h2>
+        <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('箱格状态')}</h2>
+          <span className="rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-800">{free ? t('空闲') + ' · ' + free : selectedData.boxes.length && selectedData.boxes.every(box => box.state === 'occupied' || box.state === 'mine') ? t('已满') : t('暂无可选箱格')}</span></div>
         {!selectedData.canStore && <p>{t('当前不在存物窗口内。已使用的箱格仍可取物。')}</p>}
         {selectedData.boxes.length === 0 && <p>{t('该门店暂无可用箱格。')}</p>}
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">

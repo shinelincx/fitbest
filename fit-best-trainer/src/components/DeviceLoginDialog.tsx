@@ -91,7 +91,7 @@ export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, o
         </p>
       ) : preview && !unavailable ? (
         <div className="mt-3 rounded-xl bg-surface p-4">
-          <p className="break-words text-sm font-semibold">{preview.deviceName || t('设备端应用')}</p>
+          <p className="break-words text-sm font-semibold">{preview.deviceName?.trim().replace(/\s*·\s*[a-f\d]{32}$/i, '').trim() || t('设备端应用')}</p>
         </div>
       ) : null}
       {busy && <p role="status" className="mt-3 text-sm text-text-sub">{t('正在处理…')}</p>}

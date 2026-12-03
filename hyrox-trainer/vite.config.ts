@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => {
   resolve: { dedupe: ['react', 'react-dom'] },
   server: {
     fs: {
-      allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../race-trainer-shared', import.meta.url))],
+      allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../race-trainer-shared', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/platform/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/api/machineNavigationRules.ts', import.meta.url))],
     },
   },
   plugins: [

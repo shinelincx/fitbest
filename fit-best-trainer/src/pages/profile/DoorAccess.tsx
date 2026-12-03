@@ -1,5 +1,5 @@
 import { useNativeBack } from '../../platform/NativeRuntime'
-import { X, CircleAlert, Trash2, Camera, CreditCard, ScanFace, ClipboardList, ChevronRight, RefreshCw } from 'lucide-react'
+import { X, Trash2, Camera, CreditCard, ScanFace, ClipboardList, ChevronRight, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -34,7 +34,7 @@ const heading = 'flex items-center gap-2 font-display text-base font-bold'
 const menu = [
   { path: 'card', title: '门禁卡', icon: CreditCard },
   { path: 'face', title: '人脸通行', icon: ScanFace },
-  { path: 'status', title: '申请与通行状态', icon: ClipboardList },
+  { path: 'status', title: '通行记录', icon: ClipboardList },
 ] as const
 
 export default function DoorAccess() {
@@ -47,8 +47,8 @@ export default function DoorAccess() {
   }
   if (!isCloudAccount()) return <Navigate replace to="/login" state={{ returnTo: '/profile/door-access' }} />
   return <main className="mx-auto max-w-xl px-5 pt-5 pb-6">
-    <PageHeader title="门店门禁" />
-    <nav aria-label={t('门店门禁')} className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+    <PageHeader title="门禁信息" />
+    <nav aria-label={t('门禁信息')} className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
       {menu.map(({ path, title, icon: Icon }) => <Link key={path} to={{ pathname: path, search: query.toString() }} className="flex min-h-14 items-center gap-3 px-4 py-3 active:bg-surface-2">
         <Icon size={18} className="text-primary" aria-hidden="true" />
         <span className="flex-1 text-sm font-semibold">{t(title)}</span>
@@ -89,7 +89,6 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
   const [mirrorPreview, setMirrorPreview] = useState(true)
   const [frameRatio, setFrameRatio] = useState(7 / 8)
   const [cameraReady, setCameraReady] = useState(false)
-  const infoDialog = useRef<HTMLDialogElement>(null)
   const deleteDialog = useRef<HTMLDialogElement>(null)
   const mounted = useRef(false)
   const video = useRef<HTMLVideoElement>(null)
@@ -109,15 +108,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
     return () => controller.abort()
   }, [currentFaceId, item.path, userId])
 
-  const canCapture = item.path === 'face' && snapshot?.phoneReady
-  useEffect(() => {
-    const dialog = infoDialog.current
-    if (!canCapture || !dialog || !userId) return
-    const key = 'fitbest:face-info-seen:' + userId
-    try { if (localStorage.getItem(key)) return } catch { /* Storage is optional. */ }
-    if (!dialog.open) dialog.showModal()
-    try { localStorage.setItem(key, '1') } catch { /* Manual help remains available. */ }
-  }, [canCapture, userId])
+
   const reload = useCallback(async (signal?: AbortSignal) => {
     if (!userId || !isCloudAccount()) return
     const data = await request<Snapshot>('/me/door-access' + (reservationGym ? '?gymId=' + encodeURIComponent(reservationGym) : ''), { userId, signal })
@@ -261,7 +252,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
         <section className={panel} aria-labelledby="door-card-heading">
           <h2 id="door-card-heading" className={heading}><CreditCard size={18} aria-hidden="true" className="text-primary" />{t('门禁卡')}</h2>
           {cardHints.length > 0
-            ? <ul className="space-y-2">{cardHints.map(card => <li className="font-mono" key={card}>{card}</li>)}</ul>
+            ? <ul className="space-y-2">{cardHints.map(card => <li className="text-right font-mono tabular-nums" key={card}>{card}</li>)}</ul>
             : <p className="text-sm text-text-sub">{t('请联系门店工作人员录入并关联门禁卡。')}</p>}
         </section>
       </>}
@@ -296,24 +287,18 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
                 <img src={savedUrl} alt={t('当前人脸认证照片')} className="h-14 w-12 rounded-md object-cover" />
                 <span>{t('保存后将替换并删除当前照片。')}</span>
               </div>}
-              <div className="flex items-center gap-2">
-                <label className="flex flex-1 items-start gap-2 text-[0.9375rem] leading-6">
-                  <input type="checkbox" className="mt-1 size-4 shrink-0 accent-primary" checked={consent} disabled={Boolean(stream) || checking || busy}
-                    onChange={event => { setConsent(event.target.checked); setCandidate(undefined) }} />
-                  {t('同意将人脸照片用于门禁并传输给海康互联')}
+              <section aria-labelledby="face-info-heading" className="space-y-2">
+                <h2 id="face-info-heading" className="text-sm font-semibold">{t('人脸照片使用说明')}</h2>
+                <p id="face-info-description" className="text-[13px] leading-5 text-text-sub">{t('照片用于门禁通行，并会传输至海康互联以同步到门禁设备。保存后，原图将保存在私有存储中，直到你删除或替换。你也可以选择使用门禁卡。')}</p>
+                <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+                  <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={consent} disabled={Boolean(stream) || checking || busy} aria-describedby="face-info-description"
+                    onChange={event => setConsent(event.target.checked)} />
+                  {t('我已阅读并同意上述人脸照片使用说明')}
                 </label>
-                <button type="button" aria-label={t('人脸照片使用说明')} className="grid size-11 shrink-0 place-items-center text-text-sub" onClick={() => infoDialog.current?.showModal()}>
-                  <CircleAlert size={18} aria-hidden="true" />
-                </button>
-              </div>
-              <dialog ref={infoDialog} aria-labelledby="face-info-heading" className="fixed inset-0 m-auto w-[calc(100%-2.5rem)] max-w-sm rounded-xl border border-border bg-surface p-5 text-text backdrop:bg-black/50">
-                <h2 id="face-info-heading" className="font-display text-lg font-bold">{t('人脸照片使用说明')}</h2>
-                <p className="my-4 text-sm leading-6 text-text-sub">{t('照片仅用于门禁和海康互联设备下发。保存后的原图保存在私有 OSS，直到你主动删除或替换。你也可以只使用门禁卡。')}</p>
-                <button type="button" className={facePrimaryButton + ' w-full'} onClick={() => infoDialog.current?.close()}>{t('知道了')}</button>
-              </dialog>
+              </section>
               {checkedPhoto && <button className={facePrimaryButton + ' w-full'} disabled={busy || !consent} onClick={submitFace}>{t(currentFaceId ? '替换并删除旧照片' : '保存人脸照片')}</button>}
               <button className={(checkedPhoto ? faceSecondaryButton : facePrimaryButton) + ' flex w-full items-center justify-center gap-2'} onClick={() => void startCamera()} disabled={!consent || busy || cameraBusy || checking}>
-                <Camera size={18} aria-hidden="true" />{t(checkedPhoto || error ? '重新拍摄' : currentFaceId ? '拍摄新照片' : '打开相机')}
+                <Camera size={18} aria-hidden="true" />{t(checkedPhoto || currentFaceId ? '重新拍摄照片' : error ? '重新拍摄' : '打开相机')}
               </button>
             </div>
         </section>
@@ -339,7 +324,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
       </>}
       {item.path === 'status' && snapshot && <section className={panel} aria-label={t('申请记录')}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className={heading}><ClipboardList size={18} aria-hidden="true" className="text-primary" />{t('申请与通行状态')}</h2>
+          <h2 className={heading}><ClipboardList size={18} aria-hidden="true" className="text-primary" />{t('通行记录')}</h2>
           <button className="inline-flex min-h-11 items-center gap-1 px-2 text-sm font-medium text-text-sub disabled:opacity-50" disabled={busy} onClick={() => void action(() => Promise.resolve())}><RefreshCw size={14} aria-hidden="true" />{t('刷新')}</button>
         </div>
         {!requests.length && !snapshot.grants.length && <p className="rounded-md bg-surface-2 py-5 text-center text-sm text-text-sub">{t('暂无申请')}</p>}
