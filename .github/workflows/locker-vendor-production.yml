@@ -6,7 +6,14 @@ on:
         description: Production SH002 release phase
         required: true
         type: choice
-        options: [prepare, bind, verify, inspect]
+        options: [prepare, bind, verify, inspect, test-lock-1]
+      action:
+        description: One approved SH002 lock 1 acceptance action
+        type: choice
+        options: [open, lock, unlock]
+      deadline:
+        description: Unix deadline for the on-site test
+        type: string
 
 permissions:
   contents: read
@@ -26,6 +33,8 @@ jobs:
       DEPLOY_COMPOSE_PROJECT: ${{ vars.DEPLOY_COMPOSE_PROJECT }}
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
       DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      TEST_ACTION: ${{ inputs.action }}
+      TEST_DEADLINE: ${{ inputs.deadline }}
       PHASE: ${{ inputs.phase }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,6 +59,11 @@ jobs:
           case "$PHASE" in
             inspect)
               ssh "${args[@]}" -p "$port" "$target" 'python3 -' < fitbest-server/deploy/inspect-sh002-locker.py
+              exit
+              ;;
+            test-lock-1)
+              [[ $TEST_ACTION =~ ^(open|lock|unlock)$ && $TEST_DEADLINE =~ ^[0-9]{10}$ ]]
+              ssh "${args[@]}" -p "$port" "$target" "python3 - '$TEST_ACTION' '$TEST_DEADLINE'" < fitbest-server/deploy/test-sh002-control.py
               exit
               ;;
             prepare) script=fitbest-server/deploy/install-locker-vendor-tls.sh ;;
