@@ -148,6 +148,13 @@ class DoorAccessSync {
                 finish(id, true, face, card);
                 return;
             }
+            if (!allowed && group == null
+                && Objects.equals(grant.get("issued_revision"), grant.get("revision"))
+                && !proof(rows, 5, 2) && rows.stream().noneMatch(row -> row.status() == 3)
+                && confirmedReservationRemoval(site, person, grant, member)) {
+                finish(id, false, null, null);
+                return;
+            }
             poll(id, grant, member, face, card, rows, withinWindow);
             return;
         }
@@ -216,8 +223,7 @@ class DoorAccessSync {
                 db.update("UPDATE door_access_grants SET remote_group=NULL WHERE id=?", id);
             }
             if (group == null && confirmed(grant, false, null, null) && grant.get("attempted_at") == null
-                && !credentialRemovalPending(access.first("SELECT face_id,card_id,remote_face_id,remote_card_id "
-                    + "FROM door_access_members WHERE org_id=? AND user_id=?", org, user))) {
+                && !credentialRemovalPending(memberCredentials(org, user))) {
                 finish(id, false, null, null);
                 return;
             }
@@ -226,6 +232,11 @@ class DoorAccessSync {
         try {
             batch = cloud.issue(site);
         } catch (DoorAccessCloud.Failure e) {
+            if (e.code == 120524 && !allowed && reservationId != null
+                && confirmedReservationRemoval(site, person, grant, memberCredentials(org, user))) {
+                finish(id, false, null, null);
+                return;
+            }
             if (e.code == 120524 && allowed && (reservationId == null
                 ? face != null && (card == null || card.equals(grant.get("effective_card_id")))
                     && recordedFaceInstalled(site, person, member, face)
@@ -376,6 +387,26 @@ class DoorAccessSync {
         Object time = grant.get("attempted_at");
         Instant attempted = time instanceof OffsetDateTime offset ? offset.toInstant() : ((Timestamp) time).toInstant();
         return attempted.isAfter(Instant.now().minusSeconds(180));
+    }
+
+    private boolean confirmedReservationRemoval(DoorAccessCloud.Site site, String person, Map<String, Object> grant,
+                                                 Map<String, Object> member) {
+        String plan = (String) grant.get("reservation_plan_id");
+        if (grant.get("reservation_id") == null || plan == null || credentialRemovalPending(member)
+            || (grant.get("effective_face_id") != null && member.get("face_id") == null)
+            || (grant.get("effective_card_id") != null && member.get("card_id") == null)) return false;
+        try {
+            return cloud.reservationPlanRemoved(site, person, plan);
+        } catch (DoorAccessCloud.Failure | IllegalStateException e) {
+            return false;
+        }
+    }
+
+    private Map<String, Object> memberCredentials(UUID org, UUID user) {
+        return access.first("""
+            SELECT face_id,card_id,remote_face_id,remote_card_id
+            FROM door_access_members WHERE org_id=? AND user_id=?
+            """, org, user);
     }
 
     private static boolean credentialRemovalPending(Map<String, Object> member) {

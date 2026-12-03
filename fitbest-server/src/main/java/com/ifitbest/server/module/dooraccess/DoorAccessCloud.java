@@ -516,26 +516,47 @@ class DoorAccessCloud {
     }
 
     JsonNode installedReservationPermission(Site site, String person, String planId) {
+        var match = verifiedReservationDoor(site, person);
+        return match != null && hasPlan(match.plans(), planId) ? match.person() : null;
+    }
+
+    boolean reservationPlanRemoved(Site site, String person, String planId) {
+        var match = verifiedReservationDoor(site, person);
+        if (match == null || match.plans().isEmpty() || hasPlan(match.plans(), planId)) return false;
+        for (var remaining : match.plans()) {
+            if (!remaining.asText().matches("[1-9][0-9]{0,19}")) return false;
+        }
+        return true;
+    }
+
+    private record VerifiedReservationDoor(JsonNode person, JsonNode plans) {}
+
+    private VerifiedReservationDoor verifiedReservationDoor(Site site, String person) {
+        if (person == null) return null;
         String target = permissionTarget(site);
         if (target.equals(site.deviceSerial())) return null;
-        JsonNode installed = null;
+        VerifiedReservationDoor confirmed = null;
         for (var row : personPermissions(site, person, target)) {
             if (!isDevicePerson(row, site, person, target)) continue;
             for (var door : row.path("doorVOList")) {
-                if (!target.equals(door.path("resourceSerial").asText()) || door.path("infoStatus").asInt() != 2
+                if (!target.equals(door.path("resourceSerial").asText())) continue;
+                var plans = door.path("timePlanIds");
+                if (confirmed != null || door.path("infoStatus").asInt() != 2
                     || !door.path("isValid").asBoolean() || !door.path("isSupport").asBoolean()
                     || !door.path("isSending").isBoolean() || door.path("isSending").asBoolean()
-                    || !door.path("waitIssue").isBoolean() || door.path("waitIssue").asBoolean()) continue;
-                var plans = door.path("timePlanIds");
-                if (!plans.isArray()) continue;
-                for (var plan : plans) {
-                    if (!planId.equals(plan.asText())) continue;
-                    if (installed != null) return null;
-                    installed = row;
-                }
+                    || !door.path("waitIssue").isBoolean() || door.path("waitIssue").asBoolean()
+                    || !plans.isArray()) return null;
+                confirmed = new VerifiedReservationDoor(row, plans);
             }
         }
-        return installed;
+        return confirmed;
+    }
+
+    private static boolean hasPlan(JsonNode plans, String expected) {
+        for (var plan : plans) {
+            if (expected.equals(plan.asText())) return true;
+        }
+        return false;
     }
 
     private List<JsonNode> personPermissions(Site site, String person, String target) {

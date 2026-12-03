@@ -376,7 +376,12 @@ class DoorAccessPostgresTest {
 
             db.update("UPDATE door_access_grants SET expires_at=now()-interval '1 second' WHERE reservation_id=?", UUID.fromString(id));
             FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
-                "dataType", 5, "operateType", 2, "sendStatus", 1)));
+                "dataType", 2, "operateType", 2, "sendStatus", 2)));
+            step(user);
+            step(user);
+            assertThat(state(user)).isEqualTo("revoking");
+
+            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 736, "000735"));
             step(user);
             step(user);
             assertThat(state(user)).isEqualTo("revoked");
