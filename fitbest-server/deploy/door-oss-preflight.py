@@ -37,6 +37,30 @@ os.environ["OSS_ACCESS_KEY_SECRET"] = setting("ACCESS_KEY_SECRET")
 auth = oss2.ProviderAuthV4(EnvironmentVariableCredentialsProvider())
 bucket = oss2.Bucket(auth, endpoint, candidate_bucket, region=setting("REGION"),
                      is_cname=(setting("CNAME").lower() == "true"), connect_timeout=8)
+def policy_check():
+    report = {}
+    try:
+        rules = bucket.get_bucket_lifecycle().rule_list
+    except oss2.exceptions.NoSuchLifecycle:
+        rules = []
+    except oss2.exceptions.OssError as error:
+        report["faces_lifecycle_status"] = "read_unavailable_" + str(error.status)
+    if "faces_lifecycle_status" not in report:
+        applicable = [
+            rule for rule in rules
+            if rule.status == "Enabled"
+            and (rule.prefix.startswith("faces/") or "faces/".startswith(rule.prefix))
+        ]
+        report["faces_lifecycle_status"] = "applicable_rules" if applicable else "no_applicable_rule"
+    try:
+        version = bucket.get_bucket_versioning().status
+        report["bucket_versioning"] = version if version in {"Enabled", "Suspended"} else "Off"
+    except oss2.exceptions.OssError as error:
+        report["bucket_versioning"] = "read_unavailable_" + str(error.status)
+    print(json.dumps(report))
+
+
+policy_check()
 key = "faces/" + str(uuid.uuid4())
 payload = b"Fitbest deployment test, no user data"
 
