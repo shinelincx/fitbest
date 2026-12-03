@@ -832,6 +832,43 @@ def verify_issue17(project):
     print(json.dumps(evidence, ensure_ascii=False))
 
 
+def issue17_member_credentials(project, pilot_account, public_key_der):
+    import base64
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    postgres = container(project, "postgres")
+    sql = """
+        BEGIN READ ONLY;
+        SELECT json_build_object('phone',i.identifier,'card',c.card_no)
+        FROM users u JOIN user_identities i ON i.user_id=u.id AND i.type='phone' AND i.verified_at IS NOT NULL
+        JOIN door_access_members m ON m.user_id=u.id
+        JOIN gyms s ON s.org_id=m.org_id AND s.name='厦门' AND s.status='active'
+        JOIN door_access_devices d ON d.gym_id=s.id AND d.org_id=s.org_id
+            AND d.name='厦门运动馆' AND d.enabled AND d.managed
+        JOIN door_access_requests f ON f.id=m.face_id AND f.user_id=u.id AND f.state='approved' AND f.oss_key LIKE 'faces/%'
+        JOIN door_access_requests c ON c.id=m.card_id AND c.user_id=u.id AND c.org_id=s.org_id
+            AND c.kind='card' AND c.state='approved' AND c.card_no IS NOT NULL
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active'
+            AND EXISTS(SELECT 1 FROM store_reservations b JOIN audit_logs a ON a.target_id=b.id::text
+                AND a.gym_id=b.gym_id AND a.action='reservation.issue17.pilot'
+                WHERE b.user_id=u.id AND b.device_id=d.id AND b.entered_at IS NOT NULL
+                    AND b.created_at>now()-interval '90 minutes')
+            AND NOT EXISTS(SELECT 1 FROM door_member_profiles p WHERE p.user_id=u.id AND p.org_id=s.org_id);
+        ROLLBACK;
+    """
+    rows = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "issue17-member", pilot_account, input=sql.encode()).decode().splitlines()
+    if len(rows) != 1:
+        raise RuntimeError("One approved test account with one verified phone and existing card is required")
+    with TemporaryDirectory() as directory:
+        key = Path(directory) / "public.der"
+        key.write_bytes(base64.b64decode(public_key_der, validate=True))
+        encrypted = output("openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", str(key), "-keyform", "DER",
+            "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256", input=rows[0].encode())
+    print("issue17_member_envelope=" + base64.b64encode(encrypted).decode())
+
 def issue17_retry_expiry(project, pilot_account):
     server = container(project, "fitbest-server")
     revision = output("docker", "inspect", "--format",
@@ -1823,6 +1860,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "issue17_member_credentials":
+        issue17_member_credentials(sys.argv[3], sys.argv[4], sys.argv[5])
     elif operation == "issue17_retry_expiry":
         issue17_retry_expiry(sys.argv[3], sys.argv[4])
     elif operation == "issue17_short_pilot":
