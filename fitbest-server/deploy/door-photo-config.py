@@ -1007,6 +1007,9 @@ def issue17_pilot_status(project, pilot_account):
                 'face_state',g.face_state, 'card_state',g.card_state, 'allowed',g.allowed,
                 'group_present',g.remote_group IS NOT NULL,
                 'time_plan_written',g.reservation_plan_id IS NOT NULL,
+                'effective_access',g.effective_allowed,
+                'plan_registered',EXISTS(SELECT 1 FROM store_reservation_vendor_plans p
+                    WHERE p.org_id=t.org_id AND p.plan_id=g.reservation_plan_id),
                 'cloud_current_face_registered',EXISTS(SELECT 1 FROM door_access_members m JOIN face f ON m.remote_face_id=f.id
                     WHERE m.user_id=t.user_id AND m.org_id=t.org_id AND m.remote_face_key IS NOT NULL AND f.state='approved'),
                 'cloud_card_registered',EXISTS(SELECT 1 FROM door_access_members m
