@@ -326,12 +326,24 @@ class DoorAccessPostgresTest {
             var portrait = new ByteArrayOutputStream();
             ImageIO.write(new BufferedImage(140, 140, BufferedImage.TYPE_INT_RGB), "png", portrait);
             String newFace = receipt(submit(token, "face", null, portrait.toByteArray(), true));
+            UUID faceId = UUID.fromString(newFace);
+            doReturn(portrait.toByteArray()).when(objects).read(DoorAccessPhotoObjects.PREFIX + faceId);
+            db.update("""
+                UPDATE door_access_requests SET created_at=now()-interval '8 days',
+                    reviewed_at=now()-interval '8 days',consent_at=now()-interval '8 days'
+                WHERE id=?
+                """, faceId);
+            sync.purgePhotos();
             FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
                     "dataType", 1, "operateType", 1, "sendStatus", 2)));
             step(user);
             step(user);
-            assertThat(FAKE.credentials.values()).anySatisfy(record ->
-                assertThat(record.get("content").toString()).contains(newFace));
+            String newPhotoUrl = FAKE.credentials.values().stream().map(record -> record.get("content").toString())
+                .filter(content -> content.contains(newFace)).findFirst().orElseThrow();
+            URI newPhotoUri = URI.create(newPhotoUrl);
+            var download = http.getForEntity(newPhotoUri.getPath() + "?" + newPhotoUri.getRawQuery(), byte[].class);
+            assertThat(download.getStatusCode().value()).isEqualTo(200);
+            assertThat(download.getHeaders().getContentType()).isEqualTo(MediaType.IMAGE_JPEG);
             events.monitor();
             events.monitor();
             assertThat(call(HttpMethod.GET, "/api/v1/me/notifications", token, null).getBody())
@@ -671,7 +683,35 @@ class DoorAccessPostgresTest {
             assertThat(grant.getStatusCode().value()).as("按设备授权的响应体 %s", grant.getBody()).isEqualTo(200);
             assertThat(db.queryForList("SELECT device_id FROM door_access_grants WHERE user_id=?", UUID.class, secondUser))
                 .containsExactly(UUID.fromString(device));
+            UUID pilot = db.queryForObject("SELECT id FROM door_access_devices WHERE serial='PILOT-TEST' AND gym_id=?", UUID.class, GYM);
+            var batch = call(HttpMethod.POST, "/api/v1/admin/door-access/grants", platform, Map.of(
+                "userId", secondUser, "deviceIds", List.of(pilot, UUID.fromString(device)), "cardId", card));
+            assertThat(batch.getStatusCode().value()).as("批量授权响应 %s", batch.getBody()).isEqualTo(200);
+            UUID first = db.queryForObject("SELECT id FROM door_access_grants WHERE user_id=? AND device_id=?",
+                UUID.class, secondUser, pilot);
+            UUID second = db.queryForObject("SELECT id FROM door_access_grants WHERE user_id=? AND device_id=?",
+                UUID.class, secondUser, UUID.fromString(device));
+            db.update("UPDATE door_access_members SET remote_person='PERSON-BATCH-TEST',remote_team='TEAM-TEST' WHERE user_id=?", secondUser);
+            FAKE.offlineSerial.set("SECOND-TEST");
+            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-BATCH-TEST", "deviceSerial", "PILOT-TEST",
+                "dataType", 2, "operateType", 1, "sendStatus", 1)));
+            stepTarget(secondUser, first);
+            stepTarget(secondUser, first);
+            stepTarget(secondUser, second);
+            assertThat(db.queryForMap("SELECT state,card_state FROM door_access_grants WHERE id=?", first))
+                .containsEntry("state", "active").containsEntry("card_state", "active");
+            assertThat(db.queryForMap("SELECT state,failure FROM door_access_grants WHERE id=?", second))
+                .containsEntry("state", "failed").containsEntry("failure", "海康接口错误 160101");
+
+            FAKE.offlineSerial.set(null);
+            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-BATCH-TEST", "deviceSerial", "SECOND-TEST",
+                "dataType", 2, "operateType", 1, "sendStatus", 1)));
+            stepTarget(secondUser, second);
+            stepTarget(secondUser, second);
+            assertThat(db.queryForMap("SELECT state,card_state FROM door_access_grants WHERE id=?", second))
+                .containsEntry("state", "active").containsEntry("card_state", "active");
         } finally {
+            FAKE.offlineSerial.set(null);
             db.update("DELETE FROM door_access_grants WHERE user_id=?", secondUser);
             db.update("DELETE FROM door_access_card_claims WHERE user_id=?", secondUser);
             db.update("DELETE FROM door_access_members WHERE user_id=?", secondUser);
@@ -707,6 +747,14 @@ class DoorAccessPostgresTest {
 
     private void step(UUID user) {
         db.update("UPDATE door_access_grants SET next_attempt=now() WHERE user_id=?", user);
+        sync.sync();
+    }
+
+    private void stepTarget(UUID user, UUID grant) {
+        db.update("""
+            UPDATE door_access_grants SET next_attempt=CASE WHEN id=? THEN now() ELSE now()+interval '1 hour' END
+            WHERE user_id=?
+            """, grant, user);
         sync.sync();
     }
 
@@ -776,6 +824,7 @@ class DoorAccessPostgresTest {
         final AtomicReference<String> installedFaceUrl = new AtomicReference<>();
         final List<JsonNode> issues = new ArrayList<>();
         final AtomicBoolean offline = new AtomicBoolean();
+        final AtomicReference<String> offlineSerial = new AtomicReference<>();
         final AtomicReference<List<Map<String, Object>>> rows = new AtomicReference<>(List.of());
         final AtomicReference<JsonNode> control = new AtomicReference<>();
         final AtomicReference<JsonNode> holiday = new AtomicReference<>();
@@ -905,7 +954,9 @@ class DoorAccessPostgresTest {
                 }
                 default -> "unexpected";
             };
-            int code = data.equals("unexpected") ? 400014 : path.endsWith("/manualIssue") && offline.get() ? 160101 : 0;
+            boolean targetOffline = path.endsWith("/manualIssue")
+                && (offline.get() || body.path("deviceSerials").get(0).asText().equals(offlineSerial.get()));
+            int code = data.equals("unexpected") ? 400014 : targetOffline ? 160101 : 0;
             if (path.endsWith("/manualIssue") && noPendingIssue.get()) code = 120524;
             if (path.equals("/issue/v1/authorityConfig/page") && !clearQuery.startsWith("appNo=" + APP_NO + "&")) code = 400014;
             if (path.equals("/time/v1/plan/add")) {
