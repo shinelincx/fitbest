@@ -47,3 +47,10 @@
 ## 2026-12-03 · 生产发布授权
 
 用户回复「请推送并部署验收」。发布前确认远端主线可快进推送、生产自动部署已启用，已有 V33，App 版本发布使用下一号 V34。采用仓库主线流水线发布服务和 Web，生产验收从无生效版本的状态开始。 [构建与部署流程](../../../.github/workflows/ci-cd.yml)
+
+## 2026-12-03 · 生产发布与验收
+
+- 功能提交 `5df8b8c9a1a36f574900472debb1803f6fa1468d` 已推送主线。首轮 CI 的发布接口集成测试通过，门禁照片异步清理断言失败，生产未切换。包含该功能的更新主线 `d68f390d409b7ac56d2678daf0d600517319a1a9` 已排队并执行完整流程，取消旧提交的重跑，避免先后部署覆盖新主线。 [首轮流水线](https://github.com/shinelincx/fitbest/actions/runs/47092308974) · [成功流水线](https://github.com/shinelincx/fitbest/actions/runs/47092764411)
+- 成功流水线的构建、测试、容器发布与生产部署均通过。CI 确认应用 V34，服务端 121 项中 118 项通过、3 项跳过。生产镜像层有下载超时，经流水线原有步骤重试后完成。太平洋时间 03:33:08，发布脚本确认运行标签为 `sha-d68f390d409b7ac56d2678daf0d600517319a1a9`。 [测试任务](https://github.com/shinelincx/fitbest/actions/runs/47092764411/job/144207218695) · [部署任务](https://github.com/shinelincx/fitbest/actions/runs/47092764411/job/144211654262)
+- 切换后公网健康和就绪均为 `UP`，维护页面入口 HTTP 200。iOS 与 Android 的公开检查均为 HTTP 204 且有 `no-store`，表明部署后的查询可读取 V34 新表。无效平台返回 400，匿名访问后台查询返回 401。本轮通过生产 API 查询验证功能，未直接读取生产 Flyway 历史表。 [公网健康](https://cloud.thinkfiter.com/actuator/health) · [iOS 版本检查](https://cloud.thinkfiter.com/fit-best/api/v1/app-releases/latest?platform=ios) · [Android 版本检查](https://cloud.thinkfiter.com/fit-best/api/v1/app-releases/latest?platform=android)
+- 登录后的 Edge 页面确认「系统管理」分组下「App 版本发布」菜单可见，iOS、Android 各自的版本与配置区域完整显示，发布列表为空。生产验收未保存测试草稿或配置临时地址。正式分发地址和签名原生包端到端验收待实际渠道资料。 [生产维护页面](https://cloud.thinkfiter.com/fit-best/system/app-releases)
