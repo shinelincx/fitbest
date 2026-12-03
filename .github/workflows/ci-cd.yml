@@ -5,7 +5,7 @@ on:
       operation:
         required: true
         type: choice
-        options: [prepare, verify, diagnose, vendor_contract, vendor_device, vendor_receipt, recheck_released_pilot, pilot_readiness, pilot_stage_rule, pilot_revoke_ordinary, pilot_create_booking, pilot_booking_status, pilot_plan_diagnosis, pilot_cancel_unready, pilot_plan_repair, pilot_plan_cleanup, pilot_resume_verified_group, pilot_hardware_receipt]
+        options: [prepare, verify, oss_preflight, diagnose, vendor_contract, vendor_device, vendor_receipt, recheck_released_pilot, pilot_readiness, pilot_stage_rule, pilot_revoke_ordinary, pilot_create_booking, pilot_booking_status, pilot_plan_diagnosis, pilot_cancel_unready, pilot_plan_repair, pilot_plan_cleanup, pilot_resume_verified_group, pilot_hardware_receipt]
       actions_key:
         type: string
       actions_key_id:
@@ -43,6 +43,14 @@ jobs:
           PILOT_ACCOUNT: ${{ secrets.FITBEST_TEMP_PILOT_ACCOUNT }}
         run: |
           set -euo pipefail
+          if [[ "$OPERATION" == oss_preflight ]]; then
+            work=$(mktemp -d)
+            trap 'rm -rf -- "$work"' EXIT
+            python3 -m venv "$work/venv"
+            "$work/venv/bin/pip" install --quiet --disable-pip-version-check oss2==2.19.1
+            "$work/venv/bin/python" fitbest-server/deploy/door-oss-preflight.py
+            exit
+          fi
           : "${DEPLOY_SSH_PRIVATE_KEY:?}" "${DEPLOY_SSH_KNOWN_HOSTS:?}" "${FITBEST_PRODUCTION_ENV:?}"
           deploy_port=${DEPLOY_PORT:-22}
           [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $deploy_port =~ ^[0-9]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ ]]
