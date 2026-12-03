@@ -23,8 +23,8 @@ with TemporaryDirectory() as temporary:
 direct_bucket = settings.get("FITBEST_DOOR_OSS_BUCKET")
 candidate_bucket = direct_bucket or settings.get("FITBEST_OSS_BUCKET")
 print(json.dumps({"door_bucket_configured": bool(direct_bucket), "candidate_bucket_configured": bool(candidate_bucket)}))
-if not candidate_bucket:
-    raise SystemExit("Configure a private production OSS bucket before deploying face storage")
+if candidate_bucket != "fitbest":
+    raise SystemExit("The effective bucket differs from the confirmed production bucket")
 
 def setting(suffix):
     return settings.get("FITBEST_DOOR_OSS_" + suffix, settings.get("FITBEST_OSS_" + suffix, ""))
@@ -37,7 +37,7 @@ os.environ["OSS_ACCESS_KEY_SECRET"] = setting("ACCESS_KEY_SECRET")
 auth = oss2.ProviderAuthV4(EnvironmentVariableCredentialsProvider())
 bucket = oss2.Bucket(auth, endpoint, candidate_bucket, region=setting("REGION"),
                      is_cname=(setting("CNAME").lower() == "true"), connect_timeout=8)
-key = "door-access/faces/" + str(uuid.uuid4())
+key = "faces/" + str(uuid.uuid4())
 payload = b"Fitbest deployment test, no user data"
 
 def action(name, run):
