@@ -158,6 +158,52 @@ class LockerPostgresTest {
     }
 
     @Test
+    void cabinetWithoutLockTelemetryAllowsOnlyApprovedSingleBoxMaintenance() {
+        lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,false));
+        clearInvocations(gateway);
+        when(gateway.vendorProtocol()).thenReturn(true);
+        when(gateway.deviceWritesEnabled()).thenReturn(true);
+        when(gateway.skipsLockTelemetry(device)).thenReturn(true);
+        var inventory=json.createObjectNode().put("code",0);
+        inventory.putArray("data").addObject().put("lockId",1).put("boxId","V1").put("state","F").putNull("useUserId");
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/box/list"),anyMap(),any(Instant.class))).thenReturn(inventory);
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/cabinet/get/state"),anyMap(),any(Instant.class)))
+            .thenReturn(json.createObjectNode().put("code",0).put("data","开启"));
+        assertThat(observations.refresh(cabinet,device)).isTrue();
+        verify(gateway,never()).request(eq(device),any(UUID.class),eq("GET"),eq("/lock/state"),anyMap(),any(Instant.class));
+        assertThat(db.queryForObject("SELECT lock_observed_at IS NULL AND unlocked IS NULL AND door_closed IS NULL "
+            + "FROM locker_compartments WHERE id=?",Boolean.class,box)).isTrue();
+
+        var commands=new LockerDeviceControls(db,transactions,gateway,photos,json,
+            device+":OPEN,"+device+":LOCK,"+device+":UNLOCK,"+device+":CLEAR",false);
+        assertThat(commands.actions(device)).extracting(LockerDeviceControls.ActionInfo::id)
+            .containsExactly("OPEN","LOCK","UNLOCK");
+        assertThatThrownBy(() -> commands.execute(actor,gym,cabinet,
+            new LockerDeviceControls.Input(UUID.randomUUID(),"CLEAR",List.of(1),null,"不在此柜机的验收范围"),null))
+            .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> commands.execute(actor,gym,cabinet,
+            new LockerDeviceControls.Input(UUID.randomUUID(),"OPEN",List.of(1,2),null,"多格测试"),null))
+            .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,true)))
+            .isInstanceOf(BizException.class).hasMessageContaining("仅支持后台");
+
+        when(gateway.requestPayload(eq(device),any(UUID.class),eq("POST"),anyString(),any(),any(Instant.class)))
+            .thenReturn(json.createObjectNode().put("code",0));
+        var expected=json.createObjectNode().put("type",0).put("startLock",1).put("endLock",1);
+        expected.putArray("boxList").add(1);
+        for (String action : List.of("OPEN","LOCK","UNLOCK")) {
+            if (action.equals("UNLOCK")) db.update("UPDATE locker_compartments SET vendor_state='L' WHERE id=?",box);
+            UUID id=UUID.randomUUID();
+            var input=new LockerDeviceControls.Input(id,action,List.of(1),null,"现场确认空置");
+            assertThat(commands.execute(actor,gym,cabinet,input,null).state()).isEqualTo("acknowledged");
+            assertThat(commands.execute(actor,gym,cabinet,input,null).state()).isEqualTo("acknowledged");
+            verify(gateway,times(1)).requestPayload(eq(device),eq(id),eq("POST"),eq("/box/"+action.toLowerCase(java.util.Locale.ROOT)),
+                eq(expected),any(Instant.class));
+        }
+        assertThat(commands.audit(gym)).hasSize(3);
+    }
+
+    @Test
     void deviceCommandTimeoutIsAuditedAndCannotBeReplayed() {
         lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,false));
         when(gateway.vendorProtocol()).thenReturn(true);

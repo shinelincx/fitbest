@@ -80,7 +80,7 @@ class LockerObservations {
 
     boolean refresh(UUID cabinet, String device) {
         var result = observe(cabinet, device);
-        return result.boxes() && result.locks();
+        return result.boxes() && (result.locks() || gateway.skipsLockTelemetry(device));
     }
 
     SyncResult sync(UUID cabinet, String device) {
@@ -92,7 +92,8 @@ class LockerObservations {
     private SyncResult observe(UUID cabinet, String device) {
         OffsetDateTime at = now();
         var boxReply = get(device, "/box/list", Map.of());
-        var lockReply = get(device, "/lock/state", Map.of());
+        boolean skipLockTelemetry = gateway.skipsLockTelemetry(device);
+        var lockReply = skipLockTelemetry ? new Read(null, null, null) : get(device, "/lock/state", Map.of());
         var stateReply = gateway.vendorProtocol() ? get(device, "/cabinet/get/state", Map.of()) : new Read(null, null, null);
         var boxes = byLock(boxReply.data());
         var locks = byLock(lockReply.data());
@@ -104,22 +105,26 @@ class LockerObservations {
                 UPDATE locker_cabinets SET last_poll_at=?,
                   last_seen_at=CASE WHEN ? THEN ? ELSE last_seen_at END,
                   inventory_at=CASE WHEN ? THEN ? ELSE inventory_at END,inventory_error=?,
-                  lock_state_at=CASE WHEN ? THEN ? ELSE lock_state_at END,lock_state_error=?,
+                  lock_state_at=CASE WHEN ? THEN NULL WHEN ? THEN ? ELSE lock_state_at END,lock_state_error=?,
                   device_state_at=CASE WHEN ? THEN ? ELSE device_state_at END,
                   device_state=CASE WHEN ? THEN ? ELSE device_state END,device_state_error=?
                 WHERE id=? AND device_key=? AND (last_poll_at IS NULL OR last_poll_at<?)
                 """, at, connected, at, boxes != null, at, missing(boxReply, boxes),
-                locks != null, at, missing(lockReply, locks), deviceState != null, at,
+                skipLockTelemetry, locks != null, at, skipLockTelemetry ? null : missing(lockReply, locks), deviceState != null, at,
                 deviceState != null, deviceState, stateReply.reply() == null && !gateway.vendorProtocol()
                     ? null : missing(stateReply, deviceState), cabinet, device, at);
             if (updated == 0) return;
-            if (boxes != null) storeBoxes(cabinet, boxes, at);
+            if (boxes != null) storeBoxes(cabinet, boxes, at, skipLockTelemetry);
+            if (skipLockTelemetry) db.update("""
+                UPDATE locker_compartments SET unlocked=NULL,door_closed=NULL,lock_observed_at=NULL
+                WHERE cabinet_id=? AND (unlocked IS NOT NULL OR door_closed IS NOT NULL OR lock_observed_at IS NOT NULL)
+                """,cabinet);
             if (locks != null) storeLocks(cabinet, locks, at);
         });
         return new SyncResult(connected, boxes != null, locks != null, deviceState != null, false);
     }
 
-    private void storeBoxes(UUID cabinet, Map<Integer, JsonNode> boxes, OffsetDateTime at) {
+    private void storeBoxes(UUID cabinet, Map<Integer, JsonNode> boxes, OffsetDateTime at, boolean skipLockTelemetry) {
         db.update("""
             UPDATE locker_compartments SET present=false,vendor_state=NULL,vendor_occupied=NULL
             WHERE cabinet_id=?
@@ -128,6 +133,7 @@ class LockerObservations {
             String state = field(box.path("state"), 40);
             JsonNode use = box.path("useUserId");
             Boolean occupied = use.isTextual() ? !use.asText().isBlank() : null;
+            if (skipLockTelemetry && use.isNull()) occupied = false;
             String vendorId = field(box.path("boxId"), 120);
             String name = field(box.path("boxName"), 120);
             if (gateway.vendorProtocol()) {

@@ -10,6 +10,7 @@ interface LockerGateway {
     boolean configured();
     default boolean vendorProtocol() { return false; }
     default boolean deviceWritesEnabled() { return !vendorProtocol(); }
+    default boolean skipsLockTelemetry(String device) { return false; }
 
     JsonNode request(String device, UUID requestId, String method, String path,
                      Map<String, Object> body, Instant expiresAt);

@@ -2,8 +2,12 @@
 set -euo pipefail
 
 path=$1 project=$2 phase=$3
+approved_controls=${4:-}
 [[ $path =~ ^/[a-zA-Z0-9_./-]+$ && $path != *..* && $path != / ]]
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && ( $phase == bind || $phase == verify ) ]]
+[[ -z $approved_controls || ( $phase == verify && $approved_controls =~ ^000000:(OPEN|LOCK|UNLOCK)(,000000:(OPEN|LOCK|UNLOCK)){0,2}$ ) ]]
+expected_writes=false
+if [[ -n $approved_controls ]]; then expected_writes=true; fi
 mapfile -t postgres < <(docker ps -q --filter "label=com.docker.compose.project=$project" \
   --filter label=com.docker.compose.service=postgres)
 mapfile -t api < <(docker ps -q --filter "label=com.docker.compose.project=$project" \
@@ -16,11 +20,12 @@ docker exec "${api[0]}" sh -c '
   case "$FITBEST_LOCKER_MQTT_URI" in ssl://*:28883) ;; *) exit 1;; esac &&
   test "$FITBEST_LOCKER_MQTT_USERNAME" = fitbest-sh002-monitor &&
   test -n "$FITBEST_LOCKER_MQTT_CA_BASE64" &&
+  test "$FITBEST_LOCKER_MQTT_NO_LOCK_STATE_DEVICES" = 000000 &&
   test "$FITBEST_LOCKER_MQTT_ALLOW_LOCAL_PLAINTEXT" = false &&
-  test "$FITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES" = false &&
-  test -z "$FITBEST_LOCKER_VERIFIED_DEVICE_ACTIONS"
-'
-printf 'Active application configuration verified in read-only vendor TLS mode.\n'
+  test "$FITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES" = "$1" &&
+  test "$FITBEST_LOCKER_VERIFIED_DEVICE_ACTIONS" = "$2"
+' sh "$expected_writes" "$approved_controls"
+printf 'Active application TLS with SH002 lock telemetry disabled. Approved controls: %s\n' "${approved_controls:-none}"
 pg() {
   docker exec -i "${postgres[0]}" sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' sh "$@"
 }
@@ -69,16 +74,17 @@ for _ in $(seq 1 26); do
   ready=$(pg -At <<'SQL'
 SELECT EXISTS (
   SELECT 1 FROM locker_cabinets c JOIN gyms g ON g.id=c.gym_id WHERE g.code='SH002'
-    AND c.device_key='000000' AND NOT c.enabled AND NOT c.verified
+    AND c.device_key='000000' AND c.free_state='0' AND NOT c.enabled AND NOT c.verified
     AND c.last_seen_at > clock_timestamp()-interval '45 seconds'
     AND c.device_state IS NOT NULL AND c.device_state_error IS NULL
     AND c.device_state_at > clock_timestamp()-interval '45 seconds'
     AND c.inventory_at > clock_timestamp()-interval '45 seconds' AND c.inventory_error IS NULL
+    AND c.lock_state_at IS NULL AND c.lock_state_error IS NULL
     AND (SELECT count(*) FROM locker_compartments WHERE cabinet_id=c.id AND present
-        AND observed_at=c.inventory_at AND vendor_box_id IS NOT NULL)=6
+        AND observed_at=c.inventory_at AND vendor_box_id IS NOT NULL AND lock_observed_at IS NULL
+        AND unlocked IS NULL AND door_closed IS NULL)=6
     AND c.records_at > clock_timestamp()-interval '3 minutes' AND c.records_error IS NULL
     AND EXISTS (SELECT 1 FROM locker_device_records WHERE cabinet_id=c.id)
-    AND NOT EXISTS (SELECT 1 FROM locker_device_operations WHERE cabinet_id=c.id)
 );
 SQL
 )

@@ -292,6 +292,7 @@ class StoreLockers {
                 c.lock_state_at,c.lock_state_error,c.records_at,c.records_error,coalesce(%s,false) online
             FROM locker_cabinets c WHERE c.gym_id=? ORDER BY c.name,c.id
             """.formatted(ONLINE),gym);
+        cabinets.forEach(cabinet -> cabinet.put("lockTelemetry", !gateway.skipsLockTelemetry(cabinet.get("device_key").toString())));
         var boxes = db.queryForList(BOXES + " ORDER BY c.name,c.id,b.lock_no",gym);
         var operations = db.queryForList("""
             SELECT o.id,o.use_id,o.kind,
@@ -440,7 +441,8 @@ class StoreLockers {
     }
 
     private boolean remoteOpenConfigured(String device) {
-        return remoteWritesConfigured() && (!gateway.vendorProtocol() || controls.openApproved(device));
+        return !gateway.skipsLockTelemetry(device) && remoteWritesConfigured()
+            && (!gateway.vendorProtocol() || controls.openApproved(device));
     }
 
     void mode(AdminPayload admin, UUID gym, UUID cabinet, CabinetMode mode) {
@@ -451,6 +453,9 @@ class StoreLockers {
         transaction.executeWithoutResult(status -> {
             lockGym(gym);
             var row = one("SELECT device_key FROM locker_cabinets WHERE id=? AND gym_id=?","柜机不存在",cabinet,gym);
+            if (mode.enabled() && gateway.skipsLockTelemetry((String)row.get("device_key"))) {
+                throw conflict("此柜机仅支持后台设备操作");
+            }
             if (mode.enabled() && !remoteOpenConfigured((String)row.get("device_key"))) {
                 throw conflict("该柜机的开箱操作尚未通过真机验收");
             }

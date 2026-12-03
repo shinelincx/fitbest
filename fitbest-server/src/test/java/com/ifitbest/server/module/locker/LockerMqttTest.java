@@ -26,7 +26,7 @@ class LockerMqttTest {
         String broker=System.getenv("FITBEST_LOCKER_TEST_MQTT_URI");
         var json=new ObjectMapper();
         String device="vendor-" + UUID.randomUUID();
-        var gateway=new LockerMqtt(json,broker,"","","","","",true,"vendor",false,true);
+        var gateway=new LockerMqtt(json,broker,"","","","","",true,"vendor",false,true,"");
         var worker=new MqttAsyncClient(broker,"fake-" + device,new MemoryPersistence());
         var observed=new AtomicReference<JsonNode>();
         try {

@@ -21,6 +21,7 @@ type Cabinet = {
   enabled: boolean; verified: boolean; last_seen_at: string | null; online: boolean
   inventory_at: string | null; inventory_error: string | null
   device_state: string | null; device_state_at: string | null; device_state_error: string | null
+  lockTelemetry?: boolean
   lock_state_at: string | null; lock_state_error: string | null
   records_at: string | null; records_error: string | null
 }
@@ -69,6 +70,7 @@ export default function StoreLockers() {
   const [controlCabinet, setControlCabinet] = useState<Cabinet>()
   const [recordSync, setRecordSync] = useState<{ cabinet: Cabinet; start: string; end: string; page: number }>()
   const data = overview?.gym === gym ? overview.data : undefined
+  const showLockTelemetry = data?.cabinets.some(cabinet => cabinet.lockTelemetry !== false) ?? true
 
   useEffect(() => {
     let disposed = false
@@ -199,10 +201,12 @@ export default function StoreLockers() {
     { title: '柜机状态', render: (_, box) => box.online ? <>
       {box.vendor_state || '未知'}{box.vendor_occupied ? ' · 柜机占用' : ''}
     </> : '离线或数据过期' },
-    { title: '门 / 锁', render: (_, box) => !box.lock_observed_at ? '待核实' : [
+    ...(showLockTelemetry ? [{ title: '门 / 锁', render: (_: unknown, box: Box) =>
+      data?.cabinets.some(cabinet => cabinet.id === box.cabinet_id && cabinet.lockTelemetry === false) ? '—' :
+      !box.lock_observed_at ? '待核实' : [
       box.door_closed == null ? '门位未知' : box.door_closed ? '已关门' : '门未关',
       box.unlocked == null ? '锁状态未知' : box.unlocked ? '已解锁' : '已锁定',
-    ].join(' / ') + ' · ' + time(box.lock_observed_at) },
+    ].join(' / ') + ' · ' + time(box.lock_observed_at) }] : []),
     { title: '最近操作', render: (_, box) => box.last_kind && box.last_result ?
       <Tag color={box.last_result === 'unknown' ? 'orange' : undefined}>{kindLabels[box.last_kind]} · {resultLabels[box.last_result]}</Tag> : '—' },
     { title: '最近同步', render: (_, box) => time(box.observed_at) },
@@ -252,12 +256,14 @@ export default function StoreLockers() {
         { title: '柜机', dataIndex: 'name' },
         { title: '设备标识', dataIndex: 'device_key' },
         { title: '在线状态', render: (_, cabinet) => <Tag color={cabinet.online ? 'green' : undefined}>{cabinet.online ? '在线' : '离线或数据过期'}</Tag> },
-        { title: '存物服务', render: (_, cabinet) => cabinet.enabled ? '已开放' : cabinet.verified ? '已暂停' : '待联调' },
+        { title: '存物服务', render: (_, cabinet) => cabinet.enabled ? '已开放'
+          : cabinet.lockTelemetry === false ? '后台操作' : cabinet.verified ? '已暂停' : '待联调' },
         { title: '最后回包', render: (_, cabinet) => time(cabinet.last_seen_at) },
         { title: '柜机工作状态', render: (_, cabinet) => <>{cabinet.device_state || '未知'}<br />
           {observation(cabinet.device_state_at, cabinet.device_state_error)}</> },
         { title: '箱格同步', render: (_, cabinet) => observation(cabinet.inventory_at, cabinet.inventory_error) },
-        { title: '锁状态', render: (_, cabinet) => observation(cabinet.lock_state_at, cabinet.lock_state_error) },
+        ...(showLockTelemetry ? [{ title: '锁状态', render: (_: unknown, cabinet: Cabinet) => cabinet.lockTelemetry !== false
+          ? observation(cabinet.lock_state_at, cabinet.lock_state_error) : '—' }] : []),
         { title: '记录同步', render: (_, cabinet) => observation(cabinet.records_at, cabinet.records_error) },
         { title: '操作', render: (_, cabinet) => <div style={toolbar}>
           <Button disabled={busy || !data?.mqttConfigured} onClick={() => void sync(cabinet)}>测试连接并同步</Button>
@@ -266,7 +272,7 @@ export default function StoreLockers() {
           {canConfigure && <Button disabled={busy} onClick={() => editCabinet(cabinet)}>配置</Button>}
           {canConfigure && data?.vendorProtocol && <Button disabled={busy || !data.mqttConfigured}
             onClick={() => setControlCabinet(cabinet)}>设备操作</Button>}
-          {canConfigure && <Button disabled={busy || !cabinet.enabled && !data?.writesConfigured}
+          {canConfigure && (cabinet.enabled || cabinet.lockTelemetry !== false) && <Button disabled={busy || !cabinet.enabled && !data?.writesConfigured}
             onClick={() => setMode({ cabinet, enabled: !cabinet.enabled })}>
             {cabinet.enabled ? '暂停存物' : '确认并开放存物'}
           </Button>}
@@ -302,6 +308,7 @@ export default function StoreLockers() {
         </div>
       </>}
     {controlCabinet && <DeviceActionsDialog cabinet={controlCabinet.name}
+      singleBox={controlCabinet.lockTelemetry === false}
       endpoint={api + gym + '/cabinets/' + controlCabinet.id + '/actions'}
       boxes={(data?.boxes || []).filter(box => box.cabinet_id === controlCabinet.id && box.present)
         .map(box => ({ value: box.lock_no, label: box.lock_no + ' · ' + (box.vendor_box_name || '箱格') }))}

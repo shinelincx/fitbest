@@ -49,6 +49,7 @@ final class LockerMqtt implements LockerGateway {
     private final boolean vendor;
     private final boolean allowVendorWrites;
     private final boolean vendorGetQuery;
+    private final Set<String> noLockStateDevices;
     private final Set<String> vendorSubscriptions = new HashSet<>();
     private final String instance = UUID.randomUUID().toString();
     private final Map<UUID, Reply> replies = new ConcurrentHashMap<>();
@@ -65,7 +66,8 @@ final class LockerMqtt implements LockerGateway {
                @Value("${FITBEST_LOCKER_MQTT_ALLOW_LOCAL_PLAINTEXT:false}") boolean allowLocalPlaintext,
                @Value("${FITBEST_LOCKER_MQTT_PROTOCOL:fitbest}") String protocol,
                @Value("${FITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES:false}") boolean allowVendorWrites,
-               @Value("${FITBEST_LOCKER_MQTT_VENDOR_GET_QUERY:true}") boolean vendorGetQuery) {
+               @Value("${FITBEST_LOCKER_MQTT_VENDOR_GET_QUERY:true}") boolean vendorGetQuery,
+               @Value("${FITBEST_LOCKER_MQTT_NO_LOCK_STATE_DEVICES:}") String noLockStateDevices) {
         this.json = json;
         this.uri = uri;
         this.username = username;
@@ -75,6 +77,11 @@ final class LockerMqtt implements LockerGateway {
         this.vendor = "vendor".equals(protocol);
         this.allowVendorWrites = allowVendorWrites;
         this.vendorGetQuery = vendorGetQuery;
+        this.noLockStateDevices = Arrays.stream(noLockStateDevices.split(",")).map(String::strip)
+            .filter(device -> !device.isEmpty()).collect(Collectors.toUnmodifiableSet());
+        if (this.noLockStateDevices.stream().anyMatch(device -> !device.matches("[A-Za-z0-9_-]{1,80}"))) {
+            throw new IllegalArgumentException("Invalid locker device without lock telemetry");
+        }
         this.requestTopic = requestTopic.isBlank() ? (vendor ? "/device/forward/{device}" : "fitbest/lockers/{device}/request") : requestTopic;
         String replyPattern = replyTopic.isBlank()
             ? (vendor ? "fitbest/lockers/reply/pilot/{device}" : "fitbest/lockers/reply/{instance}/{device}")
@@ -98,7 +105,12 @@ final class LockerMqtt implements LockerGateway {
 
     LockerMqtt(ObjectMapper json, String uri, String username, String password, String caBase64,
                String requestTopic, String replyTopic, boolean allowLocalPlaintext) {
-        this(json, uri, username, password, caBase64, requestTopic, replyTopic, allowLocalPlaintext, "fitbest", false, false);
+        this(json, uri, username, password, caBase64, requestTopic, replyTopic, allowLocalPlaintext, "fitbest", false, false, "");
+    }
+
+    @Override
+    public boolean skipsLockTelemetry(String device) {
+        return vendor && noLockStateDevices.contains(device);
     }
 
     private static SSLSocketFactory trust(String encodedCa) {

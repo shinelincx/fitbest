@@ -34,8 +34,8 @@ const fieldLabels: Record<string, string> = {
   isOpen: '可用状态', id: '可用时间 ID', boxCount: '箱格数量',
 }
 
-export function DeviceActionsDialog({ cabinet, endpoint, boxes, onClose, onChanged }: {
-  cabinet: string; endpoint: string; boxes: Choice[]; onClose: () => void; onChanged: () => void
+export function DeviceActionsDialog({ cabinet, endpoint, boxes, singleBox, onClose, onChanged }: {
+  cabinet: string; endpoint: string; boxes: Choice[]; singleBox?: boolean; onClose: () => void; onChanged: () => void
 }) {
   const [actions, setActions] = useState<Action[]>([])
   const [selected, select] = useState<Action>()
@@ -126,8 +126,10 @@ export function DeviceActionsDialog({ cabinet, endpoint, boxes, onClose, onChang
       }))} />
     </label>
     {selected?.lockSelection && <label style={field}>目标锁号
-      <Select mode="multiple" options={boxes} value={targets} disabled={busy || Boolean(result)}
-        onChange={value => { setTargets(value); setRequestId('') }} />
+      {singleBox ? <Select options={boxes} value={targets[0]} disabled={busy || Boolean(result)}
+        onChange={value => { setTargets([value]); setConfirmed(false); setRequestId('') }} />
+        : <Select mode="multiple" options={boxes} value={targets} disabled={busy || Boolean(result)}
+          onChange={value => { setTargets(value); setConfirmed(false); setRequestId('') }} />}
     </label>}
     {objectPayload && Object.entries(objectPayload).map(([key, value]) => <label key={key} style={field}>
       {fieldLabels[key] || key}
@@ -154,7 +156,9 @@ export function DeviceActionsDialog({ cabinet, endpoint, boxes, onClose, onChang
           onChange={event => { setNote(event.target.value); setRequestId('') }} />
       </label>
       <Checkbox checked={confirmed} disabled={busy || !selected.enabled || Boolean(result)}
-        onChange={event => setConfirmed(event.target.checked)}>已核对柜机、目标和现场影响</Checkbox>
+        onChange={event => setConfirmed(event.target.checked)}>
+        {singleBox ? '已核对柜机和锁号，并确认目标箱格空置' : '已核对柜机、目标和现场影响'}
+      </Checkbox>
     </>}
     {error && <Alert type="error" title={error} />}
     {result && <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>

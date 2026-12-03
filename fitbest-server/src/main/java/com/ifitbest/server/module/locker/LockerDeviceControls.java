@@ -28,6 +28,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 class LockerDeviceControls {
     private static final int COMMAND_SECONDS = 9;
+    private static final Set<LockerDeviceAction> SINGLE_BOX_ACTIONS = Set.of(
+        LockerDeviceAction.OPEN, LockerDeviceAction.LOCK, LockerDeviceAction.UNLOCK);
     private final JdbcTemplate db;
     private final TransactionTemplate transactions;
     private final LockerGateway gateway;
@@ -59,7 +61,9 @@ class LockerDeviceControls {
     private record Pending(String device, OffsetDateTime expires, Result existing) {}
 
     List<ActionInfo> actions(String device) {
-        return Arrays.stream(LockerDeviceAction.values()).map(action -> new ActionInfo(action.name(), action.label,
+        return Arrays.stream(LockerDeviceAction.values())
+            .filter(action -> !gateway.skipsLockTelemetry(device) || SINGLE_BOX_ACTIONS.contains(action))
+            .map(action -> new ActionInfo(action.name(), action.label,
             action.read, action.lockSelection, action == LockerDeviceAction.USER_FACE, action.example,
             available(action,device))).toList();
     }
@@ -136,6 +140,8 @@ class LockerDeviceControls {
         }
         String device = row.get("device_key").toString();
         if (!available(action,device)) throw conflict("当前柜机尚未启用此设备操作");
+        boolean skipLockTelemetry = gateway.skipsLockTelemetry(device);
+        if (skipLockTelemetry && locks.size() != 1) throw badRequest("此柜机每次只能操作一个箱格");
         if (Boolean.TRUE.equals(row.get("enabled"))) throw conflict("执行设备维护前请暂停该柜机的新存物");
         Boolean active = db.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM locker_uses u JOIN locker_compartments b ON b.id=u.compartment_id
@@ -145,20 +151,29 @@ class LockerDeviceControls {
         if (unresolved(cabinet)) throw conflict("上一条设备指令仍待核实");
         for (int lock : locks) {
             var observed = db.queryForList("""
-                SELECT present,dedicated,vendor_occupied,unlocked,door_closed,
-                   coalesce(least(lock_observed_at,observed_at)>=clock_timestamp()-make_interval(secs => ?)
-                     AND lock_observed_at IS NOT NULL AND observed_at IS NOT NULL,false) fresh
+                SELECT present,dedicated,vendor_occupied,vendor_state,unlocked,door_closed,
+                   coalesce(observed_at>=clock_timestamp()-make_interval(secs => ?),false) inventory_fresh,
+                   coalesce(lock_observed_at>=clock_timestamp()-make_interval(secs => ?),false) lock_fresh
                 FROM locker_compartments WHERE cabinet_id=? AND lock_no=?
-                """,LockerObservations.FRESH_SECONDS,cabinet,lock);
+                """,LockerObservations.FRESH_SECONDS,LockerObservations.FRESH_SECONDS,cabinet,lock);
             if (observed.isEmpty() || !Boolean.TRUE.equals(observed.get(0).get("present"))) {
                 throw conflict("操作目标含未同步的锁号");
             }
             var box = observed.get(0);
             if ((action == LockerDeviceAction.BIND_BOXES || action == LockerDeviceAction.ADD_USERS)
                     && Boolean.TRUE.equals(box.get("dedicated"))) throw conflict("柜机本地用户不能绑定 Fitbest 专用箱格");
-            if (action.lockSelection && (!Boolean.TRUE.equals(box.get("fresh")) || !Boolean.FALSE.equals(box.get("vendor_occupied"))
-                    || !Boolean.TRUE.equals(box.get("door_closed")) || box.get("unlocked") == null)) {
-                throw conflict("请先核实目标箱格的使用情况、锁状态和门位");
+            if (action.lockSelection) {
+                if (!Boolean.TRUE.equals(box.get("inventory_fresh")) || !Boolean.FALSE.equals(box.get("vendor_occupied"))) {
+                    throw conflict("请先同步并核实目标箱格空置");
+                }
+                if (skipLockTelemetry) {
+                    if (action != LockerDeviceAction.UNLOCK && !row.get("free_state").equals(box.get("vendor_state"))) {
+                        throw conflict("柜机未报告目标箱格空闲");
+                    }
+                } else if (!Boolean.TRUE.equals(box.get("lock_fresh"))
+                        || !Boolean.TRUE.equals(box.get("door_closed")) || box.get("unlocked") == null) {
+                    throw conflict("请先核实目标箱格的锁状态和门位");
+                }
             }
         }
         OffsetDateTime limit = db.queryForObject("SELECT clock_timestamp()",OffsetDateTime.class).plusSeconds(COMMAND_SECONDS);
@@ -193,6 +208,7 @@ class LockerDeviceControls {
 
     private boolean available(LockerDeviceAction action, String device) {
         if (!gateway.vendorProtocol() || !gateway.configured()) return false;
+        if (gateway.skipsLockTelemetry(device) && !SINGLE_BOX_ACTIONS.contains(action)) return false;
         if (action.read) return true;
         if (!gateway.deviceWritesEnabled() || !approved.contains(device + ":" + action.name())) return false;
         if (action == LockerDeviceAction.USER_FACE) return photos.configured(device);
@@ -247,7 +263,7 @@ class LockerDeviceControls {
     }
 
     private Map<String,Object> cabinet(UUID gym, UUID id) {
-        return db.queryForList("SELECT device_key,enabled FROM locker_cabinets WHERE id=? AND gym_id=?",id,gym)
+        return db.queryForList("SELECT device_key,enabled,free_state FROM locker_cabinets WHERE id=? AND gym_id=?",id,gym)
             .stream().findFirst().orElseThrow(() -> notFound("柜机不存在"));
     }
 

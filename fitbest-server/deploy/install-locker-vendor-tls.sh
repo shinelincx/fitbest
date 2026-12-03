@@ -3,8 +3,10 @@ set -euo pipefail
 umask 077
 
 path=$1 project=$2
+approved_controls=${4:-}
 [[ $path =~ ^/[a-zA-Z0-9_./-]+$ && $path != *..* && $path != / ]]
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+[[ -z $approved_controls || $approved_controls =~ ^000000:(OPEN|LOCK|UNLOCK)(,000000:(OPEN|LOCK|UNLOCK)){0,2}$ ]]
 exec 9>/run/fitbest-sh002-monitor.lock
 flock -n 9
 pilot=/etc/emqx/fitbest-sh002-pilot
@@ -352,7 +354,23 @@ else:
     raise SystemExit("SH002 did not return a cabinet state through the TLS channel")
 PY
 
+free_state=$(docker exec -i "${postgres[0]}" sh -c 'exec psql -X -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+BEGIN;
+UPDATE locker_cabinets c SET free_state='0'
+FROM gyms g WHERE g.id=c.gym_id AND g.code='SH002' AND c.device_key='000000'
+  AND c.free_state='PILOT_ONLY' AND NOT c.enabled AND NOT c.verified;
+SELECT c.free_state FROM locker_cabinets c JOIN gyms g ON g.id=c.gym_id
+WHERE g.code='SH002' AND c.device_key='000000' AND NOT c.enabled AND NOT c.verified;
+COMMIT;
+SQL
+)
+if ! grep -Fxq '0' <<< "$free_state"; then
+  echo 'The free-state value for the existing SH002 cabinet is not the tested value.' >&2
+  exit 1
+fi
 overlay=$(mktemp "$app_state/.vendor-env.XXXXXX")
+writes=false
+if [[ -n $approved_controls ]]; then writes=true; fi
 {
   printf 'FITBEST_LOCKER_MQTT_PROTOCOL=vendor\n'
   printf 'FITBEST_LOCKER_MQTT_URI=ssl://%s:%s\n' "$gateway" "$port"
@@ -362,8 +380,9 @@ overlay=$(mktemp "$app_state/.vendor-env.XXXXXX")
   printf 'FITBEST_LOCKER_MQTT_REQUEST_TOPIC=/device/forward/{device}\n'
   printf 'FITBEST_LOCKER_MQTT_REPLY_TOPIC=fitbest/lockers/reply/pilot/{device}\n'
   printf 'FITBEST_LOCKER_MQTT_VENDOR_GET_QUERY=true\n'
-  printf 'FITBEST_LOCKER_MQTT_ALLOW_LOCAL_PLAINTEXT=false\nFITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES=false\n'
-  printf 'FITBEST_LOCKER_VERIFIED_DEVICE_ACTIONS=\nFITBEST_LOCKER_ALLOW_SENSITIVE_MQTT=false\n'
+  printf 'FITBEST_LOCKER_MQTT_NO_LOCK_STATE_DEVICES=000000\n'
+  printf 'FITBEST_LOCKER_MQTT_ALLOW_LOCAL_PLAINTEXT=false\nFITBEST_LOCKER_MQTT_ALLOW_VENDOR_WRITES=%s\n' "$writes"
+  printf 'FITBEST_LOCKER_VERIFIED_DEVICE_ACTIONS=%s\nFITBEST_LOCKER_ALLOW_SENSITIVE_MQTT=false\n' "$approved_controls"
 } > "$overlay"
 mv -f -- "$overlay" "$app_state/vendor.env"
-echo 'Prepared the production read-only vendor runtime overlay.'
+printf 'Prepared SH002 TLS runtime. Approved controls: %s\n' "${approved_controls:-none}"

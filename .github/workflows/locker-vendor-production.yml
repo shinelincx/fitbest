@@ -14,6 +14,9 @@ on:
       deadline:
         description: Unix deadline for the on-site test
         type: string
+      approved_controls:
+        description: Comma-separated SH002 approvals after on-site verification, for example 000000:OPEN
+        type: string
 
 permissions:
   contents: read
@@ -35,6 +38,7 @@ jobs:
       DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
       TEST_ACTION: ${{ inputs.action }}
       TEST_DEADLINE: ${{ inputs.deadline }}
+      APPROVED_CONTROLS: ${{ inputs.approved_controls }}
       PHASE: ${{ inputs.phase }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +52,7 @@ jobs:
           [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && $port =~ ^[0-9]+$ ]]
           [[ $DEPLOY_PATH =~ ^/[a-zA-Z0-9_./-]+$ && $DEPLOY_PATH != *..* && $DEPLOY_PATH != / ]]
           [[ $DEPLOY_COMPOSE_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+          [[ -z $APPROVED_CONTROLS || $APPROVED_CONTROLS =~ ^000000:(OPEN|LOCK|UNLOCK)(,000000:(OPEN|LOCK|UNLOCK)){0,2}$ ]]
           umask 077
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
@@ -73,4 +78,4 @@ jobs:
           remote="/root/.fitbest-sh002-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.sh"
           scp "${args[@]}" -P "$port" "$script" "$target:$remote"
           ssh "${args[@]}" -p "$port" "$target" \
-            "trap 'rm -f -- \"$remote\"' EXIT; bash '$remote' '$DEPLOY_PATH' '$DEPLOY_COMPOSE_PROJECT' '$PHASE' </dev/null"
+            "trap 'rm -f -- \"$remote\"' EXIT; bash '$remote' '$DEPLOY_PATH' '$DEPLOY_COMPOSE_PROJECT' '$PHASE' '$APPROVED_CONTROLS' </dev/null"
