@@ -6,7 +6,7 @@ approved_controls=${4:-}
 expected_revision=${5:-}
 member_test_since=${6:-}
 [[ $path =~ ^/[a-zA-Z0-9_./-]+$ && $path != *..* && $path != / ]]
-[[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && ( $phase == bind || $phase == verify || $phase == member-verify || $phase == member-expand ) ]]
+[[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && ( $phase == bind || $phase == verify || $phase == member-verify ) ]]
 [[ -z $approved_controls || ( $phase != bind && $approved_controls =~ ^000000:(OPEN|LOCK|UNLOCK)(,000000:(OPEN|LOCK|UNLOCK)){0,2}$ ) ]]
 [[ -z $member_test_since || ( $phase == member-verify && $member_test_since =~ ^[0-9]{10}$ ) ]]
 expected_writes=false
@@ -88,49 +88,6 @@ SQL
   printf 'Bound the existing disabled SH002 pilot entry to device 000000.\n'
 fi
 
-if [[ $phase == member-expand ]]; then
-  pg <<'SQL'
-BEGIN;
-DO $$
-DECLARE
-  store uuid;
-  cabinet uuid;
-  inventory timestamptz;
-  lock_numbers integer[];
-BEGIN
-  SELECT id INTO STRICT store FROM gyms WHERE code='SH002' AND status='active';
-  PERFORM pg_advisory_xact_lock(hashtextextended(store::text,2801));
-  SELECT c.id,c.inventory_at INTO STRICT cabinet,inventory FROM locker_cabinets c
-  WHERE c.gym_id=store AND c.device_key='000000' AND c.enabled AND c.verified AND c.free_state='0'
-    AND c.device_state='开启' AND c.device_state_error IS NULL AND c.inventory_error IS NULL
-    AND c.last_seen_at>=clock_timestamp()-interval '45 seconds'
-    AND c.inventory_at>=clock_timestamp()-interval '45 seconds' FOR UPDATE;
-
-  SELECT array_agg(lock_no ORDER BY lock_no) INTO lock_numbers FROM locker_compartments
-  WHERE cabinet_id=cabinet AND present AND observed_at=inventory AND vendor_box_id IS NOT NULL;
-  IF lock_numbers IS DISTINCT FROM ARRAY[1,2,3,4,5,6] OR
-     NOT EXISTS (SELECT 1 FROM locker_compartments WHERE cabinet_id=cabinet AND lock_no=1 AND dedicated) OR
-     EXISTS (SELECT 1 FROM locker_compartments WHERE cabinet_id=cabinet AND dedicated AND lock_no NOT BETWEEN 1 AND 6) THEN
-    RAISE EXCEPTION 'SH002 live locker inventory does not match the approved six-box scope';
-  END IF;
-  IF EXISTS (SELECT 1 FROM locker_device_operations WHERE cabinet_id=cabinet
-      AND state IN ('pending','unknown') AND reconciled_at IS NULL) OR
-     EXISTS (
-       SELECT 1 FROM locker_compartments b WHERE b.cabinet_id=cabinet AND b.lock_no BETWEEN 2 AND 6 AND NOT b.dedicated
-       AND (b.vendor_state IS DISTINCT FROM '0' OR b.vendor_occupied IS DISTINCT FROM false
-          OR EXISTS (SELECT 1 FROM locker_uses u WHERE u.compartment_id=b.id AND u.ended_at IS NULL))
-     ) THEN
-    RAISE EXCEPTION 'SH002 has an unresolved command or an additional box is not confirmed free';
-  END IF;
-  UPDATE locker_compartments SET dedicated=true
-  WHERE cabinet_id=cabinet AND lock_no BETWEEN 2 AND 6 AND NOT dedicated;
-END
-$$;
-COMMIT;
-SQL
-  printf 'Expanded SH002 member storage to the six confirmed dedicated boxes.\n'
-fi
-
 for _ in $(seq 1 26); do
   ready=$(pg -At -v phase="$phase" <<'SQL'
 SELECT EXISTS (
@@ -195,7 +152,6 @@ WHERE g.code='SH002' AND c.device_key='000000' AND c.enabled AND c.verified AND 
 SQL
 )
   printf 'SH002 member boxes: %s\n' "$scope"
-  if [[ $phase == member-expand ]]; then [[ $scope == 1,2,3,4,5,6 ]]; fi
 fi
 
 if [[ -n $member_test_since ]]; then
