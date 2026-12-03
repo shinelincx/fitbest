@@ -48,10 +48,14 @@ def receive(stream):
 
 clients = [
     l.split("Client(",1)[1].split(",",1)[0] for l in ctl("clients","list")
-    if l.startswith("Client(") and "username=fitbest-sh002-cabinet," in l
+    if l.startswith("Client(") and "username=fitbest-sh002-cabinet," in l and "connected=true" in l
 ]
+print("Connected sessions with the SH002 cabinet identity:", len(clients), flush=True)
 subscriptions = ctl("subscriptions","list")
-if not any(line.startswith(client + " -> topic:" + REQUEST + " qos:") for client in clients for line in subscriptions):
+forward_matches = sum(line.startswith(client + " -> topic:" + REQUEST + " qos:")
+                      for client in clients for line in subscriptions)
+print("SH002 subscriptions to the configured forward topic:", forward_matches, flush=True)
+if not forward_matches:
     raise SystemExit("No authenticated SH002 subscription. No query sent.")
 password = Path("/etc/emqx/fitbest-sh002-pilot/operator.password").read_text().strip()
 
@@ -104,3 +108,10 @@ for route in ("/cabinet/get", "/lock/state", "/box/list"):
         known_fields = ("unLock", "doorClosed", "doorOpen", "doorOpened", "doorState", "doorStatus")
         print("Rows:", len(rows), "lock numbers:", sorted(numbers),
               "state fields observed:", [key for key in known_fields if any(key in row for row in rows)])
+        print("Reported field names:", sorted({key for row in rows for key in row if re.fullmatch(r"[A-Za-z_]\w{0,39}", key)}))
+        for row in rows:
+            if re.fullmatch(r"[1-9][0-9]{0,7}", str(row.get("lockId", ""))):
+                states = {key: (row[key] if type(row[key]) in (bool, int) else type(row[key]).__name__)
+                          for key in known_fields if key in row}
+                if states:
+                    print("Lock", row["lockId"], "state signals:", json.dumps(states, sort_keys=True))
