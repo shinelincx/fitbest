@@ -913,6 +913,11 @@ def issue17_pilot_events(project, pilot_account):
     sql = """
         SELECT json_build_object('person',m.remote_person,'serial',d.serial,
             'booking',b.id,'entered',b.entered_at IS NOT NULL,
+            'short_plan',(SELECT g.reservation_plan_id FROM door_access_grants g WHERE g.reservation_id=b.id),
+            'future_plan',(SELECT g.reservation_plan_id FROM store_reservations later
+                JOIN door_access_grants g ON g.reservation_id=later.id WHERE later.user_id=b.user_id
+                    AND later.device_id=b.device_id AND later.starts_at>b.ends_at AND g.allowed
+                ORDER BY later.starts_at LIMIT 1),
             'door',d.serial || '-' || (SELECT min(p.door_no)::text FROM door_access_points p
                                       WHERE p.device_id=d.id AND p.enabled HAVING count(*)=1),
             'from_local',to_char((b.opens_at-interval '35 minutes') AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'),
@@ -965,6 +970,25 @@ def issue17_pilot_events(project, pilot_account):
         if re.fullmatch(r"2026-12-03[ T]\d{2}:\d{2}:\d{2}", when):
             matched.append({"method": event.get("accessType"), "result": event.get("authResult"), "time_beijing": when})
     print(json.dumps({"event_vendor_code": events.get("code"), "exact_entrance_events": matched}))
+
+    if row["short_plan"] and row["future_plan"]:
+        from time import sleep
+        sleep(1)
+        permissions = request("/issue/v1/personDevice/page", {"personNos": [row["person"]],
+            "deviceSerials": [row["serial"], row["door"]], "page": 1, "size": 20}, "POST")
+        data = permissions.get("data")
+        matching_doors = [
+            door for entry in (data if isinstance(data, list) else [])
+            if entry.get("personNo") == row["person"] and entry.get("deviceSerial") in (row["serial"], row["door"])
+            for door in (entry.get("doorVOList") or [])
+            if door.get("resourceSerial") == row["door"] and isinstance(door.get("timePlanIds"), list)
+        ]
+        installed_plans = {str(plan) for door in matching_doors for plan in door["timePlanIds"]}
+        print(json.dumps({"permission_query_code": permissions.get("code"), "confirmed_door_rows": len(matching_doors),
+            "expired_plan_present": row["short_plan"] in installed_plans,
+            "future_plan_present": row["future_plan"] in installed_plans,
+            "sending": [door.get("isSending") for door in matching_doors
+                       if type(door.get("isSending")) in (int, bool)]}))
 
 def issue17_pilot_status(project, pilot_account):
     postgres = container(project, "postgres")
