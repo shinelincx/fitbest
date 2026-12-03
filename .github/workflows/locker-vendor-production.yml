@@ -6,7 +6,14 @@ on:
         description: Production SH002 release phase
         required: true
         type: choice
-        options: [prepare, bind, verify, inspect]
+        options: [prepare, bind, verify, inspect, recheck-lock-1]
+      action:
+        description: SH002 lock 1 on-site follow-up check
+        type: choice
+        options: [lock, unlock]
+      deadline:
+        description: Unix deadline for the on-site test
+        type: string
       approved_controls:
         description: Comma-separated SH002 approvals after on-site verification, for example 000000:OPEN
         type: string
@@ -30,6 +37,8 @@ jobs:
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
       DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
       APPROVED_CONTROLS: ${{ inputs.approved_controls }}
+      TEST_ACTION: ${{ inputs.action }}
+      TEST_DEADLINE: ${{ inputs.deadline }}
       PHASE: ${{ inputs.phase }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +64,11 @@ jobs:
           case "$PHASE" in
             inspect)
               ssh "${args[@]}" -p "$port" "$target" 'python3 -' < fitbest-server/deploy/inspect-sh002-locker.py
+              exit
+              ;;
+            recheck-lock-1)
+              [[ $TEST_ACTION =~ ^(lock|unlock)$ && $TEST_DEADLINE =~ ^[0-9]{10}$ ]]
+              ssh "${args[@]}" -p "$port" "$target" "python3 - '$TEST_ACTION' '$TEST_DEADLINE'" < fitbest-server/deploy/test-sh002-control.py
               exit
               ;;
             prepare) script=fitbest-server/deploy/install-locker-vendor-tls.sh ;;
