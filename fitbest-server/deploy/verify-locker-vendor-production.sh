@@ -6,7 +6,7 @@ approved_controls=${4:-}
 expected_revision=${5:-}
 member_test_since=${6:-}
 [[ $path =~ ^/[a-zA-Z0-9_./-]+$ && $path != *..* && $path != / ]]
-[[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && ( $phase == bind || $phase == verify || $phase == member-enable || $phase == member-verify ) ]]
+[[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && ( $phase == bind || $phase == verify || $phase == member-verify ) ]]
 [[ -z $approved_controls || ( $phase != bind && $approved_controls =~ ^000000:(OPEN|LOCK|UNLOCK)(,000000:(OPEN|LOCK|UNLOCK)){0,2}$ ) ]]
 [[ -z $member_test_since || ( $phase == member-verify && $member_test_since =~ ^[0-9]{10}$ ) ]]
 expected_writes=false
@@ -46,41 +46,6 @@ SQL
 )
   [[ $migrated == t ]]
   printf 'Verified V33 locker acknowledgement migration.\n'
-fi
-
-if [[ $phase == member-enable ]]; then
-  pg <<'SQL'
-BEGIN;
-DO $$
-DECLARE
-  store uuid;
-  cabinet uuid;
-BEGIN
-  SELECT id INTO STRICT store FROM gyms WHERE code='SH002' AND status='active';
-  PERFORM pg_advisory_xact_lock(hashtextextended(store::text,2801));
-  SELECT c.id INTO STRICT cabinet FROM locker_cabinets c WHERE c.gym_id=store AND c.device_key='000000'
-    AND c.free_state='0' AND c.last_seen_at>=clock_timestamp()-interval '45 seconds'
-    AND c.device_state='开启' AND c.lock_state_at IS NULL AND c.lock_state_error IS NULL FOR UPDATE;
-  IF EXISTS (SELECT 1 FROM locker_compartments WHERE cabinet_id=cabinet AND dedicated AND lock_no<>1) OR
-     EXISTS (SELECT 1 FROM locker_uses u JOIN locker_compartments b ON b.id=u.compartment_id
-       WHERE b.cabinet_id=cabinet AND u.ended_at IS NULL) OR
-     EXISTS (SELECT 1 FROM locker_device_operations WHERE cabinet_id=cabinet
-       AND reconciled_at IS NULL AND state IN ('pending','unknown')) THEN
-    RAISE EXCEPTION 'SH002 has a conflicting box assignment, active use, or unresolved operation';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM store_reservations WHERE gym_id=store AND state='confirmed'
-    AND opens_at<=clock_timestamp() AND clock_timestamp()<ends_at) THEN
-    RAISE EXCEPTION 'No current confirmed SH002 storage window for member acceptance';
-  END IF;
-  UPDATE locker_compartments SET dedicated=true WHERE cabinet_id=cabinet AND lock_no=1 AND present
-    AND observed_at>=clock_timestamp()-interval '45 seconds' AND vendor_state='0' AND vendor_occupied IS FALSE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'SH002 box 1 has not reported fresh free inventory'; END IF;
-  UPDATE locker_cabinets SET enabled=true,verified=true WHERE id=cabinet;
-END
-$$;
-COMMIT;
-SQL
-  printf 'Enabled member storage for the confirmed dedicated SH002 box 1.\n'
 fi
 
 if [[ $phase == bind ]]; then
@@ -128,9 +93,9 @@ for _ in $(seq 1 26); do
 SELECT EXISTS (
   SELECT 1 FROM locker_cabinets c JOIN gyms g ON g.id=c.gym_id WHERE g.code='SH002'
     AND c.device_key='000000' AND c.free_state='0'
-    AND (:'phase' LIKE 'member-%' OR (NOT c.enabled AND NOT c.verified))
-    AND (:'phase' <> 'member-enable' OR (c.enabled AND c.verified
-      AND EXISTS (SELECT 1 FROM locker_compartments b WHERE b.cabinet_id=c.id AND b.dedicated AND b.present AND b.lock_no=1)))
+    AND ((:'phase' = 'member-verify' AND c.enabled AND c.verified
+      AND EXISTS (SELECT 1 FROM locker_compartments b WHERE b.cabinet_id=c.id AND b.dedicated AND b.present AND b.lock_no=1))
+      OR (:'phase' <> 'member-verify' AND NOT c.enabled AND NOT c.verified))
     AND c.last_seen_at > clock_timestamp()-interval '45 seconds'
     AND c.device_state IS NOT NULL AND c.device_state_error IS NULL
     AND c.device_state_at > clock_timestamp()-interval '45 seconds'
@@ -185,5 +150,13 @@ WHERE g.code='SH002' AND c.device_key='000000' AND b.lock_no=1 AND b.dedicated
 SQL
 )
   printf 'Completed SH002 box 1 member deposit, pickup and release cycles: %s\n' "$evidence"
+  pg -P pager=off -v since="$member_test_since" <<'SQL'
+SELECT o.kind,o.state,count(*) FROM locker_operations o JOIN locker_uses u ON u.id=o.use_id
+JOIN locker_compartments b ON b.id=u.compartment_id JOIN locker_cabinets c ON c.id=b.cabinet_id
+JOIN gyms g ON g.id=c.gym_id
+WHERE g.code='SH002' AND c.device_key='000000' AND b.lock_no=1
+  AND o.started_at >= to_timestamp(:'since'::bigint)
+GROUP BY o.kind,o.state ORDER BY o.kind,o.state;
+SQL
   [[ $evidence =~ ^[1-9][0-9]*$ ]]
 fi
