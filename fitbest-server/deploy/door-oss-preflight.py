@@ -81,6 +81,24 @@ try:
     action("upload", lambda: bucket.put_object(key, payload, headers={"x-oss-server-side-encryption": "AES256"}))
     if action("read", lambda: bucket.get_object(key).read()) != payload:
         raise SystemExit("OSS returned unexpected verification bytes")
+    anonymous = oss2.Bucket(oss2.AnonymousAuth(), endpoint, candidate_bucket,
+                           is_cname=(setting("CNAME").lower() == "true"), connect_timeout=8)
+
+    def anonymous_status():
+        try:
+            with anonymous.get_object(key) as stream:
+                stream.read()
+            return 200
+        except oss2.exceptions.OssError as error:
+            return error.status
+
+    default_acl_status = anonymous_status()
+    action("explicit private upload", lambda: bucket.put_object(key, payload, headers={
+        "x-oss-server-side-encryption": "AES256", "x-oss-object-acl": "private"}))
+    explicit_acl_status = anonymous_status()
+    print(json.dumps({"anonymous_default_acl": default_acl_status, "anonymous_explicit_private_acl": explicit_acl_status}))
+    if explicit_acl_status not in {403, 404}:
+        raise SystemExit("Explicitly private OSS object did not reject anonymous reading")
 finally:
     action("cleanup", lambda: bucket.delete_object(key))
 
