@@ -669,7 +669,7 @@ export default function Train({ userId }: { userId: string | null }) {
               {deviceConnected
                 ? phaseDevice.name
                 : phaseDevice.status === 'connecting'
-                    ? '正在建立连接…'
+                    ? (phaseDevice.choosing ? '等待选择器械…' : '正在建立连接…')
                     : phaseDevice.status === 'failed'
                       ? '连接失败，请重试'
                       : `${phaseLabel[phase]} 器械未连接`}
@@ -722,16 +722,17 @@ export default function Train({ userId }: { userId: string | null }) {
               HYROX 训练要求每个项目连接对应智能器械，数据达标后自动推进。
             </p>
 
+            {phaseDevice.error && <p role="status" className={phaseDevice.status === 'failed' ? 'mt-3 text-sm text-danger' : 'mt-3 text-sm text-text-sub'}>{phaseDevice.error}</p>}
             {deviceConnecting ? (
-              <div className="mt-3 flex items-center gap-2 text-sm text-primary">
-                <Radio size={16} className="animate-spin" /> 正在连接器械…
+              <div role="status" className="mt-3 flex items-center gap-2 text-sm text-primary">
+                <Radio size={16} className="animate-spin" /> {phaseDevice.choosing ? '请在浏览器的蓝牙设备列表中选择器械…' : '正在连接器械…'}
               </div>
             ) : supported ? (
               <button
                 onClick={() => connectDevice(phaseDeviceType)}
                 className="mt-3 w-full rounded-radius-md bg-primary py-2.5 text-sm font-semibold text-bg"
               >
-                搜索并连接设备
+                {phaseDevice.error ? '重新搜索设备' : '搜索并连接设备'}
               </button>
             ) : (
               <p className="mt-3 text-xs text-warning">当前浏览器不支持蓝牙连接</p>
@@ -740,7 +741,7 @@ export default function Train({ userId }: { userId: string | null }) {
         )}
       </div>
 
-      {phaseDevice.error && <p role="alert" className="mb-3 text-sm text-danger">{phaseDevice.error}</p>}
+      {deviceConnected && phaseDevice.error && <p role="alert" className="mb-3 text-sm text-danger">{phaseDevice.error}</p>}
 
       {/* 动作卡 */}
       <div className="reveal reveal-3 mb-3 rounded-radius-lg border border-border bg-surface p-5 hd:lg:col-start-1 hd:lg:row-start-4 hd:lg:mb-5 hd:lg:p-6">

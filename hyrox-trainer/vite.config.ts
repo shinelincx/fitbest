@@ -12,6 +12,12 @@ export default defineConfig(({ mode }) => {
   base: './',
   resolve: { dedupe: ['react', 'react-dom'] },
   server: {
+    proxy: {
+      '/fit-best/api/v1/machine-navigation': {
+        target: 'https://cloud.thinkfiter.com',
+        changeOrigin: true,
+      },
+    },
     fs: {
       allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../race-trainer-shared', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/platform/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/api/machineNavigationRules.ts', import.meta.url))],
     },

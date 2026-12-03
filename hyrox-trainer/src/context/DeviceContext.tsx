@@ -16,6 +16,7 @@ export interface DeviceState {
   status: ConnectStatus
   connected: boolean
   metrics: DeviceMetrics
+  choosing?: boolean
   running: boolean
   error?: string
 }
@@ -110,7 +111,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
 
     const connection: Connection = { collect: type === 'heartRate' }
     connections.current[type] = connection
-    update(type, { ...idle(type), status: 'connecting' })
+    update(type, { ...idle(type), status: 'connecting', choosing: true })
     try {
       const measurement = type === 'heartRate'
         ? { uuid: HEART_RATE_MEASUREMENT, parse: parseHeartRateData }
@@ -133,6 +134,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       if (Object.values(connections.current).some(other => other !== connection && other.deviceId === device.id)) {
         throw new Error('这台器械已连接到其他训练项目')
       }
+      update(type, { choosing: false })
       connection.deviceId = device.id
       const rule = matchBleRule(rules.current, device.name ?? '')
       if (cardio && rule && rule.machineType !== type) throw new Error('所选器械与当前训练项目不匹配')
@@ -197,7 +199,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       if (connections.current[type] !== connection) { connection.release?.(); return }
       disconnectDevice(type)
-      if (error instanceof DOMException && error.name === 'NotFoundError' && !connection.server) return
+      if (error instanceof DOMException && error.name === 'NotFoundError' && !connection.deviceId) {
+        update(type, { status: 'idle', error: '尚未选中器械。请重新搜索，在浏览器弹窗中选中设备并点击配对。' })
+        return
+      }
       update(type, { status: 'failed', error: error instanceof Error ? error.message : '器械连接失败，请重试' })
     }
   }, [disconnectDevice, supported, update])
