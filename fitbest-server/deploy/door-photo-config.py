@@ -832,6 +832,68 @@ def verify_issue17(project):
     print(json.dumps(evidence, ensure_ascii=False))
 
 
+def issue17_pilot_events(project, pilot_account):
+    import re
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+
+    postgres = container(project, "postgres")
+    server = container(project, "fitbest-server")
+    sql = """
+        SELECT json_build_object('person',m.remote_person,'serial',d.serial,
+            'booking',b.id,'entered',b.entered_at IS NOT NULL,
+            'door',d.serial || '-' || (SELECT min(p.door_no)::text FROM door_access_points p
+                                      WHERE p.device_id=d.id AND p.enabled HAVING count(*)=1),
+            'from_local',to_char((b.opens_at-interval '35 minutes') AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'),
+            'to_local',to_char(LEAST(now(),b.ends_at+interval '5 minutes') AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'))
+        FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
+        JOIN door_access_devices d ON d.id=b.device_id AND d.gym_id=s.id AND d.org_id=s.org_id
+        JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active' AND s.name='厦门'
+          AND d.name='厦门运动馆' AND d.enabled AND d.managed
+          AND b.starts_at='2026-12-03 16:00:00+08'::timestamptz AND b.ends_at='2026-12-03 17:00:00+08'::timestamptz
+          AND EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=s.id AND r.device_id=d.id AND r.enabled);
+    """
+    rows = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "issue17-events", pilot_account, input=sql.encode()).decode().splitlines()
+    if len(rows) != 1:
+        raise RuntimeError("Could not match exactly one Issue 17 acceptance booking")
+    row = json.loads(rows[0])
+    if not row["door"] or not row["person"]:
+        raise RuntimeError("Could not match the acceptance entrance and person")
+    cancel_path = ("/me/store-reservations/" + row["booking"] + "/cancel").encode()
+    cancel_requests = []
+    for path in Path("/var/log/nginx").glob("*access*.log"):
+        try:
+            with path.open("rb") as log:
+                log.seek(max(0, path.stat().st_size - 8 * 1024 * 1024))
+                for line in log:
+                    if cancel_path not in line:
+                        continue
+                    match = re.search(rb'\[([^\]]+)\] "POST (\S+) HTTP/[0-9.]+" (\d{3}) ', line)
+                    if not match or not match[2].split(b"?", 1)[0].endswith(cancel_path):
+                        continue
+                    moment = datetime.strptime(match[1].decode(), "%d/%b/%Y:%H:%M:%S %z").astimezone(
+                        timezone(timedelta(hours=8)))
+                    cancel_requests.append({"time_beijing": moment.isoformat(), "http_status": int(match[3])})
+        except (OSError, ValueError):
+            continue
+    print(json.dumps({"db_entered": row["entered"], "cancel_requests": cancel_requests[-6:]}))
+    request = vendor_client(application_credentials(server, postgres))
+    events = request("/issue/v1/event/person/page", {"deviceSerial": row["door"], "personNos": [row["person"]],
+                     "startDate": row["from_local"], "endDate": row["to_local"], "accessTypes": [2, 4],
+                     "page": 1, "size": 20}, "POST")
+    data = events.get("data")
+    matched = []
+    for event in (data if isinstance(data, list) else []):
+        if event.get("personNo") != row["person"] or event.get("deviceSerial") not in (row["serial"], row["door"]):
+            continue
+        when = str(event.get("gmtCreate", ""))[:19]
+        if re.fullmatch(r"2026-12-03[ T]\d{2}:\d{2}:\d{2}", when):
+            matched.append({"method": event.get("accessType"), "result": event.get("authResult"), "time_beijing": when})
+    print(json.dumps({"event_vendor_code": events.get("code"), "exact_entrance_events": matched}))
+
 def issue17_pilot_status(project, pilot_account):
     postgres = container(project, "postgres")
     sql = """
@@ -1613,6 +1675,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "issue17_pilot_events":
+        issue17_pilot_events(sys.argv[3], sys.argv[4])
     elif operation == "issue17_pilot_status":
         issue17_pilot_status(sys.argv[3], sys.argv[4])
     elif operation == "issue17_verify":
