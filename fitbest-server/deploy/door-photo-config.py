@@ -863,6 +863,12 @@ def issue17_pilot_status(project, pilot_account):
                 'entered',b.entered_at IS NOT NULL, 'booking_state',b.state, 'door_state',g.state,
                 'face_state',g.face_state, 'card_state',g.card_state, 'allowed',g.allowed,
                 'group_present',g.remote_group IS NOT NULL,
+                'failure_code',substring(g.failure FROM '海康接口错误 ([0-9]{4,9})'),
+                'failure_reason',CASE WHEN g.failure LIKE '海康接口错误 %' THEN 'vendor_error'
+                    WHEN g.failure IN ('海康尚未准备好可用预约凭证','部分凭证未获设备确认','海康无待下发任务，尚无对应设备确认',
+                        '设备尚未确认撤销','海康团队映射已变更，需先处理历史授权','门店设备映射已变更，需先处理历史授权')
+                    THEN g.failure ELSE CASE WHEN g.failure IS NOT NULL THEN 'other' END END,
+                'attempts',g.attempts,'next_attempt',to_char(g.next_attempt AT TIME ZONE 'Asia/Shanghai','HH24:MI:SS'),
                 'current_face_confirmed',EXISTS(SELECT 1 FROM face f WHERE f.state='approved' AND f.id=g.effective_face_id),
                 'full_notice',b.notified_at IS NOT NULL, 'partial_notice',b.partial_notice_at IS NOT NULL
             ) ORDER BY b.starts_at)
@@ -1065,6 +1071,12 @@ def run_reservation_pilot(project, pilot_account, operation):
         sql = "WITH target AS MATERIALIZED (" + target_scope + ")" + """
             SELECT json_build_object('ordinary_state',
                 (SELECT json_build_object('allowed',g.allowed,'state',g.state,'group_present',g.remote_group IS NOT NULL,
+                'failure_code',substring(g.failure FROM '海康接口错误 ([0-9]{4,9})'),
+                'failure_reason',CASE WHEN g.failure LIKE '海康接口错误 %' THEN 'vendor_error'
+                    WHEN g.failure IN ('海康尚未准备好可用预约凭证','部分凭证未获设备确认','海康无待下发任务，尚无对应设备确认',
+                        '设备尚未确认撤销','海康团队映射已变更，需先处理历史授权','门店设备映射已变更，需先处理历史授权')
+                    THEN g.failure ELSE CASE WHEN g.failure IS NOT NULL THEN 'other' END END,
+                'attempts',g.attempts,'next_attempt',to_char(g.next_attempt AT TIME ZONE 'Asia/Shanghai','HH24:MI:SS'),
                     'manually_confirmed',g.effective_allowed,'next_retry_seconds',
                     GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (g.next_attempt-now()))))::int)
                  FROM door_access_grants g WHERE g.user_id=target.account_id AND g.gym_id=target.gym_id
