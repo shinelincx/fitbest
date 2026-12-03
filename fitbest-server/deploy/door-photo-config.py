@@ -832,6 +832,59 @@ def verify_issue17(project):
     print(json.dumps(evidence, ensure_ascii=False))
 
 
+def issue17_member_requests(project, pilot_account):
+    import re
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+
+    postgres = container(project, "postgres")
+    sql = """
+        SELECT json_build_object('gym',s.id,'linked',EXISTS(
+            SELECT 1 FROM door_member_profiles p WHERE p.org_id=s.org_id AND p.user_id=u.id AND p.gym_id=s.id),
+            'recent_member_audit',EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=s.id AND a.admin_id IS NOT NULL
+                AND a.action IN ('door.member.create','door.member.update')
+                AND a.created_at>=(now() AT TIME ZONE 'UTC')-interval '25 minutes'))
+        FROM users u JOIN door_access_members m ON m.user_id=u.id JOIN gyms s ON s.org_id=m.org_id
+        JOIN door_access_devices d ON d.gym_id=s.id AND d.enabled AND d.managed AND d.name='厦门运动馆'
+        WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active' AND s.name='厦门'
+          AND EXISTS(SELECT 1 FROM store_reservations b JOIN audit_logs a ON a.target_id=b.id::text
+              AND a.gym_id=b.gym_id AND a.action='reservation.issue17.pilot' WHERE b.user_id=u.id AND b.device_id=d.id
+              AND b.entered_at IS NOT NULL AND b.created_at>now()-interval '90 minutes');
+    """
+    rows = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "issue17-member-audit", pilot_account, input=sql.encode()).decode().splitlines()
+    if len(rows) != 1:
+        raise RuntimeError("Could not identify the scoped membership")
+    row = json.loads(rows[0])
+    base = ("/admin/door-access/gyms/" + row.pop("gym") + "/members").encode()
+    now = datetime.now(timezone.utc)
+    recent = []
+    for path in Path("/var/log/nginx").glob("*access*.log"):
+        try:
+            with path.open("rb") as log:
+                log.seek(max(0, path.stat().st_size - 8 * 1024 * 1024))
+                for line in log:
+                    if base not in line:
+                        continue
+                    match = re.search(rb'\[([^\]]+)\] "(POST|GET|PUT) (\S+) HTTP/[0-9.]+" (\d{3}) ', line)
+                    if not match:
+                        continue
+                    try:
+                        clock = datetime.strptime(match[1].decode(), "%d/%b/%Y:%H:%M:%S %z")
+                    except ValueError:
+                        continue
+                    if clock < now-timedelta(minutes=25):
+                        continue
+                    path_info = match[3].split(b"?", 1)[0]
+                    if path_info.endswith(base) or path_info.endswith(b"/face"):
+                        recent.append({"method": match[2].decode(), "status": int(match[4]),
+                            "type": "roster" if path_info.endswith(base) else "photo",
+                            "time": clock.astimezone(timezone(timedelta(hours=8))).strftime("%H:%M:%S")})
+        except OSError:
+            continue
+    print(json.dumps({**row, "recent_roster_requests": recent[-16:]}))
+
 def issue17_member_credentials(project, pilot_account, public_key_der):
     import base64
     from pathlib import Path
@@ -1860,6 +1913,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "issue17_member_requests":
+        issue17_member_requests(sys.argv[3], sys.argv[4])
     elif operation == "issue17_member_credentials":
         issue17_member_credentials(sys.argv[3], sys.argv[4], sys.argv[5])
     elif operation == "issue17_retry_expiry":
