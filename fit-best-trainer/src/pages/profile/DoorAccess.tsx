@@ -1,6 +1,6 @@
 import { useNativeBack } from '../../platform/NativeRuntime'
-import { X, CircleAlert, Trash2, Camera, Clock, CreditCard, ScanFace, ClipboardList, ChevronRight, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { X, CircleAlert, Trash2, Camera, CreditCard, ScanFace, ClipboardList, ChevronRight, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import PageHeader from '../../components/PageHeader'
@@ -13,7 +13,7 @@ type Grant = {
   id: string; gym_name: string; state: string; allowed: boolean
   expires_at: string | null; face_state: string | null; card_state: string | null
 }
-type Snapshot = { phoneReady: boolean; requests: Credential[]; grants: Grant[] }
+type Snapshot = { phoneReady: boolean; faceId?: string | null; cardHints?: string[]; requests: Credential[]; grants: Grant[] }
 
 const statusLabels: Record<string, string> = {
   pending: '待审核', approved: '审核已通过', rejected: '未通过', withdrawn: '已撤回',
@@ -26,14 +26,10 @@ const qualityLabels: Record<string, string> = {
   BLUR: '请保持手机稳定并重新对焦', POSE: '请正视相机，保持头部端正',
 }
 const button = 'min-h-11 rounded-md border border-border px-4 py-2 text-sm font-medium disabled:opacity-50'
-const primaryButton = 'min-h-11 flex-1 rounded-md bg-text px-4 py-2 text-sm font-semibold text-bg disabled:opacity-40'
 const facePrimaryButton = 'min-h-11 flex-1 rounded-md bg-text px-4 py-2 text-base font-semibold leading-6 text-bg disabled:opacity-40'
 const faceSecondaryButton = 'min-h-11 rounded-md border border-border px-4 py-2 text-[0.9375rem] font-medium leading-6 disabled:opacity-50'
 const panel = 'space-y-3 rounded-lg border border-border bg-surface p-4'
 const heading = 'flex items-center gap-2 font-display text-base font-bold'
-
-const cardNumberPattern = /^(?!0+$)[0-9]{1,20}$/
-const cardNumberHint = '请输入门禁设备显示的完整数字卡号，最多 20 位，不能全为 0。'
 
 const menu = [
   { path: 'card', title: '门禁卡', icon: CreditCard },
@@ -73,7 +69,6 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
   const snapshot = result?.userId === userId ? result?.data : undefined
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [cardNo, setCardNo] = useState('')
   const [consent, setConsent] = useState(false)
   const [candidate, setCandidate] = useState<{ userId: string; photo: Blob }>()
   const [captured, setCaptured] = useState<Blob>()
@@ -99,8 +94,22 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
   const mounted = useRef(false)
   const video = useRef<HTMLVideoElement>(null)
 
-  const canCapture = item.path === 'face' && snapshot?.phoneReady &&
-    !snapshot.requests.some(entry => entry.kind === 'face' && entry.state === 'pending')
+  const currentFaceId = snapshot?.faceId
+  const [savedPhoto, setSavedPhoto] = useState<{ id: string; url: string }>()
+  const savedUrl = savedPhoto?.id === currentFaceId ? savedPhoto?.url : undefined
+
+  useEffect(() => {
+    if (item.path !== 'face' || !userId || !currentFaceId) return
+    const controller = new AbortController()
+    void request<{ image: string }>('/me/door-access/face/' + currentFaceId, { userId, signal: controller.signal })
+      .then(({ image }) => {
+        if (!controller.signal.aborted) setSavedPhoto({ id: currentFaceId, url: 'data:image/jpeg;base64,' + image })
+      })
+      .catch((err: Error) => { if (!controller.signal.aborted) setError(err.message) })
+    return () => controller.abort()
+  }, [currentFaceId, item.path, userId])
+
+  const canCapture = item.path === 'face' && snapshot?.phoneReady
   useEffect(() => {
     const dialog = infoDialog.current
     if (!canCapture || !dialog || !userId) return
@@ -223,32 +232,16 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
   function submitFace() {
     if (!checkedPhoto || !consent) return
     const body = new FormData()
-    body.set('kind', 'face')
     body.set('consent', 'true')
     body.set('photo', checkedPhoto, 'face.jpg')
     void action(async () => {
-      if (reservationGym) body.set('gymId', reservationGym)
-      await request('/me/door-access/requests', { method: 'POST', userId, body })
+      await request('/me/door-access/face', { method: 'POST', userId, body })
       closeCamera()
     })
   }
 
-  function submitCard(event: FormEvent) {
-    event.preventDefault()
-    if (!cardNumberPattern.test(cardNo)) return
-    const body = new FormData()
-    body.set('kind', 'card')
-    body.set('cardNo', cardNo)
-    void action(async () => {
-      if (reservationGym) body.set('gymId', reservationGym)
-      await request('/me/door-access/requests', { method: 'POST', userId, body })
-      setCardNo('')
-    })
-  }
-
   const requests = snapshot?.requests ?? []
-  const facePending = requests.some(item => item.kind === 'face' && item.state === 'pending')
-  const cardPending = requests.some(item => item.kind === 'card' && item.state === 'pending')
+  const cardHints = snapshot?.cardHints ?? []
 
   return (
     <main className="mx-auto max-w-xl space-y-4 px-5 pt-5 pb-6">
@@ -267,25 +260,13 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
       {snapshot?.phoneReady && item.path === 'card' && <>
         <section className={panel} aria-labelledby="door-card-heading">
           <h2 id="door-card-heading" className={heading}><CreditCard size={18} aria-hidden="true" className="text-primary" />{t('门禁卡')}</h2>
-          <form onSubmit={submitCard} className="space-y-3">
-            <label className="block text-sm" htmlFor="door-card-number">{t('卡号')}</label>
-            <input id="door-card-number" autoComplete="off" required inputMode="numeric" maxLength={20} pattern={cardNumberPattern.source} title={t(cardNumberHint)} aria-describedby="door-card-hint"
-              className="min-h-11 w-full rounded-md border border-border bg-surface-2 px-3 font-mono focus:outline-primary" value={cardNo}
-              onInvalid={event => event.currentTarget.setCustomValidity(t(cardNumberHint))}
-              onChange={event => { event.currentTarget.setCustomValidity(''); setCardNo(event.target.value) }} disabled={busy || cardPending} />
-            <p id="door-card-hint" className="text-xs text-text-sub">{t(cardNumberHint)}</p>
-            <button type="submit" className={primaryButton + ' w-full'} disabled={busy || cardPending}>
-              {t(cardPending ? '卡号待审核' : '提交卡号')}
-            </button>
-          </form>
+          {cardHints.length > 0
+            ? <ul className="space-y-2">{cardHints.map(card => <li className="font-mono" key={card}>{card}</li>)}</ul>
+            : <p className="text-sm text-text-sub">{t('请联系门店工作人员录入并关联门禁卡。')}</p>}
         </section>
       </>}
       {snapshot?.phoneReady && item.path === 'face' && <>
         <section className="overflow-hidden rounded-lg border border-border bg-surface" aria-label={t('人脸通行')}>
-          {facePending ? <div className="flex items-center gap-3 p-5" role="status">
-            <Clock size={22} className="text-primary" /><span className="font-semibold">{t(statusLabels.pending)}</span>
-            <Link className="ml-auto text-sm font-medium underline" to={{ pathname: "/profile/door-access/status", search: params.toString() }}>{t('申请与通行状态')}</Link>
-          </div> : <>
             <dialog ref={cameraDialog} aria-label={t('人脸通行')} onCancel={event => { event.preventDefault(); closeCamera() }}
               className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-black p-0 text-white backdrop:bg-black">
               <div className="absolute inset-x-0 top-1/2 mx-auto grid -translate-y-1/2 place-items-center overflow-hidden" style={{ width: `min(100%, ${frameRatio * 100}dvh)`, aspectRatio: frameRatio, transform: mirrorPreview ? 'scaleX(-1)' : undefined }}>
@@ -303,14 +284,18 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
             </dialog>
             <div className="space-y-4 p-4">
               <div className="relative mx-auto grid aspect-[3/4] w-[min(94%,43dvh,21rem)] place-items-center overflow-hidden rounded-lg bg-surface-2">
-                {checkedPhoto && photoUrl
-                  ? <img src={photoUrl} alt={t('人脸照片')} className="absolute inset-0 size-full object-contain" style={{ transform: mirrorPreview ? 'scaleX(-1)' : undefined }} />
+                {(checkedPhoto && photoUrl) || savedUrl
+                  ? <img src={(checkedPhoto && photoUrl) || savedUrl} alt={t(checkedPhoto ? '待保存的人脸照片' : '当前人脸认证照片')} className="absolute inset-0 size-full object-contain" style={{ transform: mirrorPreview ? 'scaleX(-1)' : undefined }} />
                   : <div className="flex flex-col items-center gap-3 px-4 text-center text-text-sub">
                       <ScanFace size={48} strokeWidth={1.3} aria-hidden="true" />
                       <span role="status">{checking ? t('正在检查照片…') : t('请正视相机，保持头部端正')}</span>
                     </div>}
                 {checkedPhoto && <span role="status" className="absolute bottom-2 rounded-full bg-black/65 px-3 py-1 text-sm text-white">{t('照片质量检查通过')}</span>}
               </div>
+              {checkedPhoto && savedUrl && <div className="flex items-center gap-3 text-sm text-text-sub">
+                <img src={savedUrl} alt={t('当前人脸认证照片')} className="h-14 w-12 rounded-md object-cover" />
+                <span>{t('保存后将替换并删除当前照片。')}</span>
+              </div>}
               <div className="flex items-center gap-2">
                 <label className="flex flex-1 items-start gap-2 text-[0.9375rem] leading-6">
                   <input type="checkbox" className="mt-1 size-4 shrink-0 accent-primary" checked={consent} disabled={Boolean(stream) || checking || busy}
@@ -323,15 +308,14 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
               </div>
               <dialog ref={infoDialog} aria-labelledby="face-info-heading" className="fixed inset-0 m-auto w-[calc(100%-2.5rem)] max-w-sm rounded-xl border border-border bg-surface p-5 text-text backdrop:bg-black/50">
                 <h2 id="face-info-heading" className="font-display text-lg font-bold">{t('人脸照片使用说明')}</h2>
-                <p className="my-4 text-sm leading-6 text-text-sub">{t('照片仅用于门禁审核及海康互联设备下发，Fitbest 最多暂存七天，你可以在此撤回。你也可以只使用门禁卡。')}</p>
+                <p className="my-4 text-sm leading-6 text-text-sub">{t('照片仅用于门禁和海康互联设备下发。保存后的原图保存在私有 OSS，直到你主动删除或替换。你也可以只使用门禁卡。')}</p>
                 <button type="button" className={facePrimaryButton + ' w-full'} onClick={() => infoDialog.current?.close()}>{t('知道了')}</button>
               </dialog>
-              {checkedPhoto && <button className={facePrimaryButton + ' w-full'} disabled={busy || !consent} onClick={submitFace}>{t('提交人脸申请')}</button>}
+              {checkedPhoto && <button className={facePrimaryButton + ' w-full'} disabled={busy || !consent} onClick={submitFace}>{t(currentFaceId ? '替换并删除旧照片' : '保存人脸照片')}</button>}
               <button className={(checkedPhoto ? faceSecondaryButton : facePrimaryButton) + ' flex w-full items-center justify-center gap-2'} onClick={() => void startCamera()} disabled={!consent || busy || cameraBusy || checking}>
-                <Camera size={18} aria-hidden="true" />{t(checkedPhoto || error ? '重新拍摄' : '打开相机')}
+                <Camera size={18} aria-hidden="true" />{t(checkedPhoto || error ? '重新拍摄' : currentFaceId ? '拍摄新照片' : '打开相机')}
               </button>
             </div>
-          </>}
         </section>
         {requests.some(entry => entry.kind === 'face' && entry.state === 'approved') && <div className="rounded-lg border border-border bg-surface shadow-sm">
           <button type="button" className="flex min-h-12 w-full items-center justify-center gap-2 px-4 py-3 text-sm font-medium text-danger disabled:opacity-50"
@@ -341,7 +325,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
           <dialog ref={deleteDialog} aria-labelledby="delete-face-title" aria-describedby="delete-face-desc"
             className="fixed inset-0 m-auto w-[calc(100%-2.5rem)] max-w-sm rounded-xl border border-border bg-surface p-5 text-text shadow-xl backdrop:bg-black/50">
             <h2 id="delete-face-title" className="font-display text-lg font-bold">{t('删除人脸？')}</h2>
-            <p id="delete-face-desc" className="mt-2 text-sm leading-6 text-text-sub">{t('删除后将撤销各门店的人脸通行权限。如需再次刷脸通行，请重新申请。')}</p>
+            <p id="delete-face-desc" className="mt-2 text-sm leading-6 text-text-sub">{t('删除后将撤销人脸通行权限。如需再次刷脸通行，请重新录入。')}</p>
             <div className="mt-5 grid grid-cols-2 gap-3">
               <button type="button" autoFocus className={faceSecondaryButton} onClick={() => deleteDialog.current?.close()}>{t('取消')}</button>
               <button type="button" className="min-h-11 rounded-md bg-danger px-3 text-sm font-semibold text-white" disabled={busy} onClick={() => {
@@ -360,7 +344,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
         </div>
         {!requests.length && !snapshot.grants.length && <p className="rounded-md bg-surface-2 py-5 text-center text-sm text-text-sub">{t('暂无申请')}</p>}
         {requests.map(item => <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2 text-sm" key={item.id}>
-          <span>{t(item.kind === 'face' ? '人脸' : '门禁卡')} {item.card_hint} <span className="inline-block rounded-full bg-surface-2 px-2 py-0.5 text-xs text-text-sub">{t(statusLabels[item.state] || item.state)}</span></span>
+          <span>{t(item.kind === 'face' ? '人脸' : '门禁卡')} {item.card_hint} <span className="inline-block rounded-full bg-surface-2 px-2 py-0.5 text-xs text-text-sub">{t(item.id === currentFaceId ? '已保存' : statusLabels[item.state] || item.state)}</span></span>
           {item.state === 'pending' && <button className={button} disabled={busy} onClick={() =>
             void action(() => request(`/me/door-access/requests/${item.id}`, { method: 'DELETE', userId }))
           }>{t('撤回')}</button>}

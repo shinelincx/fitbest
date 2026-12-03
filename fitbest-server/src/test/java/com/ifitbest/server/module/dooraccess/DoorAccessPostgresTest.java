@@ -1,6 +1,11 @@
 package com.ifitbest.server.module.dooraccess;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -46,6 +51,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.util.LinkedMultiValueMap;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -87,10 +94,87 @@ class DoorAccessPostgresTest {
     @Autowired JwtCodec jwt;
     @Autowired DoorAccessSync sync;
     @Autowired DoorAccessSettings settings;
+    @Autowired DoorAccessPhotos photos;
+    @Autowired StoreReservationEvents events;
+    @MockitoBean DoorAccessPhotoObjects objects;
+    @MockitoSpyBean DoorFaceQuality faceQuality;
 
     @AfterAll
     static void stopFake() {
         FAKE.server.stop(0);
+    }
+
+    @Test
+    void staffCanRecordACardBeforeLinkingAVerifiedTrainingAccount() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID gym = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?, '会员验收', ?)", org, org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code) VALUES (?,?,'会员试点',?)", gym, org, gym.toString());
+        db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?, '训练昵称',now())", user);
+        db.update("""
+            INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())
+            """, UUID.randomUUID(), user, testPhone(user));
+        String token = admin(actor, org, "org_admin", null, testPhone(actor));
+        String path = "/api/v1/admin/door-access/gyms/" + gym + "/members";
+        var response = call(HttpMethod.POST, path, token, Map.of("name", "会员姓名", "cardNo", "000042"));
+        assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+        JsonNode profile = new ObjectMapper().readTree(response.getBody());
+        assertThat(profile.path("card_no").asText()).isEqualTo("000042");
+        assertThat(profile.path("user_id").isNull()).isTrue();
+
+        var linked = call(HttpMethod.PUT, path + "/" + profile.path("id").asText(), token,
+            Map.of("name", "会员姓名", "cardNo", "000042", "phone", testPhone(user)));
+        assertThat(linked.getStatusCode().is2xxSuccessful()).isTrue();
+        JsonNode associated = new ObjectMapper().readTree(linked.getBody());
+        assertThat(associated.path("user_id").asText()).isEqualTo(user.toString());
+        assertThat(associated.path("name").asText()).isEqualTo("会员姓名");
+
+        var duplicate = call(HttpMethod.POST, path, token, Map.of("name", "另一会员", "cardNo", "000043", "phone", testPhone(user)));
+        assertThat(duplicate.getStatusCode().value()).isEqualTo(409);
+    }
+
+    @Test
+    void currentPhotoIsPrivateAndFailedReplacementKeepsThePreviousOriginal() throws Exception {
+        UUID user = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        for (UUID identity : List.of(user, other)) {
+            db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'照片验收',now())", identity);
+            db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())",
+                UUID.randomUUID(), identity, testPhone(identity));
+        }
+        var saved = new java.util.concurrent.ConcurrentHashMap<String, byte[]>();
+        doReturn(new DoorFaceQuality.Result(true, List.of())).when(faceQuality).assess(any(byte[].class));
+        doAnswer(call -> saved.put(call.getArgument(0), call.getArgument(1))).when(objects).put(anyString(), any(byte[].class));
+        doAnswer(call -> saved.get(call.getArgument(0))).when(objects).read(anyString());
+        doAnswer(call -> saved.remove(call.getArgument(0))).when(objects).delete(anyString());
+
+        String token = jwt.signAccess(user.toString());
+        var first = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(140, 140, BufferedImage.TYPE_INT_RGB), "png", first);
+        byte[] original = first.toByteArray();
+        String id = receipt(submit(token, "face", null, original, true));
+        assertThat(saved.values()).anySatisfy(value -> assertThat(value).containsExactly(original));
+        String path = "/api/v1/me/door-access/face/";
+        assertThat(call(HttpMethod.GET, path + id, token, null).getBody()).contains("image");
+        assertThat(call(HttpMethod.GET, path + id, jwt.signAccess(other.toString()), null).getStatusCode().value()).isEqualTo(404);
+
+        doThrow(new IllegalStateException("模拟存储故障")).when(objects).put(anyString(), any(byte[].class));
+        assertThat(submit(token, "face", null, original, true).getStatusCode().value()).isEqualTo(503);
+        assertThat(call(HttpMethod.GET, path + id, token, null).getStatusCode().is2xxSuccessful()).isTrue();
+
+        doAnswer(call -> saved.put(call.getArgument(0), call.getArgument(1))).when(objects).put(anyString(), any(byte[].class));
+        String replacement = receipt(submit(token, "face", null, original, true));
+        assertThat(replacement).isNotEqualTo(id);
+        assertThat(call(HttpMethod.GET, path + id, token, null).getStatusCode().value()).isEqualTo(404);
+        photos.cleanupOriginals();
+        assertThat(saved.keySet()).containsExactly(DoorAccessPhotoObjects.PREFIX + replacement);
+
+        assertThat(call(HttpMethod.DELETE, "/api/v1/me/door-access/face", token, null).getStatusCode().value()).isEqualTo(204);
+        assertThat(call(HttpMethod.GET, path + replacement, token, null).getStatusCode().value()).isEqualTo(404);
+        photos.cleanupOriginals();
+        assertThat(saved).isEmpty();
     }
 
     @Test
@@ -212,31 +296,28 @@ class DoorAccessPostgresTest {
             db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())",
                 UUID.randomUUID(), user, testPhone(user));
             String token = jwt.signAccess(user.toString());
-            var form = new LinkedMultiValueMap<String, Object>();
-            form.add("kind", "card");
-            form.add("cardNo", testPhone(user));
-            form.add("gymId", gym.toString());
-            var headers = headers(token);
-            headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-            String request = receipt(http.exchange("/api/v1/me/door-access/requests", HttpMethod.POST,
-                new HttpEntity<>(form, headers), String.class));
-            assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/requests/" + request + "/review", platform,
-                Map.of("approve", true)).getStatusCode().value()).isEqualTo(200);
+            assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/gyms/" + gym + "/members", platform,
+                Map.of("name", "预约会员", "cardNo", "000735", "phone", testPhone(user))).getStatusCode().value()).isEqualTo(200);
             var root = "/api/v1/me/store-reservations";
             String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString())));
             FAKE.rows.set(List.of(Map.of("personNo", "OTHER-PERSON", "deviceSerial", doorSerial,
                 "dataType", 2, "operateType", 1, "sendStatus", 1)));
             step(user);
             db.update("UPDATE door_access_grants SET attempted_at=now()-interval '4 minutes' WHERE reservation_id=?", UUID.fromString(id));
-            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 736, testPhone(user)));
+            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 736, "000735"));
             step(user);
             assertThat(state(user)).isEqualTo("failed");
+            events.monitor();
+            events.monitor();
+            String inbox = call(HttpMethod.GET, "/api/v1/me/notifications", token, null).getBody();
+            assertThat(inbox).containsOnlyOnce("预约门禁暂未就绪").contains("请联系门店工作人员协助入场");
+            assertThat(call(HttpMethod.GET, root, token, null).getBody()).contains("\"state\":\"confirmed\"");
             FAKE.noPendingIssue.set(true);
             FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 735, testPhone(actor)));
             step(user);
             assertThat(state(user)).isEqualTo("failed");
             FAKE.noPendingIssue.set(false);
-            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 735, testPhone(user)));
+            FAKE.reservationPermission.set(reservationPermission(serial, doorSerial, 735, "000735"));
             step(user);
             db.update("UPDATE door_access_grants SET attempted_at=now()-interval '4 minutes' WHERE reservation_id=?", UUID.fromString(id));
             step(user);
@@ -310,8 +391,10 @@ class DoorAccessPostgresTest {
         db.update("DELETE FROM door_access_teams WHERE org_id=?", org);
         db.update("DELETE FROM door_access_card_claims WHERE org_id=?", org);
         db.update("DELETE FROM door_access_members WHERE org_id=?", org);
+        db.update("DELETE FROM door_member_profiles WHERE org_id=?", org);
         db.update("DELETE FROM door_access_requests WHERE org_id=?", org);
         for (UUID user : users) {
+            db.update("DELETE FROM notifications WHERE user_id=?", user);
             db.update("DELETE FROM user_identities WHERE user_id=?", user);
             db.update("DELETE FROM users WHERE id=?", user);
         }
@@ -369,8 +452,10 @@ class DoorAccessPostgresTest {
             assertThat(quality.getBody()).contains("NO_FACE");
             assertThat(db.queryForObject("SELECT count(*) FROM door_access_requests WHERE user_id=?", Integer.class, user)).isZero();
             assertThat(submit(token, "face", null, bytes.toByteArray(), false).getStatusCode().value()).isEqualTo(400);
-            String face = receipt(submit(token, "face", null, bytes.toByteArray(), true));
-            String card = receipt(submit(token, "card", "001234", null, false));
+            assertThat(submit(token, "face", null, bytes.toByteArray(), true).getStatusCode().value()).isEqualTo(400);
+            assertThat(submit(token, "card", "001234", null, false).getStatusCode().value()).isEqualTo(400);
+            String face = legacyRequest(user, "face", null, bytes.toByteArray());
+            String card = legacyRequest(user, "card", "001234", null);
             assertThat(call(HttpMethod.GET, "/api/v1/admin/door-access/queue", other, null).getStatusCode().value()).isEqualTo(403);
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/lookup", other,
                 Map.of("gymId", GYM, "phone", PHONE)).getStatusCode().value()).isEqualTo(404);
@@ -558,7 +643,7 @@ class DoorAccessPostgresTest {
             db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'按设备授权测试',now())", secondUser);
             db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone','13900000891',now())",
                 UUID.randomUUID(), secondUser);
-            String card = receipt(submit(jwt.signAccess(secondUser.toString()), "card", "002343", null, false));
+            String card = legacyRequest(secondUser, "card", "002343", null);
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/requests/" + card + "/review",
                 platform, Map.of("approve", true)).getStatusCode().value()).isEqualTo(200);
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/grants", platform,
@@ -620,6 +705,15 @@ class DoorAccessPostgresTest {
         db.update("INSERT INTO admin_users(id,org_id,gym_id,name,phone,password_hash,role) VALUES (?,?,?,'测试管理员',?,'test',?::\"AdminRole\")",
             id, org, gym, phone, role);
         return jwt.signAdmin(new AdminPayload(id.toString(), role, org.toString(), gym == null ? null : gym.toString(), 0));
+    }
+
+    private String legacyRequest(UUID user, String kind, String card, byte[] photo) {
+        UUID id = UUID.randomUUID();
+        db.update("""
+            INSERT INTO door_access_requests(id,user_id,kind,state,card_no,photo,photo_until,consent_at)
+            VALUES (?,?,?,'pending',?,?,now()+interval '7 days',now())
+            """, id, user, kind, card, photo == null ? null : photos.store(photo));
+        return id.toString();
     }
 
     private ResponseEntity<String> submit(String token, String kind, String card, byte[] photo, boolean consent) {

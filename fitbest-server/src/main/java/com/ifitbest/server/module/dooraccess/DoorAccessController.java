@@ -62,24 +62,18 @@ public class DoorAccessController {
     @PostMapping(value = "/me/door-access/face-quality", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<DoorFaceQuality.Result> faceQuality(@CurrentUser UUID user, @RequestParam MultipartFile photo) throws IOException {
         if (access.phone(user) == null) throw BizException.badRequest("请先绑定已验证手机号");
-        Long count = redis.execute(LOOKUP_LIMIT, List.of("fitbest:door:quality:" + user));
-        if (count == null || count > 10) throw new BizException(429, "检查过于频繁，请稍后再试");
+        rateLimitFace(user);
         return privateResponse(quality.assess(photo.getBytes()));
     }
 
     @Authed
     @PostMapping(value = "/me/door-access/requests", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Map<String, UUID> submit(@CurrentUser UUID user, @RequestParam String kind,
-                                    @RequestParam(required = false) String cardNo,
                                     @RequestParam(required = false) MultipartFile photo,
-                                    @RequestParam(defaultValue = "false") boolean consent,
-                                    @RequestParam(required = false) UUID gymId) throws IOException {
-        if (gymId != null) {
-            UUID org = reservations.openOrganization(gymId);
-            return Map.of("id", access.submitForOrganization(user, org, kind, cardNo, getPhoto(photo), consent));
-        }
-
-        return Map.of("id", access.submit(user, kind, cardNo, getPhoto(photo), consent));
+                                    @RequestParam(defaultValue = "false") boolean consent) throws IOException {
+        if (!"face".equals(kind)) throw BizException.badRequest("请联系门店工作人员录入并关联门禁卡");
+        rateLimitFace(user);
+        return Map.of("id", access.saveFace(user, getPhoto(photo), consent));
     }
 
     @Authed
@@ -87,6 +81,20 @@ public class DoorAccessController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void withdraw(@CurrentUser UUID user, @PathVariable UUID id) {
         access.withdraw(user, id);
+    }
+
+    @Authed
+    @PostMapping(value = "/me/door-access/face", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, UUID> saveFace(@CurrentUser UUID user, @RequestParam MultipartFile photo,
+            @RequestParam(defaultValue = "false") boolean consent) throws IOException {
+        rateLimitFace(user);
+        return Map.of("id", access.saveFace(user, getPhoto(photo), consent));
+    }
+
+    @Authed
+    @GetMapping("/me/door-access/face/{id}")
+    public ResponseEntity<Map<String, String>> currentFace(@CurrentUser UUID user, @PathVariable UUID id) {
+        return privateResponse(Map.of("image", java.util.Base64.getEncoder().encodeToString(photos.current(user, id))));
     }
 
     @Authed
@@ -139,7 +147,10 @@ public class DoorAccessController {
                                    @RequestParam(required = false) MultipartFile photo,
                                    @RequestParam(defaultValue = "false") boolean consent) throws IOException {
         rateLimit(admin);
-        return Map.of("id", access.enroll(admin, gymId, phone, kind, cardNo, getPhoto(photo), consent));
+        if (!"face".equals(kind) && (!"card".equals(kind) || photo != null)) throw BizException.badRequest("无效的门禁凭证类型");
+        return Map.of("id", "face".equals(kind)
+            ? access.enrollFace(admin, gymId, access.findUser(phone), getPhoto(photo), consent)
+            : access.enrollCard(admin, gymId, phone, cardNo));
     }
 
     @AuthedAdmin
@@ -185,6 +196,11 @@ public class DoorAccessController {
         access.removeCredential(admin, removal.userId(), removal.gymId(), removal.kind());
     }
 
+    private void rateLimitFace(UUID user) {
+        Long count = redis.execute(LOOKUP_LIMIT, List.of("fitbest:door:quality:" + user));
+        if (count == null || count > 10) throw new BizException(429, "操作过于频繁，请稍后再试");
+    }
+
     private void rateLimit(AdminPayload admin) {
         Long count = redis.execute(LOOKUP_LIMIT, List.of("fitbest:door:lookup:" + admin.aid()));
         if (count == null || count > 30) throw new BizException(429, "查询过于频繁，请稍后再试");
@@ -198,7 +214,7 @@ public class DoorAccessController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 
-    private static ResponseEntity<byte[]> image(byte[] bytes) {
+    static ResponseEntity<byte[]> image(byte[] bytes) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG)
             .header("Referrer-Policy", "no-referrer").body(bytes);
     }

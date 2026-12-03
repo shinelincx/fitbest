@@ -98,17 +98,35 @@ class StoreReservationEvents {
     void monitor() {
         transactions.executeWithoutResult(tx -> {
             var row = access.first("""
-                SELECT b.id,b.user_id,s.name FROM store_reservations b
-                JOIN gyms s ON s.id=b.gym_id JOIN door_access_grants g ON g.reservation_id=b.id
-                WHERE b.state='confirmed' AND b.opens_at<=now() AND b.ends_at>now() AND b.notified_at IS NULL
-                  AND g.face_state IS DISTINCT FROM 'active' AND g.card_state IS DISTINCT FROM 'active'
+                SELECT b.id,b.user_id,s.name,b.starts_at,b.timezone,
+                    CASE WHEN g.face_state='active' AND g.card_state='failed' THEN '刷脸'
+                         WHEN g.card_state='active' AND g.face_state='failed' THEN '刷卡' END AS available_method
+                FROM store_reservations b JOIN gyms s ON s.id=b.gym_id
+                JOIN door_access_grants g ON g.reservation_id=b.id
+                WHERE b.state='confirmed' AND b.entered_at IS NULL AND b.ends_at>now()
+                  AND (
+                    (b.partial_notice_at IS NULL AND (
+                        (g.face_state='active' AND g.card_state='failed')
+                        OR (g.card_state='active' AND g.face_state='failed')))
+                    OR (b.notified_at IS NULL AND g.face_state IS DISTINCT FROM 'active'
+                        AND g.card_state IS DISTINCT FROM 'active'
+                        AND (g.state IN ('failed','revoking','revoked') OR b.opens_at<=now()))
+                  )
                 ORDER BY b.opens_at LIMIT 1 FOR UPDATE OF b SKIP LOCKED
                 """);
             if (row == null) return;
             UUID id = (UUID) row.get("id");
-            StoreReservations.notifyUser(db, (UUID) row.get("user_id"), id, "预约门禁暂未就绪",
-                row.get("name") + "的预约入口暂未确认可用凭证，请联系门店协助。");
-            db.update("UPDATE store_reservations SET notified_at=now() WHERE id=?", id);
+            String method = (String) row.get("available_method");
+            String start = StoreReservations.time(row, "starts_at")
+                .atZoneSameInstant(ZoneId.of((String) row.get("timezone")))
+                .format(DateTimeFormatter.ofPattern("M月d日 HH:mm"));
+            String booking = row.get("name") + " " + start + " 的预约";
+            StoreReservations.notifyUser(db, (UUID) row.get("user_id"), id,
+                method == null ? "预约门禁暂未就绪" : "预约部分门禁凭证下发失败",
+                method == null ? booking + "仍有效，请联系门店工作人员协助入场。"
+                    : booking + "仍有效，可使用" + method + "入场。");
+            db.update(method == null ? "UPDATE store_reservations SET notified_at=now() WHERE id=?"
+                : "UPDATE store_reservations SET partial_notice_at=now() WHERE id=?", id);
         });
         if (!cloud.enabled()) return;
         transactions.executeWithoutResult(tx -> {

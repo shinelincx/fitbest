@@ -28,19 +28,31 @@ import com.ifitbest.server.common.error.BizException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 class DoorAccessPhotos {
     private static final int MAX_CAMERA_BYTES = 5 * 1024 * 1024;
     private static final String TICKET_FORMAT = "[0-9]{10}\\.[A-Za-z0-9_-]{43}";
     private final JdbcTemplate db;
+    private final DoorAccessPhotoObjects objects;
+    private final TransactionTemplate independent;
+    private final TransactionTemplate cleanup;
     private final String origin;
     private final String secret;
     private final SecureRandom random = new SecureRandom();
 
-    DoorAccessPhotos(JdbcTemplate db, @Value("${FITBEST_DOOR_ACCESS_PUBLIC_ORIGIN:}") String origin,
+    DoorAccessPhotos(JdbcTemplate db, DoorAccessPhotoObjects objects, PlatformTransactionManager manager,
+                     @Value("${FITBEST_DOOR_ACCESS_PUBLIC_ORIGIN:}") String origin,
                      @Value("${FITBEST_DOOR_ACCESS_PHOTO_KEY:}") String secret) {
         this.db = db;
+        this.objects = objects;
+        independent = new TransactionTemplate(manager);
+        independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        cleanup = new TransactionTemplate(manager);
         this.origin = origin.replaceAll("/+$", "");
         this.secret = secret;
     }
@@ -54,9 +66,73 @@ class DoorAccessPhotos {
         return crypt(false, bytes);
     }
 
+    String storeOriginal(UUID id, byte[] bytes) {
+        requireSecret();
+        String key = DoorAccessPhotoObjects.PREFIX + id;
+        independent.executeWithoutResult(status -> db.update("""
+            INSERT INTO door_access_photo_cleanup(object_key,next_attempt) VALUES (?,now()+interval '1 hour')
+            """, key));
+        try {
+            objects.put(key, bytes);
+        } catch (IllegalStateException ex) {
+            throw new BizException(503, ex.getMessage());
+        }
+        return key;
+    }
+
+    void retainOriginal(String key) {
+        db.update("DELETE FROM door_access_photo_cleanup WHERE object_key=?", key);
+    }
+
+    void scheduleOriginalDeletion(String key) {
+        db.update("""
+            INSERT INTO door_access_photo_cleanup(object_key) VALUES (?)
+            ON CONFLICT(object_key) DO UPDATE SET next_attempt=now()
+            """, key);
+    }
+
+    @Scheduled(fixedDelay = 15000)
+    void cleanupOriginals() {
+        cleanup.executeWithoutResult(status -> db.query("""
+            SELECT object_key FROM door_access_photo_cleanup WHERE next_attempt<=now()
+              AND NOT EXISTS (SELECT 1 FROM door_access_requests r WHERE r.oss_key=object_key AND r.state='approved')
+            ORDER BY next_attempt LIMIT 1 FOR UPDATE SKIP LOCKED
+            """, (rs, row) -> rs.getString("object_key")).stream().findFirst().ifPresent(key -> {
+                try {
+                    objects.delete(key);
+                    db.update("DELETE FROM door_access_photo_cleanup WHERE object_key=?", key);
+                } catch (IllegalStateException ex) {
+                    db.update("UPDATE door_access_photo_cleanup SET next_attempt=now()+interval '1 minute' WHERE object_key=?", key);
+                }
+            }));
+    }
+
+    byte[] current(UUID user, UUID photo) {
+        return db.query("""
+            SELECT oss_key FROM door_access_requests
+             WHERE user_id=? AND id=? AND kind='face' AND state='approved' AND consent_at IS NOT NULL AND oss_key IS NOT NULL
+            """, (rs, row) -> normalize(objects.read(rs.getString("oss_key"))), user, photo).stream()
+            .findFirst().orElseThrow(() -> BizException.notFound("照片不可用"));
+    }
+
+    void allowDeliveryFetch(UUID photo) {
+        if (photo == null) return;
+        // Commit before calling 海康 because its first download can occur during the request.
+        independent.executeWithoutResult(status -> db.update("""
+            UPDATE door_access_requests SET fetch_until=now()+interval '15 minutes'
+            WHERE id=? AND state='approved' AND consent_at IS NOT NULL AND oss_key IS NOT NULL
+            """, photo));
+    }
+
     String share(UUID id) {
         if (!origin.matches("https://[A-Za-z0-9.-]+(?::[0-9]+)?")) {
             throw new IllegalStateException("未配置门禁照片的 HTTPS 站点");
+        }
+        if (Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM door_access_requests WHERE id=? AND oss_key IS NOT NULL)
+            """, Boolean.class, id))) {
+            // 海康 keeps the URL on the person. The database opens a new short fetch window for each delivery.
+            return sharePrefix(id) + "oss." + ticket(id, 0);
         }
         long expires = Instant.now().getEpochSecond() + 900;
         return sharePrefix(id) + expires + "." + ticket(id, expires);
@@ -64,7 +140,7 @@ class DoorAccessPhotos {
 
     boolean expiredShare(UUID id, String url) {
         String ticket = sharedTicket(id, url);
-        return ticket != null && Long.parseLong(ticket.substring(0, 10)) <= Instant.now().getEpochSecond();
+        return ticket != null && !ticket.startsWith("oss.") && Long.parseLong(ticket.substring(0, 10)) <= Instant.now().getEpochSecond();
     }
 
     boolean isShare(UUID id, String url) {
@@ -75,7 +151,7 @@ class DoorAccessPhotos {
         String prefix = sharePrefix(id);
         if (!url.startsWith(prefix)) return null;
         String ticket = url.substring(prefix.length());
-        return ticket.matches(TICKET_FORMAT) ? ticket : null;
+        return ticket.matches(TICKET_FORMAT) || ticket.matches("oss[.][A-Za-z0-9_-]{43}") ? ticket : null;
     }
 
     private String sharePrefix(UUID id) {
@@ -83,6 +159,15 @@ class DoorAccessPhotos {
     }
 
     byte[] shared(UUID id, String ticket) {
+        if (secret.length() >= 32 && ticket != null && ticket.matches("oss[.][A-Za-z0-9_-]{43}")
+            && MessageDigest.isEqual(ticket(id, 0).getBytes(StandardCharsets.US_ASCII),
+                ticket.substring(4).getBytes(StandardCharsets.US_ASCII))) {
+            return db.query("""
+                SELECT oss_key FROM door_access_requests
+                WHERE id=? AND state='approved' AND consent_at IS NOT NULL AND fetch_until>now() AND oss_key IS NOT NULL
+                """, (rs, row) -> normalize(objects.read(rs.getString("oss_key"))), id).stream()
+                .findFirst().orElseThrow(() -> BizException.notFound("照片不可用"));
+        }
         if (secret.length() < 32 || ticket == null || !ticket.matches(TICKET_FORMAT)) {
             throw BizException.notFound("照片不可用");
         }

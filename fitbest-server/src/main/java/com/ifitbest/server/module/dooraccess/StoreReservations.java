@@ -200,7 +200,8 @@ class StoreReservations {
         var slot = ranges(gym, rule, now).stream().filter(s -> s.start().equals(start) && s.end().isEqual(selection.endsAt())).findFirst()
             .orElseThrow(() -> conflict("此预约时段当前不可用"));
         if (!now.isBefore(start.minusMinutes(rule.cutoffMinutes()))) throw conflict("该时段已过预约截止时间");
-        if (!"ready".equals(eligibility(user, gym.orgId()))) throw conflict("请先完成该门店所属组织的门禁开通");
+        var credentials = access.reservationCredentials(gym.orgId(), user);
+        if (access.phone(user) == null || !credentials.present()) throw conflict("请先录入可用的人脸或请门店关联门禁卡");
 
         if (Boolean.TRUE.equals(db.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM store_reservations
@@ -219,12 +220,12 @@ class StoreReservations {
             VALUES(?,?,?,?,?,?,?,?,?)
             """, id, user, gym.id(), rule.deviceId(), start, slot.end(), start.minusMinutes(rule.earlyMinutes()),
             gym.timezone(), rule.cutoffMinutes());
+        access.attachReservationCredentials(gym.orgId(), user, credentials);
         db.update("""
             INSERT INTO door_access_grants(id,user_id,gym_id,device_id,reservation_id,allowed,expires_at,face_state,card_state)
-            SELECT ?,?,?,?,?,true,?,CASE WHEN face_id IS NOT NULL THEN 'queued' END,
-                   CASE WHEN card_id IS NOT NULL THEN 'queued' END
-            FROM door_access_members WHERE org_id=? AND user_id=?
-            """, id, user, gym.id(), rule.deviceId(), id, slot.end(), gym.orgId(), user);
+            VALUES (?,?,?,?,?,true,?,?,?)
+            """, id, user, gym.id(), rule.deviceId(), id, slot.end(),
+            credentials.face() == null ? null : "queued", credentials.card() == null ? null : "queued");
         return booking(id);
     }
 
@@ -264,15 +265,7 @@ class StoreReservations {
 
     private String eligibility(UUID user, UUID org) {
         if (access.phone(user) == null) return "phone_required";
-        var member = access.first("""
-            SELECT m.user_id FROM door_access_members m
-            LEFT JOIN door_access_requests f ON f.id=m.face_id AND f.state='approved'
-            LEFT JOIN door_access_requests c ON c.id=m.card_id AND c.state='approved'
-            WHERE m.org_id=? AND m.user_id=? AND (c.card_no IS NOT NULL OR
-              f.id IS NOT NULL AND ((f.photo IS NOT NULL AND f.photo_until>now())
-                                   OR (m.remote_face_id=f.id AND m.remote_face_key IS NOT NULL)))
-            """, org, user);
-        if (member != null) return "ready";
+        if (access.reservationCredentials(org, user).present()) return "ready";
         if (access.first("""
             SELECT id FROM door_access_requests WHERE org_id=? AND user_id=? AND state='pending' LIMIT 1
             """, org, user) != null) return "pending";

@@ -633,3 +633,39 @@ test('储物柜锁状态缺失时仍可同步箱格并查看双来源记录', as
   await page.getByText('开箱 · 待验收或配置').click()
   await expect(dialog.getByRole('button', { name: '提交指令' })).toBeDisabled()
 })
+
+test('会员可以先录卡，再通过已验证手机号关联 Fitbest 账号', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  await page.route('**/admin/door-access/gyms', route => route.fulfill({ json: [{ id: 'gym-xm', name: '厦门运动馆' }] }))
+  await page.route('**/admin/door-access/lookup', route => route.fulfill({ json: {
+    userId: 'user-fixture', nickname: '训练昵称', phoneHint: '139****0300',
+  } }))
+  const members: Array<Record<string, string | null>> = []
+  await page.route('**/admin/door-access/gyms/gym-xm/members**', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: members })
+    const input = route.request().postDataJSON()
+    const row = { id: 'member-1', name: input.name, card_no: input.cardNo,
+      user_id: input.phone ? 'user-fixture' : null, nickname: input.phone ? '训练昵称' : null,
+      phone_hint: input.phone ? '139****0300' : null, face_id: null }
+    members.splice(0, members.length, row)
+    return route.fulfill({ json: row })
+  })
+
+  await page.goto('/fit-best/door-members')
+  await page.getByRole('button', { name: '新建会员' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: '会员姓名' }).fill('试点会员')
+  await dialog.getByRole('textbox', { name: '门禁卡号' }).fill('000735')
+  await dialog.getByRole('button', { name: '保存会员' }).click()
+  const member = page.getByRole('row').filter({ hasText: '试点会员' })
+  await expect(member.getByRole('cell', { name: '000735' })).toBeVisible()
+  await expect(member.getByRole('cell', { name: '未关联' })).toBeVisible()
+
+  await member.getByRole('button', { name: '编辑' }).click()
+  await dialog.getByRole('textbox', { name: '已验证手机号' }).fill('13900000300')
+  await dialog.getByRole('button', { name: '查找账号' }).click()
+  await expect(dialog.getByText('将关联 训练昵称')).toBeVisible()
+  await dialog.getByRole('button', { name: '保存会员' }).click()
+  await expect(member.getByRole('cell', { name: '训练昵称 · 139****0300' })).toBeVisible()
+})

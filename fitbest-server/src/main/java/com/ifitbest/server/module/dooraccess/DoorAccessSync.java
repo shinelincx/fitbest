@@ -133,8 +133,9 @@ class DoorAccessSync {
             throw new IllegalStateException("门店设备映射已变更，需先处理历史授权");
         }
         boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
-        UUID face = allowed ? (UUID) member.get("face_id") : null;
-        UUID card = allowed ? (UUID) member.get("card_id") : null;
+        UUID reservationId = (UUID) grant.get("reservation_id");
+        UUID face = allowed && (reservationId == null || grant.get("face_state") != null) ? (UUID) member.get("face_id") : null;
+        UUID card = allowed && (reservationId == null || grant.get("card_state") != null) ? (UUID) member.get("card_id") : null;
         String person = (String) member.get("remote_person");
         String batch = (String) grant.get("batch_no");
         String group = (String) grant.get("remote_group");
@@ -163,7 +164,6 @@ class DoorAccessSync {
                 site.authTeamNo(), person, org, user);
         }
         db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
-        UUID reservationId = (UUID) grant.get("reservation_id");
         UUID pendingFaceGrant = face != null && group == null && !face.equals(grant.get("effective_face_id")) ? id : null;
         boolean changed;
         if (!allowed && reservationId != null) {
@@ -174,8 +174,10 @@ class DoorAccessSync {
             changed = syncCredential(site, person, org, user, member, "face", 3, pendingFaceGrant)
                 | syncCredential(site, person, org, user, member, "card", 1, null);
         } else {
-            changed = prepareReservationCredential(site, person, org, user, member, "face", 3, pendingFaceGrant)
-                | prepareReservationCredential(site, person, org, user, member, "card", 1, null);
+            changed = (face != null || member.get("face_id") == null)
+                && prepareReservationCredential(site, person, org, user, member, "face", 3, pendingFaceGrant);
+            changed |= (card != null || member.get("card_id") == null)
+                && prepareReservationCredential(site, person, org, user, member, "card", 1, null);
             var remote = access.first("SELECT remote_face_id,remote_card_id,remote_face_key,remote_card_key "
                 + "FROM door_access_members WHERE org_id=? AND user_id=?", org, user);
             boolean faceReady = face != null && face.equals(remote.get("remote_face_id")) && remote.get("remote_face_key") != null;
@@ -220,6 +222,7 @@ class DoorAccessSync {
         }
         db.update("UPDATE door_access_grants SET attempted_at=now() WHERE id=?", id);
         try {
+            if (allowed) photos.allowDeliveryFetch(face);
             batch = cloud.issue(site);
         } catch (DoorAccessCloud.Failure e) {
             if (e.code == 120524 && allowed && (reservationId == null
@@ -322,9 +325,10 @@ class DoorAccessSync {
             if ("face".equals(kind)) {
                 var row = access.first("""
                     SELECT id FROM door_access_requests WHERE id=? AND state='approved' AND consent_at IS NOT NULL
-                      AND photo IS NOT NULL AND photo_until>now()
+                      AND (oss_key IS NOT NULL OR (photo IS NOT NULL AND photo_until>now()))
                     """, desired);
                 if (row == null) throw new IllegalStateException("待下发的人脸原图已清理，请重新采集");
+                photos.allowDeliveryFetch(desired);
                 content = photos.share(desired);
             } else {
                 var row = access.first("SELECT card_no FROM door_access_requests WHERE id=? AND state='approved'", desired);

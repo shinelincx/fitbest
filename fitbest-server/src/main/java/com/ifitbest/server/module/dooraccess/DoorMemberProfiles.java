@@ -1,0 +1,94 @@
+package com.ifitbest.server.module.dooraccess;
+
+import static com.ifitbest.server.common.error.BizException.badRequest;
+import static com.ifitbest.server.common.error.BizException.conflict;
+import static com.ifitbest.server.common.error.BizException.notFound;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+class DoorMemberProfiles {
+    record Input(String name, String cardNo, String phone) {}
+
+    private static final String PROFILE = """
+        SELECT p.id,p.name,p.card_no,p.user_id,u.nickname,
+          (SELECT r.id FROM door_access_requests r WHERE r.user_id=u.id AND u.status='active'
+              AND r.kind='face' AND r.state='approved' AND r.oss_key IS NOT NULL AND r.consent_at IS NOT NULL) AS face_id,
+          CASE WHEN u.status='active' THEN (
+            SELECT left(i.identifier,3)||'****'||right(i.identifier,4) FROM user_identities i
+            WHERE i.user_id=p.user_id AND i.type='phone' AND i.verified_at IS NOT NULL LIMIT 1
+          ) END AS phone_hint
+        FROM door_member_profiles p LEFT JOIN users u ON u.id=p.user_id
+        """;
+
+    private final JdbcTemplate db;
+    private final DoorAccessService access;
+
+    DoorMemberProfiles(JdbcTemplate db, DoorAccessService access) {
+        this.db = db;
+        this.access = access;
+    }
+
+    List<Map<String, Object>> list(AdminPayload actor, UUID gym, int offset) {
+        UUID org = (UUID) access.gym(actor, gym).get("org_id");
+        return db.queryForList(PROFILE + """
+            WHERE p.org_id=? AND (? OR p.gym_id=?) ORDER BY p.name,p.id LIMIT 100 OFFSET ?
+            """, org, !"gym_admin".equals(actor.role()), gym, Math.max(0, offset));
+    }
+
+    Map<String, Object> profile(AdminPayload actor, UUID gym, UUID id) {
+        UUID org = (UUID) access.gym(actor, gym).get("org_id");
+        var profile = access.first(PROFILE + " WHERE p.id=? AND p.org_id=? AND (? OR p.gym_id=?)",
+            id, org, !"gym_admin".equals(actor.role()), gym);
+        if (profile == null) throw notFound("会员不存在或不在管理范围");
+        return profile;
+    }
+
+    @Transactional
+    public Map<String, Object> save(AdminPayload actor, UUID gym, UUID id, Input input) {
+        UUID org = (UUID) access.gym(actor, gym).get("org_id");
+        DoorAccessService.requireOrgOperator(actor, org);
+        String name = input.name() == null ? "" : input.name().strip();
+        if (name.isEmpty() || name.length() > 120) throw badRequest("请输入 1 至 120 个字符的会员姓名");
+        String card = input.cardNo() == null || input.cardNo().isBlank() ? null : DoorAccessService.cardNumber(input.cardNo());
+        var current = id == null ? null : access.first(
+            "SELECT user_id,card_no FROM door_member_profiles WHERE id=? AND org_id=? FOR UPDATE", id, org);
+        if (id != null && current == null) throw notFound("会员不存在或不在管理范围");
+        UUID oldUser = current == null ? null : (UUID) current.get("user_id");
+        String oldCard = current == null ? null : (String) current.get("card_no");
+        UUID user = input.phone() == null || input.phone().isBlank() ? oldUser : access.findUser(input.phone().strip());
+        if (oldUser != null && !oldUser.equals(user)) throw conflict("请先处理该会员已关联账号的门禁授权");
+        if (user != null) access.lockUser(user);
+        UUID profileId = id == null ? UUID.randomUUID() : id;
+        try {
+            if (current == null) {
+                db.update("INSERT INTO door_member_profiles(id,org_id,gym_id,name,user_id,card_no) VALUES (?,?,?,?,?,?)",
+                    profileId, org, gym, name, user, card);
+            } else {
+                db.update("UPDATE door_member_profiles SET name=?,user_id=?,card_no=? WHERE id=?",
+                    name, user, card, profileId);
+            }
+        } catch (DuplicateKeyException ex) {
+            throw conflict("该账号或卡号已关联本组织的其他会员");
+        }
+        if (card != null && user == null && access.first(
+            "SELECT user_id FROM door_access_card_claims WHERE org_id=? AND card_no=?", org, card) != null) {
+            throw conflict("该卡已关联训练账号，请先确认会员关联");
+        }
+        if (user != null && (!Objects.equals(user, oldUser) || !Objects.equals(card, oldCard))) {
+            access.assignMemberCard(org, user, oldCard, card);
+        }
+        access.record(actor, org, gym, "door.member.save", profileId,
+            Map.of("accountLinked", user != null, "cardRecorded", card != null));
+        return profile(actor, gym, profileId);
+    }
+}

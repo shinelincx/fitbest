@@ -44,15 +44,51 @@ public class DoorAccessService {
     private final AdminUserRepo admins;
     private final SystemAudit audit;
     private final DoorAccessPhotos photos;
+    private final DoorFaceQuality quality;
     private final DoorAccessCloud cloud;
 
     DoorAccessService(JdbcTemplate db, AdminUserRepo admins, SystemAudit audit,
-                      DoorAccessPhotos photos, DoorAccessCloud cloud) {
+                      DoorAccessPhotos photos, DoorFaceQuality quality, DoorAccessCloud cloud) {
         this.db = db;
         this.admins = admins;
         this.audit = audit;
         this.photos = photos;
+        this.quality = quality;
         this.cloud = cloud;
+    }
+
+    UUID currentFace(UUID user) {
+        var row = first("""
+            SELECT id FROM door_access_requests
+            WHERE user_id=? AND kind='face' AND state='approved' AND consent_at IS NOT NULL AND oss_key IS NOT NULL
+            """, user);
+        return row == null ? null : (UUID) row.get("id");
+    }
+
+    record Credentials(UUID face, UUID card) {
+        boolean present() { return face != null || card != null; }
+    }
+
+    Credentials reservationCredentials(UUID org, UUID user) {
+        UUID face = currentFace(user);
+        var member = first("""
+            SELECT m.face_blocked,f.id AS face,c.id AS card FROM door_access_members m
+            LEFT JOIN door_access_requests f ON f.id=m.face_id AND f.state='approved' AND f.consent_at IS NOT NULL
+              AND ((f.photo IS NOT NULL AND f.photo_until>now()) OR f.oss_key IS NOT NULL)
+            LEFT JOIN door_access_requests c ON c.id=m.card_id AND c.state='approved' AND c.card_no IS NOT NULL
+            WHERE m.org_id=? AND m.user_id=?
+            """, org, user);
+        if (member == null) return new Credentials(face, null);
+        UUID chosenFace = Boolean.TRUE.equals(member.get("face_blocked")) ? null :
+            face != null ? face : (UUID) member.get("face");
+        return new Credentials(chosenFace, (UUID) member.get("card"));
+    }
+
+    void attachReservationCredentials(UUID org, UUID user, Credentials credentials) {
+        db.update("""
+            INSERT INTO door_access_members(org_id,user_id,face_id) VALUES (?,?,?)
+            ON CONFLICT(org_id,user_id) DO UPDATE SET face_id=COALESCE(excluded.face_id,door_access_members.face_id)
+            """, org, user, credentials.face());
     }
 
     Map<String, Object> mine(UUID user, UUID org) {
@@ -60,31 +96,93 @@ public class DoorAccessService {
             FROM door_access_requests r WHERE r.user_id=? AND r.org_id=?
             ORDER BY r.created_at DESC LIMIT 30
             """, user, org);
-        return Map.of("phoneReady", phone(user) != null, "requests", requests,
-            "grants", db.queryForList(GRANT + " WHERE g.user_id=? AND g.reservation_id IS NULL"
+        var state = new LinkedHashMap<String, Object>();
+        state.put("phoneReady", phone(user) != null);
+        state.put("requests", requests);
+        state.put("faceId", currentFace(user));
+        state.put("cardHints", db.queryForList("""
+            SELECT DISTINCT '••••'||right(r.card_no,4) FROM door_access_members m
+            JOIN door_access_requests r ON r.id=m.card_id AND r.state='approved' AND r.card_no IS NOT NULL
+            WHERE m.user_id=? AND (?::uuid IS NULL OR m.org_id=?) ORDER BY 1
+            """, String.class, user, org, org));
+        state.put("grants", db.queryForList(GRANT + " WHERE g.user_id=? AND g.reservation_id IS NULL"
                 + " AND (?::uuid IS NULL OR s.org_id=?) ORDER BY s.name", user, org, org));
+        return state;
     }
 
     @Transactional
-    public UUID submit(UUID user, String kind, String cardNo, byte[] photo, boolean consent) {
-        return saveRequest(user, null, kind, cardNo, photo, consent, false);
+    public UUID saveFace(UUID user, byte[] original, boolean consent) {
+        lockUser(user);
+        if (phone(user) == null) throw badRequest("请先绑定已验证的手机号");
+        if (!consent || original == null) throw badRequest("请确认人脸处理授权并提交照片");
+        if (!quality.assess(original).passed()) throw badRequest("照片质量未通过，请重新拍摄正面清晰照");
+        UUID id = UUID.randomUUID();
+        String stored = photos.storeOriginal(id, original);
+        lockMemberRows(user);
+        retireFaces(user);
+        db.update("""
+            INSERT INTO door_access_requests(id,user_id,kind,state,oss_key,consent_at,reviewed_at)
+            VALUES (?,?,'face','approved',?,now(),now())
+            """, id, user, stored);
+        photos.retainOriginal(stored);
+        db.update("""
+            UPDATE door_access_members SET face_id=? WHERE user_id=? AND NOT face_blocked
+            """, id, user);
+        db.update("""
+            UPDATE door_access_grants g SET face_state='queued',state='queued',
+            """ + RESET + """
+            FROM gyms s JOIN door_access_members m ON m.org_id=s.org_id
+            WHERE g.gym_id=s.id AND g.user_id=m.user_id AND m.user_id=? AND m.face_id=?
+              AND (g.expires_at IS NULL OR g.expires_at>now())
+              AND g.allowed AND (g.reservation_id IS NULL OR EXISTS (
+                  SELECT 1 FROM store_reservations b WHERE b.id=g.reservation_id
+                    AND b.state='confirmed' AND b.entered_at IS NULL AND b.ends_at>now()))
+            """, user, id);
+        return id;
+    }
+
+    private void lockMemberRows(UUID user) {
+        db.queryForList("SELECT org_id FROM door_access_members WHERE user_id=? ORDER BY org_id FOR UPDATE", user);
+    }
+
+    private void retireFaces(UUID user) {
+        db.query("""
+            UPDATE door_access_requests SET state='withdrawn',photo=NULL,photo_until=NULL,fetch_until=NULL
+            WHERE user_id=? AND kind='face' AND state IN ('pending','approved')
+            RETURNING oss_key
+            """, (rs, row) -> rs.getString("oss_key"), user).stream()
+            .filter(Objects::nonNull).forEach(photos::scheduleOriginalDeletion);
     }
 
     @Transactional
-    public UUID enroll(JwtCodec.AdminPayload admin, UUID gymId, String phone, String kind,
-                       String cardNo, byte[] photo, boolean consent) {
-        Map<String, Object> gym = gym(admin, gymId);
+    public UUID enrollFace(JwtCodec.AdminPayload actor, UUID gymId, UUID user, byte[] photo, boolean consent) {
+        UUID org = (UUID) gym(actor, gymId).get("org_id");
+        requireOrgOperator(actor, org);
+        lockUser(user);
+        if (!"super".equals(actor.role()) && currentFace(user) != null && first("""
+            SELECT 1 FROM door_access_members WHERE user_id=? AND org_id<>? AND face_id IS NOT NULL LIMIT 1
+            """, user, org) != null) throw forbidden("共用人脸请由用户本人或平台管理员更新");
+        UUID id = saveFace(user, photo, consent);
+        db.update("""
+            INSERT INTO door_access_members(org_id,user_id,face_id) VALUES (?,?,?)
+            ON CONFLICT(org_id,user_id) DO UPDATE SET face_id=excluded.face_id,face_blocked=false
+            """, org, user, id);
+        record(actor, org, gymId, "door.enrollFace", id, Map.of("userId", user));
+        return id;
+    }
+
+    @Transactional
+    public UUID enrollCard(JwtCodec.AdminPayload admin, UUID gymId, String phone, String cardNo) {
+        UUID org = (UUID) gym(admin, gymId).get("org_id");
         UUID user = findUser(phone);
-        UUID org = (UUID) gym.get("org_id");
-        UUID request = saveRequest(user, org, kind, cardNo, photo, consent, true);
-        record(admin, org, gymId, "door.enroll", request, Map.of("kind", kind, "userId", user));
-        return request;
-    }
-
-
-    @Transactional
-    public UUID submitForOrganization(UUID user, UUID org, String kind, String cardNo, byte[] photo, boolean consent) {
-        return saveRequest(user, org, kind, cardNo, photo, consent, false);
+        lockUser(user);
+        UUID id = UUID.randomUUID();
+        db.update("""
+            INSERT INTO door_access_requests(id,user_id,org_id,kind,state,card_no,reviewed_at)
+            VALUES (?,?,?,'card','approved',?,now())
+            """, id, user, org, cardNumber(cardNo));
+        record(admin, org, gymId, "door.enroll", id, Map.of("kind", "card", "userId", user));
+        return id;
     }
 
     private void bindApproved(UUID org, UUID user, UUID request, String kind) {
@@ -106,34 +204,6 @@ public class DoorAccessService {
         db.update("UPDATE door_access_members SET " + column + "=? WHERE org_id=? AND user_id=?", request, org, user);
         db.update("UPDATE door_access_grants g SET " + kind + "_state='queued',state='queued'," + RESET
             + " FROM gyms s WHERE g.gym_id=s.id AND s.org_id=? AND g.user_id=? AND g.allowed", org, user);
-    }
-
-    private UUID saveRequest(UUID user, UUID org, String kind, String cardNo,
-                             byte[] photo, boolean consent, boolean approved) {
-        lockUser(user);
-        if (phone(user) == null) throw badRequest("请先绑定已验证的手机号");
-        UUID id = UUID.randomUUID();
-        byte[] storedPhoto = null;
-        if ("face".equals(kind)) {
-            if (!consent || photo == null) throw badRequest("请单独确认人脸处理授权并提供照片");
-            storedPhoto = photos.store(photo);
-            cardNo = null;
-        } else if ("card".equals(kind)) {
-            cardNo = cardNo == null ? "" : cardNo.trim().toUpperCase(java.util.Locale.ROOT);
-            if (!cardNo.matches("[A-Z0-9]{1,20}") || photo != null) throw badRequest("卡号须为 1 至 20 位字母或数字");
-        } else {
-            throw badRequest("无效的门禁凭证类型");
-        }
-        if (!approved && !db.queryForList("""
-            SELECT id FROM door_access_requests WHERE user_id = ? AND kind = ? AND state = 'pending' AND org_id IS NOT DISTINCT FROM ?::uuid
-            """, user, kind, org).isEmpty()) throw conflict("已有同类申请等待审核");
-        var now = OffsetDateTime.now();
-        db.update("""
-            INSERT INTO door_access_requests(id,user_id,org_id,kind,state,card_no,photo,photo_until,created_at,consent_at,reviewed_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            """, id, user, org, kind, approved ? "approved" : "pending", cardNo, storedPhoto,
-            storedPhoto == null ? null : now.plusDays(7), now, storedPhoto == null ? null : now, approved ? now : null);
-        return id;
     }
 
     List<Map<String, Object>> queue(JwtCodec.AdminPayload admin, int offset) {
@@ -272,6 +342,10 @@ public class DoorAccessService {
         UUID oldFace = (UUID) member.get("face_id");
         UUID oldCard = (UUID) member.get("card_id");
         UUID face = faceId == null ? oldFace : faceId;
+        if (face == null) {
+            var scope = first("SELECT face_blocked FROM door_access_members WHERE org_id=? AND user_id=?", org, user);
+            if (!Boolean.TRUE.equals(scope.get("face_blocked"))) face = currentFace(user);
+        }
         UUID card = cardId == null ? oldCard : cardId;
         var faceRequest = approved(face, org, user, "face");
         var cardRequest = approved(card, org, user, "card");
@@ -294,9 +368,11 @@ public class DoorAccessService {
         }
         if (cardRequest != null) claimCard(org, user, (String) cardRequest.get("card_no"));
         db.update("""
-            UPDATE door_access_requests SET org_id=? WHERE user_id=? AND org_id IS NULL AND (id=? OR id=?)
+            UPDATE door_access_requests SET org_id=? WHERE user_id=? AND org_id IS NULL AND oss_key IS NULL AND (id=? OR id=?)
             """, org, user, face, card);
-        db.update("UPDATE door_access_members SET face_id=?,card_id=? WHERE org_id=? AND user_id=?", face, card, org, user);
+        db.update("""
+            UPDATE door_access_members SET face_id=?,card_id=?,face_blocked=face_blocked AND ? WHERE org_id=? AND user_id=?
+            """, face, card, face == null, org, user);
         for (var gym : selected) {
             UUID gymId = (UUID) gym.get("id");
             UUID deviceId = (UUID) gym.get("device_id");
@@ -319,7 +395,58 @@ public class DoorAccessService {
         }
     }
 
+    static String cardNumber(String input) {
+        String card = input == null ? "" : input.strip().toUpperCase(java.util.Locale.ROOT);
+        if (!card.matches("[A-Z0-9]{1,20}") || card.matches("0+")) {
+            throw badRequest("卡号须为 1 至 20 位字母或数字，且不能全为零");
+        }
+        return card;
+    }
+
+    void assignMemberCard(UUID org, UUID user, String oldCard, String card) {
+        var member = first("""
+            SELECT m.card_id,r.card_no FROM door_access_members m LEFT JOIN door_access_requests r ON r.id=m.card_id
+            WHERE m.org_id=? AND m.user_id=? FOR UPDATE OF m
+            """, org, user);
+        String bound = member == null ? null : (String) member.get("card_no");
+        if (Objects.equals(card, bound)) return;
+        if (card == null) {
+            if (Objects.equals(oldCard, bound) && bound != null) {
+                remove(user, org, "card");
+                retireMemberCard(org, user, member);
+            }
+            return;
+        }
+        claimCard(org, user, card);
+        UUID id = UUID.randomUUID();
+        db.update("""
+            INSERT INTO door_access_requests(id,user_id,org_id,kind,state,card_no,reviewed_at)
+            VALUES (?,?,?,'card','approved',?,now())
+            """, id, user, org, card);
+        db.update("""
+            INSERT INTO door_access_members(org_id,user_id,card_id) VALUES (?,?,?)
+            ON CONFLICT(org_id,user_id) DO UPDATE SET card_id=excluded.card_id
+            """, org, user, id);
+        retireMemberCard(org, user, member);
+        db.update("""
+            UPDATE door_access_grants g SET card_state='queued',state='queued',
+            """ + RESET + """
+            FROM gyms s WHERE g.gym_id=s.id AND s.org_id=? AND g.user_id=? AND g.allowed
+              AND (g.expires_at IS NULL OR g.expires_at>now())
+            """, org, user);
+    }
+
+    private void retireMemberCard(UUID org, UUID user, Map<String, Object> previous) {
+        if (previous == null || previous.get("card_id") == null) return;
+        db.update("""
+            UPDATE door_access_requests SET state='withdrawn' WHERE id=? AND user_id=? AND org_id=?
+            """, previous.get("card_id"), user, org);
+    }
+
     private void claimCard(UUID org, UUID user, String cardNo) {
+        if (first("""
+            SELECT id FROM door_member_profiles WHERE org_id=? AND card_no=? AND user_id IS DISTINCT FROM ?
+            """, org, cardNo, user) != null) throw conflict("该卡号已记录在本组织的其他会员档案");
         int claimed = db.update("""
             INSERT INTO door_access_card_claims AS c (org_id,card_no,user_id) VALUES (?,?,?)
             ON CONFLICT (org_id,card_no) DO UPDATE SET touched_at=now() WHERE c.user_id=excluded.user_id
@@ -370,11 +497,18 @@ public class DoorAccessService {
         UUID org = (UUID) gym.get("org_id");
         requireOrgOperator(admin, org);
         lockUser(user);
+        lockMemberRows(user);
         String column = credentialColumn(kind);
         db.update("""
             UPDATE door_access_requests SET state='withdrawn', photo=NULL, photo_until=NULL
-            WHERE id IN (SELECT %s FROM door_access_members WHERE org_id=? AND user_id=?)
+            WHERE oss_key IS NULL AND id IN (SELECT %s FROM door_access_members WHERE org_id=? AND user_id=?)
             """.formatted(column), org, user);
+        if ("face".equals(kind)) {
+            db.update("""
+                INSERT INTO door_access_members(org_id,user_id,face_blocked) VALUES (?,?,true)
+                ON CONFLICT(org_id,user_id) DO UPDATE SET face_blocked=true
+                """, org, user);
+        }
         remove(user, org, kind);
         record(admin, org, gymId, "door.removeCredential", user, Map.of("kind", kind));
     }
@@ -382,10 +516,8 @@ public class DoorAccessService {
     @Transactional
     public void removeFace(UUID user) {
         lockUser(user);
-        db.update("""
-            UPDATE door_access_requests SET state='withdrawn', photo=NULL, photo_until=NULL
-            WHERE user_id=? AND kind='face' AND state IN ('pending','approved')
-            """, user);
+        lockMemberRows(user);
+        retireFaces(user);
         remove(user, null, "face");
     }
 
@@ -400,6 +532,8 @@ public class DoorAccessService {
 
     @Transactional
     public void accountDeleted(UUID user) {
+        lockMemberRows(user);
+        retireFaces(user);
         db.update("""
             UPDATE door_access_requests SET state='withdrawn',photo=NULL,photo_until=NULL,
                 card_no=CASE WHEN state='approved' THEN card_no ELSE NULL END WHERE user_id=?
@@ -433,14 +567,14 @@ public class DoorAccessService {
     private Map<String, Object> approved(UUID id, UUID org, UUID user, String kind) {
         if (id == null) return null;
         var row = first("""
-            SELECT card_no, (photo IS NOT NULL AND photo_until>now()) AS has_photo FROM door_access_requests
+            SELECT card_no, (oss_key IS NOT NULL OR (photo IS NOT NULL AND photo_until>now())) AS has_photo FROM door_access_requests
             WHERE id=? AND user_id=? AND kind=? AND state='approved' AND (org_id IS NULL OR org_id=?)
             """, id, user, kind, org);
         if (row == null) throw badRequest("所选凭证未获审核或不属于此账号");
         return row;
     }
 
-    private UUID findUser(String phone) {
+    UUID findUser(String phone) {
         if (phone == null || !phone.matches("1[3-9][0-9]{9}")) throw badRequest("请输入完整手机号");
         var row = first("""
             SELECT i.user_id FROM user_identities i JOIN users u ON u.id=i.user_id
@@ -458,7 +592,7 @@ public class DoorAccessService {
         return row == null ? null : (String) row.get("identifier");
     }
 
-    private void lockUser(UUID user) {
+    void lockUser(UUID user) {
         if (first("SELECT id FROM users WHERE id=? AND status='active' FOR UPDATE", user) == null) {
             throw notFound("有效训练账号不存在");
         }
@@ -468,7 +602,7 @@ public class DoorAccessService {
         return db.queryForList(query, args).stream().findFirst().orElse(null);
     }
 
-    private Map<String, Object> gym(JwtCodec.AdminPayload admin, UUID id) {
+    Map<String, Object> gym(JwtCodec.AdminPayload admin, UUID id) {
         requireOperator(admin);
         var row = first("SELECT id,name,org_id,timezone,status FROM gyms WHERE id=?", id);
         if (row == null || id == null || (!"super".equals(admin.role())
@@ -485,7 +619,7 @@ public class DoorAccessService {
         if (!List.of("super", "org_admin", "gym_admin").contains(admin.role())) throw forbidden("无权管理门禁");
     }
 
-    private static void requireOrgOperator(JwtCodec.AdminPayload admin, UUID org) {
+    static void requireOrgOperator(JwtCodec.AdminPayload admin, UUID org) {
         if (!"super".equals(admin.role()) && !("org_admin".equals(admin.role()) && org.toString().equals(admin.orgId()))) {
             throw forbidden("组织管理员负责共用凭证的变更");
         }
