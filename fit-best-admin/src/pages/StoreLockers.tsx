@@ -9,7 +9,9 @@ import type { DeviceAudit } from './LockerDeviceOperations'
 
 const api = '/admin/lockers/gyms/'
 const kindLabels: Record<string, string> = { deposit: '存物', add: '补放', pickup: '取物', finish: '确认取完', assist: '现场处置' }
-const resultLabels: Record<string, string> = { pending: '确认中', opened: '已开柜', not_opened: '未开柜', unknown: '待核实', recorded: '已登记' }
+const resultLabels: Record<string, string> = {
+  pending: '确认中', opened: '已开柜', acknowledged: '柜机已受理', not_opened: '未开柜', unknown: '待核实', recorded: '已登记',
+}
 const toolbar = { display: 'flex', flexWrap: 'wrap' as const, gap: 12, alignItems: 'center' as const }
 const field = { display: 'grid', gap: 4, marginBottom: 12 }
 const time = (value: string | null) => value ? new Date(value).toLocaleString() : '—'
@@ -71,6 +73,7 @@ export default function StoreLockers() {
   const [recordSync, setRecordSync] = useState<{ cabinet: Cabinet; start: string; end: string; page: number }>()
   const data = overview?.gym === gym ? overview.data : undefined
   const showLockTelemetry = data?.cabinets.some(cabinet => cabinet.lockTelemetry !== false) ?? true
+  const reportsLockTelemetry = (cabinetId: string) => data?.cabinets.find(cabinet => cabinet.id === cabinetId)?.lockTelemetry !== false
 
   useEffect(() => {
     let disposed = false
@@ -202,7 +205,7 @@ export default function StoreLockers() {
       {box.vendor_state || '未知'}{box.vendor_occupied ? ' · 柜机占用' : ''}
     </> : '离线或数据过期' },
     ...(showLockTelemetry ? [{ title: '门 / 锁', render: (_: unknown, box: Box) =>
-      data?.cabinets.some(cabinet => cabinet.id === box.cabinet_id && cabinet.lockTelemetry === false) ? '—' :
+      !reportsLockTelemetry(box.cabinet_id) ? '—' :
       !box.lock_observed_at ? '待核实' : [
       box.door_closed == null ? '门位未知' : box.door_closed ? '已关门' : '门未关',
       box.unlocked == null ? '锁状态未知' : box.unlocked ? '已解锁' : '已锁定',
@@ -256,8 +259,7 @@ export default function StoreLockers() {
         { title: '柜机', dataIndex: 'name' },
         { title: '设备标识', dataIndex: 'device_key' },
         { title: '在线状态', render: (_, cabinet) => <Tag color={cabinet.online ? 'green' : undefined}>{cabinet.online ? '在线' : '离线或数据过期'}</Tag> },
-        { title: '存物服务', render: (_, cabinet) => cabinet.enabled ? '已开放'
-          : cabinet.lockTelemetry === false ? '后台操作' : cabinet.verified ? '已暂停' : '待联调' },
+        { title: '存物服务', render: (_, cabinet) => cabinet.enabled ? '已开放' : cabinet.verified ? '已暂停' : '待联调' },
         { title: '最后回包', render: (_, cabinet) => time(cabinet.last_seen_at) },
         { title: '柜机工作状态', render: (_, cabinet) => <>{cabinet.device_state || '未知'}<br />
           {observation(cabinet.device_state_at, cabinet.device_state_error)}</> },
@@ -272,7 +274,7 @@ export default function StoreLockers() {
           {canConfigure && <Button disabled={busy} onClick={() => editCabinet(cabinet)}>配置</Button>}
           {canConfigure && data?.vendorProtocol && <Button disabled={busy || !data.mqttConfigured}
             onClick={() => setControlCabinet(cabinet)}>设备操作</Button>}
-          {canConfigure && (cabinet.enabled || cabinet.lockTelemetry !== false) && <Button disabled={busy || !cabinet.enabled && !data?.writesConfigured}
+          {canConfigure && <Button disabled={busy || !cabinet.enabled && !data?.writesConfigured}
             onClick={() => setMode({ cabinet, enabled: !cabinet.enabled })}>
             {cabinet.enabled ? '暂停存物' : '确认并开放存物'}
           </Button>}
@@ -338,7 +340,9 @@ export default function StoreLockers() {
         () => http.put(api + gym + '/cabinets/' + mode.cabinet.id + '/mode', { verified: true, enabled: mode.enabled }),
         mode.enabled ? '已开放存物' : '已暂停存物', () => setMode(undefined))}>
       {mode.enabled
-        ? <p>请确认 {mode.cabinet.name} 已通过指定单格开箱、门位、过期指令和现场入口隔离验收。</p>
+        ? <p>{mode.cabinet.lockTelemetry === false
+          ? '请确认 ' + mode.cabinet.name + ' 已通过单格开箱和空闲归还验收，且柜机自助入口不会分配 Fitbest 专用箱格。'
+          : '请确认 ' + mode.cabinet.name + ' 已通过指定单格开箱、门位、过期指令和现场入口隔离验收。'}</p>
         : <p>暂停 {mode.cabinet.name} 的新箱格分配。正在使用的用户仍可取物。</p>}
     </Modal>}
     {assistance && <Modal open title="登记现场处置" onCancel={() => setAssistance(undefined)} confirmLoading={busy}
@@ -349,7 +353,9 @@ export default function StoreLockers() {
       <p>{assistance.box.cabinet_name} · {assistance.box.lock_no} 号 · {assistance.box.nickname || '训练用户'}</p>
       <div style={{ display: 'grid', gap: 12 }}>
         <Checkbox checked={assistance.verified} onChange={e => setAssistance({ ...assistance, verified: e.target.checked })}>已核对使用人身份和箱格</Checkbox>
-        <Checkbox checked={assistance.release} onChange={e => setAssistance({ ...assistance, release: e.target.checked })}>已现场确认箱格清空且关门，释放箱格</Checkbox>
+        <Checkbox checked={assistance.release} onChange={e => setAssistance({ ...assistance, release: e.target.checked })}>
+          {reportsLockTelemetry(assistance.box.cabinet_id) ? '已现场确认箱格清空且关门，释放箱格' : '已现场确认箱格清空，释放箱格'}
+        </Checkbox>
         <label style={field}>处置说明<Input.TextArea maxLength={300} value={assistance.note} onChange={e => setAssistance({ ...assistance, note: e.target.value })} /></label>
       </div>
     </Modal>}

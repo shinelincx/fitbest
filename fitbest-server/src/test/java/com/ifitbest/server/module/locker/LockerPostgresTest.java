@@ -185,7 +185,7 @@ class LockerPostgresTest {
             new LockerDeviceControls.Input(UUID.randomUUID(),"OPEN",List.of(1,2),null,"多格测试"),null))
             .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,true)))
-            .isInstanceOf(BizException.class).hasMessageContaining("仅支持后台");
+            .isInstanceOf(BizException.class).hasMessageContaining("开箱操作尚未通过");
 
         when(gateway.requestPayload(eq(device),any(UUID.class),eq("POST"),anyString(),any(),any(Instant.class)))
             .thenReturn(json.createObjectNode().put("code",0));
@@ -201,6 +201,72 @@ class LockerPostgresTest {
                 eq(expected),any(Instant.class));
         }
         assertThat(commands.audit(gym)).hasSize(3);
+    }
+
+    @Test
+    void memberCanReturnAnAcknowledgedPickupUsingOnlyFreshFreeInventory() {
+        lockers.mode(admin,gym,cabinet,new StoreLockers.CabinetMode(true,false));
+        clearInvocations(gateway);
+        when(gateway.vendorProtocol()).thenReturn(true);
+        when(gateway.deviceWritesEnabled()).thenReturn(true);
+        when(gateway.skipsLockTelemetry(device)).thenReturn(true);
+        var controls=new LockerDeviceControls(db,transactions,gateway,photos,json,device+":OPEN",false);
+        var members=new StoreLockers(db,transactions,gateway,observations,controls);
+        var inventory=json.createObjectNode().put("code",0);
+        var first=inventory.putArray("data").addObject().put("lockId",1).put("boxId","V1").put("state","F").putNull("useUserId");
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/box/list"),anyMap(),any(Instant.class)))
+            .thenReturn(inventory);
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/cabinet/get/state"),anyMap(),any(Instant.class)))
+            .thenReturn(json.createObjectNode().put("code",0).put("data","开启"));
+        var acknowledged=json.createObjectNode().put("code",0).put("data","操作成功");
+        when(gateway.request(eq(device),any(UUID.class),eq("POST"),eq("/box/open"),anyMap(),any(Instant.class)))
+            .thenReturn(acknowledged);
+
+        db.update("UPDATE locker_compartments SET dedicated=false WHERE cabinet_id=?",cabinet);
+        observations.refresh(cabinet,device);
+        var openMode=new StoreLockers.CabinetMode(true,true);
+        assertThatThrownBy(() -> members.mode(admin,gym,cabinet,openMode))
+            .isInstanceOf(BizException.class).hasMessageContaining("专用箱格");
+        db.update("UPDATE locker_compartments SET dedicated=true WHERE id=?",box);
+        members.mode(admin,gym,cabinet,openMode);
+        assertThat((List<?>) members.mobile(user,gym).get("boxes")).singleElement().satisfies(item -> {
+            var selected=(StoreLockers.MobileBox)item;
+            assertThat(selected.state()).isEqualTo("available");
+            assertThat(selected.lockTelemetry()).isFalse();
+        });
+        var deposit=members.deposit(user,gym,box,UUID.randomUUID());
+        assertThat(deposit.result()).isEqualTo("acknowledged");
+        assertThatThrownBy(() -> members.deposit(other,gym,box,UUID.randomUUID())).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> members.finish(user,deposit.useId())).isInstanceOf(BizException.class);
+
+        expire();
+        assertThatThrownBy(() -> members.reopen(user,deposit.useId(),UUID.randomUUID(),"add")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> members.reopen(other,deposit.useId(),UUID.randomUUID(),"pickup")).isInstanceOf(BizException.class);
+        when(gateway.request(eq(device),any(UUID.class),eq("POST"),eq("/box/open"),anyMap(),any(Instant.class)))
+            .thenReturn(null).thenReturn(acknowledged);
+        assertThat(members.reopen(user,deposit.useId(),UUID.randomUUID(),"pickup").result()).isEqualTo("unknown");
+        db.update("UPDATE locker_operations SET expires_at=clock_timestamp() WHERE use_id=? AND state='unknown'",deposit.useId());
+        assertThatThrownBy(() -> members.finish(user,deposit.useId())).isInstanceOf(BizException.class);
+        assertThat(members.reopen(user,deposit.useId(),UUID.randomUUID(),"pickup").result()).isEqualTo("acknowledged");
+
+        first.put("useUserId","local-user");
+        assertThatThrownBy(() -> members.finish(user,deposit.useId())).isInstanceOf(BizException.class);
+        first.putNull("useUserId");
+        first.put("state","L");
+        assertThatThrownBy(() -> members.finish(user,deposit.useId())).isInstanceOf(BizException.class);
+        first.put("state","F");
+        when(gateway.request(eq(device),any(UUID.class),eq("GET"),eq("/box/list"),anyMap(),any(Instant.class)))
+            .thenReturn(null).thenReturn(inventory);
+        assertThatThrownBy(() -> members.finish(user,deposit.useId())).isInstanceOf(BizException.class);
+        assertThat(active(deposit.useId())).isTrue();
+
+        members.finish(user,deposit.useId());
+        members.finish(user,deposit.useId());
+        assertThat(active(deposit.useId())).isFalse();
+        assertThat(db.queryForObject("SELECT count(*) FROM locker_operations WHERE use_id=? AND kind='finish'",
+            Integer.class,deposit.useId())).isEqualTo(1);
+        assertThat(members.deposit(other,gym,box,UUID.randomUUID()).result()).isEqualTo("acknowledged");
+        verify(gateway,never()).request(eq(device),any(UUID.class),eq("GET"),eq("/lock/state"),anyMap(),any(Instant.class));
     }
 
     @Test

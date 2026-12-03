@@ -10,6 +10,7 @@ const card = 'space-y-3 rounded-lg border border-border bg-surface p-4'
 const button = 'inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 py-2 text-sm font-medium disabled:opacity-50'
 const openLabel: Record<string, string> = {
   pending: '正在确认开柜结果', opened: '已开柜', not_opened: '柜门未打开', unknown: '开柜结果待核实',
+  acknowledged: '柜机已受理开柜',
 }
 const boxLabel = { mine: '我在使用', available: '空闲', occupied: '使用中', unavailable: '暂不可用' }
 
@@ -17,10 +18,12 @@ type Gym = { id: string; name: string; can_store: boolean }
 type Box = {
   id: string; cabinet: string; lockNo: number; state: keyof typeof boxLabel; useId: string | null
   online: boolean; gymActive: boolean; contact: string; lastKind: string | null; lastResult: string | null
+  lockTelemetry?: boolean
 }
 type BoxList = { gym: Gym; canStore: boolean; boxes: Box[] }
 type Result = { result: string }
 type Open = 'deposit' | 'add' | 'pickup'
+const pickupAccepted = (result: string | null) => result === 'opened' || result === 'acknowledged'
 
 export default function StoreLockers() {
   const { t } = useTranslation()
@@ -36,8 +39,12 @@ export default function StoreLockers() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<{ path: string; requestId: string }>()
+  const [releasePending, setReleasePending] = useState<string>()
   const selectedData = data?.gym.id === selected ? data : undefined
   const own = selectedData?.boxes.find(box => box.state === 'mine')
+  const oneTapPickup = own?.lockTelemetry === false
+  const retryRelease = oneTapPickup && Boolean(own?.useId &&
+    (releasePending === own.useId || own.lastKind === 'pickup' && pickupAccepted(own.lastResult)))
 
   useEffect(() => {
     if (!userId) return
@@ -70,7 +77,7 @@ export default function StoreLockers() {
   }, [busy])
 
   async function open(box: Box, kind: Open) {
-    if (!userId || !selected || busy) return
+    if (!userId || !selected || busy || kind !== 'deposit' && !box.useId) return
     const path = kind === 'deposit' ? api + '/gyms/' + selected + '/boxes/' + box.id + '/deposit'
       : api + '/uses/' + box.useId + '/' + kind
     const requestId = retry?.path === path ? retry.requestId : crypto.randomUUID()
@@ -78,11 +85,19 @@ export default function StoreLockers() {
     setBusy(true)
     setNotice('')
     setError('')
+    if (kind === 'add') setReleasePending(undefined)
     try {
       const response = await request<Result>(path, { method: 'POST', userId, body: { requestId } })
-      setNotice(openLabel[response.result] || '开柜结果待核实')
       setRetry(response.result === 'pending' ? { path, requestId } : undefined)
+      if (kind === 'pickup' && box.lockTelemetry === false && box.useId && pickupAccepted(response.result)) {
+        setReleasePending(box.useId)
+        setNotice('柜机已响应，正在核对箱格是否空闲')
+        await releaseBox(userId, box.useId)
+      } else {
+        setNotice(openLabel[response.result] || '开柜结果待核实')
+      }
     } catch (err) {
+      setNotice('')
       setError((err as Error).message)
     } finally {
       setBusy(false)
@@ -90,15 +105,20 @@ export default function StoreLockers() {
     }
   }
 
+  async function releaseBox(userId: string, useId: string) {
+    await request(api + '/uses/' + useId + '/finish', { method: 'POST', userId })
+    setReleasePending(undefined)
+    setRetry(undefined)
+    setNotice('已结束使用，箱格已释放')
+  }
+
   async function finish(box: Box) {
-    if (!userId || busy) return
+    if (!userId || !box.useId || busy) return
     setBusy(true)
     setNotice('')
     setError('')
     try {
-      await request(api + '/uses/' + box.useId + '/finish', { method: 'POST', userId })
-      setNotice('已结束使用，箱格已释放')
-      setRetry(undefined)
+      await releaseBox(userId, box.useId)
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -141,11 +161,16 @@ export default function StoreLockers() {
         {!own.online && <p>{t('柜机暂不可远程开柜，请联系门店。')}</p>}
         {!own.gymActive && <p>{t('门店当前状态受限，取物资格仍保留。')}</p>}
         <div className="flex flex-wrap gap-2">
-          <button className={button} type="button" disabled={busy || !own.online || !own.gymActive} onClick={() => void open(own, 'pickup')}>{t('取物开柜')}</button>
-          {selectedData?.canStore && <button className={button} type="button" disabled={busy || !own.online || !own.gymActive}
+          {retryRelease
+            ? <button className={button} type="button" disabled={busy} onClick={() => void finish(own)}>{t('重新核对箱格')}</button>
+            : <button className={button} type="button" disabled={busy || !own.online || !own.gymActive}
+              onClick={() => void open(own, 'pickup')}>{t(oneTapPickup ? '取出' : '取物开柜')}</button>}
+          {selectedData?.canStore && !retryRelease && <button className={button} type="button" disabled={busy || !own.online || !own.gymActive}
             onClick={() => void open(own, 'add')}>{t('继续存物 / 补放')}</button>}
-          {own.lastKind === 'pickup' && own.lastResult === 'opened' && <button className={button} type="button" disabled={busy}
-            onClick={() => void finish(own)}>{t('确认已取完并关门')}</button>}
+          {!oneTapPickup && own.lastKind === 'pickup' && own.lastResult === 'opened' &&
+            <button className={button} type="button" disabled={busy} onClick={() => void finish(own)}>
+              {t('确认已取完并关门')}
+            </button>}
         </div>
         <p>{t('联系门店')} · {/^[+\d ()-]+$/.test(own.contact)
           ? <a className="underline" href={'tel:' + own.contact.replace(/[ ()-]/g, '')}>{own.contact}</a> : own.contact}</p>
