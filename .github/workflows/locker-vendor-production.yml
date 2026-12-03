@@ -6,7 +6,7 @@ on:
         description: Production SH002 release phase
         required: true
         type: choice
-        options: [prepare, bind, verify]
+        options: [prepare, bind, verify, inspect]
 
 permissions:
   contents: read
@@ -39,11 +39,6 @@ jobs:
           [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9.-]+$ && $DEPLOY_USER =~ ^[a-zA-Z0-9_-]+$ && $port =~ ^[0-9]+$ ]]
           [[ $DEPLOY_PATH =~ ^/[a-zA-Z0-9_./-]+$ && $DEPLOY_PATH != *..* && $DEPLOY_PATH != / ]]
           [[ $DEPLOY_COMPOSE_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]]
-          case "$PHASE" in
-            prepare) script=fitbest-server/deploy/install-locker-vendor-tls.sh ;;
-            bind|verify) script=fitbest-server/deploy/verify-locker-vendor-production.sh ;;
-            *) exit 1 ;;
-          esac
           umask 077
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
@@ -52,6 +47,15 @@ jobs:
           args=(-i "$work/key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15
             -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o "UserKnownHostsFile=$work/known_hosts")
           target="$DEPLOY_USER@$DEPLOY_HOST"
+          case "$PHASE" in
+            inspect)
+              ssh "${args[@]}" -p "$port" "$target" 'python3 -' < fitbest-server/deploy/inspect-sh002-locker.py
+              exit
+              ;;
+            prepare) script=fitbest-server/deploy/install-locker-vendor-tls.sh ;;
+            bind|verify) script=fitbest-server/deploy/verify-locker-vendor-production.sh ;;
+            *) exit 1 ;;
+          esac
           remote="/root/.fitbest-sh002-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.sh"
           scp "${args[@]}" -P "$port" "$script" "$target:$remote"
           ssh "${args[@]}" -p "$port" "$target" \
