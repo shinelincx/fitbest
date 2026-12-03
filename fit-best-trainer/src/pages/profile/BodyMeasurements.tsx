@@ -188,14 +188,14 @@ function Measurement({ userId, id }: { userId: string; id: string }) {
   }
   return <div className="space-y-5">
     <section className={panel}>
-      <div className="flex items-start justify-between gap-3"><p className="text-sm text-text-sub"><MeasurementDate value={summary} /></p><ResultBadge type={summary.resultType} /></div>
-      <dl className="mt-6 flex flex-wrap items-baseline gap-x-6 gap-y-5 text-sm [&>div]:flex [&>div]:items-baseline [&>div]:gap-1.5">
+      <div className="flex items-start justify-between gap-3"><MeasurementDate value={summary} list /><ResultBadge type={summary.resultType} /></div>
+      <dl className="mt-5 flex flex-wrap gap-x-6 gap-y-3 rounded-lg bg-surface-2 px-3 py-3 empty:hidden [&>div]:grow [&_dt]:text-xs [&_dd]:mt-1 [&_dd]:font-semibold [&_dd]:tabular-nums">
         {data.heightCm != null && <div><dt className="text-text-sub">{t('测量时身高')}</dt><dd>{data.heightCm.toFixed(1)} cm</dd></div>}
         {data.age != null && data.age >= 0 && <div><dt className="text-text-sub">{t('测量时年龄')}</dt><dd>{data.age} {t('岁')}</dd></div>}
         {(data.sex === 0 || data.sex === 1) && <div><dt className="text-text-sub">{t('测量时性别')}</dt><dd>{t(data.sex === 0 ? '女' : '男')}</dd></div>}
       </dl>
       {summary.resultType === 'composition' && summary.heartRate == null &&
-        <p className="mt-2 text-text-sub">{t('本次未测得心率')}</p>}
+        <p className="mt-3 text-xs text-text-sub">{t('本次未测得心率')}</p>}
     </section>
     {groups.filter(group => group.metrics.length > 0).map(group => <section key={group.label}>
       <h2 className="mb-3 font-display text-lg font-bold">{t(group.label)}</h2>
