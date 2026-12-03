@@ -6,7 +6,7 @@ on:
         description: Production SH002 release phase
         required: true
         type: choice
-        options: [prepare, bind, verify, inspect, member-verify]
+        options: [prepare, bind, verify, inspect, member-verify, member-expand]
       approved_controls:
         description: Comma-separated SH002 approvals after on-site verification, for example 000000:OPEN
         type: string
@@ -68,7 +68,7 @@ jobs:
               exit
               ;;
             prepare) script=fitbest-server/deploy/install-locker-vendor-tls.sh ;;
-            bind|verify|member-verify) script=fitbest-server/deploy/verify-locker-vendor-production.sh ;;
+            bind|verify|member-verify|member-expand) script=fitbest-server/deploy/verify-locker-vendor-production.sh ;;
             *) exit 1 ;;
           esac
           remote="/root/.fitbest-sh002-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.sh"
