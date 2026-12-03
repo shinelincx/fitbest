@@ -803,6 +803,35 @@ def recheck_released_pilot(project, pilot_account):
     print(json.dumps(json.loads(result)))
 
 
+def verify_issue17(project):
+    server = container(project, "fitbest-server")
+    inspected = json.loads(output("docker", "inspect", server))[0]
+    runtime = dict(item.split("=", 1) for item in inspected["Config"]["Env"] if "=" in item)
+    postgres = container(project, "postgres")
+    sql = """
+        SELECT json_build_object(
+            'schema_version',(SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL
+                               ORDER BY installed_rank DESC LIMIT 1),
+            'public_booking_enabled', EXISTS(SELECT 1 FROM store_reservation_rules r JOIN gyms g ON g.id=r.gym_id
+                                              WHERE g.name='厦门' AND r.enabled),
+            'profiles_table_exists',to_regclass('door_member_profiles') IS NOT NULL,
+            'oss_reference_present', EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='door_access_requests' AND column_name='oss_key'),
+            'test_store_devices', (SELECT json_agg(d.name ORDER BY d.name)
+                                   FROM door_access_devices d JOIN gyms g ON g.id=d.gym_id
+                                   WHERE g.name='厦门' AND d.enabled AND d.managed)
+        );
+    """
+    evidence = json.loads(output("docker", "exec", postgres, "sh", "-c",
+        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+        "door-issue-17", sql).decode())
+    keys = ("BUCKET", "REGION", "ENDPOINT", "ACCESS_KEY_ID", "ACCESS_KEY_SECRET")
+    evidence["oss_config_complete"] = all(runtime.get("FITBEST_DOOR_OSS_"+key, runtime.get("FITBEST_OSS_"+key)) for key in keys)
+    evidence["runtime_revision"] = inspected["Config"]["Labels"].get("org.opencontainers.image.revision")
+    evidence["healthy"] = inspected["State"]["Health"]["Status"] == "healthy"
+    print(json.dumps(evidence, ensure_ascii=False))
+
+
 def pilot_readiness(project, pilot_account, deploy_path):
     server = container(project, "fitbest-server")
     revision = output(
@@ -1517,6 +1546,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "issue17_verify":
+        verify_issue17(sys.argv[3])
     elif operation == "pilot_readiness":
         pilot_readiness(sys.argv[3], sys.argv[4], Path(sys.argv[2]))
     elif operation == "pilot_stage_rule":
