@@ -857,6 +857,15 @@ def issue17_pilot_status(project, pilot_account):
                 WHERE m.org_id=t.org_id AND m.user_id=t.user_id AND r.state='approved' AND r.card_no IS NOT NULL),
             'ordinary_entitlement',EXISTS(SELECT 1 FROM door_access_grants g WHERE g.user_id=t.user_id AND g.gym_id=t.gym_id
                 AND g.reservation_id IS NULL AND (g.allowed OR g.effective_allowed)),
+            'other_bookings_around_close',(SELECT count(*) FROM store_reservations other
+                WHERE other.user_id<>t.user_id AND other.device_id=t.device_id AND other.state<>'cancelled'
+                  AND EXISTS(SELECT 1 FROM store_reservations probe WHERE probe.user_id=t.user_id AND probe.device_id=t.device_id
+                    AND probe.created_at>=now()-interval '4 hours' AND probe.state='confirmed'
+                    AND other.opens_at<probe.ends_at+interval '5 minutes' AND other.ends_at>probe.ends_at-interval '5 minutes')),
+            'other_ordinary_entitlements',(SELECT count(*) FROM door_access_grants other
+                WHERE other.user_id<>t.user_id AND other.gym_id=t.gym_id
+                    AND (other.device_id=t.device_id OR other.device_id IS NULL) AND other.reservation_id IS NULL
+                    AND (other.allowed OR other.effective_allowed)),
             'recent_bookings',COALESCE((SELECT json_agg(json_build_object(
                 'starts',to_char(b.starts_at AT TIME ZONE 'Asia/Shanghai','HH24:MI'),
                 'ends',to_char(b.ends_at AT TIME ZONE 'Asia/Shanghai','HH24:MI'),
