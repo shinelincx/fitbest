@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext'
 import Avatar from '../components/Avatar'
 import ScanSheet from '../components/ScanSheet'
 import DeviceLoginDialog, { parseDeviceLoginQr } from '../components/DeviceLoginDialog'
+import AppUpdateDialog from '../components/AppUpdateDialog'
 import { hasAccessFor } from '../api/client'
 import { parseEquipmentLabel } from '../ble/equipmentLabel'
 import { useToast } from '../components/Toast'
@@ -26,6 +27,7 @@ import { WeekBars } from '../components/Charts'
 import { formatDate, startOfWeek } from '../utils/stats'
 import { getPrefs } from '../utils/prefs'
 import { isNative, openExternal } from '../platform/runtime'
+import { dismissAppUpdate, useAppUpdates } from '../platform/appUpdates'
 
 // 是否 HD 平板版（由 .env.hd 的 VITE_BUILD=hd 决定）
 const IS_HD = import.meta.env.VITE_BUILD === 'hd'
@@ -61,7 +63,9 @@ function GoalLine({ label, current, target, unit }: { label: string; current: nu
 export default function Home() {
   const { t } = useTranslation()
   const [scanOpen, setScanOpen] = useState(false)
+  const [connectingFromScan, setConnectingFromScan] = useState(false)
   const [deviceLogin, setDeviceLogin] = useState<{ scanId: string; userId: string | null } | null>(null)
+  const update = useAppUpdates(state => state.automaticUpdate)
   const { devices, connectDevice, machineNavigation } = useDevices()
   const { user, sessionExpired } = useAuth()
   const { data: messages } = useMessageRequest<{ unreadCount: number }>(
@@ -98,12 +102,15 @@ export default function Home() {
     }
     const device = devices[hit.type]
     const alreadyConnected = device.connected && (!hit.name || device.name?.toLowerCase() === hit.name.toLowerCase())
+    setConnectingFromScan(true)
     try {
       if (alreadyConnected || await connectDevice(hit.type, undefined, hit.name || undefined, Boolean(hit.name))) {
         navigate(`/train/${hit.type}`)
       }
     } catch {
       toast(t('连接失败，请重试'))
+    } finally {
+      setConnectingFromScan(false)
     }
   }, [connectDevice, devices, machineNavigation, navigate, t, toast, user])
 
@@ -379,6 +386,9 @@ export default function Home() {
       </div>
 
       {scanOpen && <ScanSheet onClose={() => setScanOpen(false)} onScanned={handleScanned} />}
+      {update && !scanOpen && !connectingFromScan && !deviceLogin && !location.state?.deviceLoginScanId && (
+        <AppUpdateDialog key={update.buildNumber} update={update} onDismiss={remember => dismissAppUpdate(update, remember)} />
+      )}
       {deviceLogin && (
         <DeviceLoginDialog
           scanId={deviceLogin.scanId}

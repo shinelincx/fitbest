@@ -6,6 +6,7 @@ import { StatusBar, Style } from '@capacitor/status-bar'
 import { KeepAwake } from '@capacitor-community/keep-awake'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { bleAdapter } from './ble'
+import { checkForAppUpdate } from './appUpdates'
 import {
   NATIVE_BACKGROUND_EVENT,
   NATIVE_FOREGROUND_EVENT,
@@ -37,6 +38,10 @@ export default function NativeRuntime() {
   }, [pathname])
 
   useEffect(() => {
+    if (isNative) void checkForAppUpdate().catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
     if (!isNative) return
 
     let disposed = false
@@ -61,7 +66,9 @@ export default function NativeRuntime() {
     listen(
       App.addListener('appStateChange', ({ isActive }) => {
         window.dispatchEvent(new Event(isActive ? NATIVE_FOREGROUND_EVENT : NATIVE_BACKGROUND_EVENT))
-        if (!isActive) {
+        if (isActive) {
+          void checkForAppUpdate().catch(() => undefined)
+        } else {
           void KeepAwake.allowSleep().catch(() => undefined)
           void bleAdapter.cancelScan().catch(() => undefined)
         }

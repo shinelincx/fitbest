@@ -100,6 +100,7 @@ export default function AdminLayout() {
         { key: '/system/accounts', label: '管理账号' },
         { key: '/system/organizations', label: '组织管理' },
         { key: '/system/roles', label: '角色权限' },
+        ...(isPlatform(admin) ? [{ key: '/system/app-releases', label: 'App 版本发布' }] : []),
       ],
     }] : []),
     ...(isPlatform(admin) ? [

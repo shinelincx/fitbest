@@ -35,6 +35,7 @@ const MachineNavigation = lazy(() => import('@/pages/system/MachineNavigation'))
 const GymSettings = lazy(() => import('@/pages/system/GymSettings'))
 const Password = lazy(() => import('@/pages/system/Password'))
 const Website = lazy(() => import('@/pages/system/Website'))
+const AppReleases = lazy(() => import('@/pages/system/AppReleases'))
 const PlatformTrainingContent = lazy(() => import('@/pages/training-content'))
 const EquipmentContent = lazy(() => import('@/pages/equipment-content'))
 
@@ -103,6 +104,7 @@ export const router = createBrowserRouter(
           { path: 'system/machine-navigation', handle: '器械导航与蓝牙规则', element: <Restricted allowed={isPlatform}><MachineNavigation /></Restricted> },
           { path: 'system/gym-settings', handle: '门店设置', element: <Restricted allowed={isPlatform}><GymSettings /></Restricted> },
           { path: 'system/website', handle: '官网管理', element: <Restricted allowed={canAccessWebsite}><Website /></Restricted> },
+          { path: 'system/app-releases', handle: 'App 版本发布', element: <Restricted allowed={isPlatform}><AppReleases /></Restricted> },
         ],
       },
     ],

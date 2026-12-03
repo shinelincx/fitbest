@@ -365,13 +365,13 @@ test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏�
   await expect(page.getByText('门店设置已保存')).toBeVisible()
 })
 
-test('非平台管理员无法直达数据字典、器械配置或门店设置', async ({ page }) => {
+test('非平台管理员无法访问平台专属维护页面', async ({ page }) => {
   await useFixtureAccount(page, { ...platformAdmin, role: 'org_admin' })
-  for (const path of ['catalog', 'machine-navigation', 'gym-settings']) {
+  for (const path of ['catalog', 'machine-navigation', 'gym-settings', 'app-releases']) {
     await page.goto('/fit-best/system/' + path)
     await expect(page.getByText('无权访问此页面')).toBeVisible()
   }
-  for (const name of ['数据字典', '器械导航与蓝牙规则', '门店设置']) {
+  for (const name of ['数据字典', '器械导航与蓝牙规则', '门店设置', 'App 版本发布']) {
     await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
   }
 })

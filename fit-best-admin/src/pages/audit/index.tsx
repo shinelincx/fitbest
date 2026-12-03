@@ -146,6 +146,9 @@ export default function Audit() {
             ['organization.create', '新建组织'], ['organization.update', '编辑组织'],
             ['dictionary.update', '更新字典'], ['settings.update', '更新设置'],
             ['website.save-draft', '保存官网草稿'], ['website.publish', '发布官网'], ['website.restore', '恢复官网版本'],
+            ['app_release.create', '新增 App 版本'], ['app_release.edit', '编辑 App 版本'],
+            ['app_release.publish', '发布 App 版本'], ['app_release.enable', '启用 App 版本'],
+            ['app_release.disable', '停用 App 版本'], ['app_release.download', '修改 App 下载地址'],
           ].map(([value, label]) => ({ value, label }))} />
         </Form.Item>
         <Form.Item name="from" label="起始日期 (UTC)"><Input type="date" /></Form.Item>

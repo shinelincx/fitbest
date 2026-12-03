@@ -1,6 +1,10 @@
 import { Info } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import AppUpdateDialog from '../../components/AppUpdateDialog'
 import PageHeader from '../../components/PageHeader'
+import { checkForAppUpdate, dismissAppUpdate, useAppUpdates, type AppUpdate } from '../../platform/appUpdates'
+import { isNative } from '../../platform/runtime'
 
 const sections = [
   {
@@ -24,6 +28,20 @@ const sections = [
 
 export default function About() {
   const { t } = useTranslation()
+  const installedVersion = useAppUpdates(state => state.installedVersion)
+  const [status, setStatus] = useState<'checking' | 'latest' | 'error'>()
+  const [update, setUpdate] = useState<AppUpdate>()
+
+  async function check() {
+    setStatus('checking')
+    try {
+      const latest = await checkForAppUpdate()
+      setUpdate(latest)
+      setStatus(latest ? undefined : 'latest')
+    } catch {
+      setStatus('error')
+    }
+  }
 
   return (
     <div className="px-5 pt-5">
@@ -34,7 +52,19 @@ export default function About() {
         <div>
           <p className="font-display text-xl font-bold">FITBEST</p>
           <p className="mt-1 text-[13px] text-primary">{t('一起，为了活力')}</p>
-          <p className="mt-1 font-mono text-[12px] text-text-sub">{t('版本 1.0.3')}</p>
+          {isNative ? (
+            <>
+              {installedVersion && <p className="mt-1 font-mono text-[12px] text-text-sub">
+                {t('版本 {{version}}', { version: installedVersion })}
+              </p>}
+              <button type="button" onClick={() => void check()} disabled={status === 'checking'}
+                className="mt-2 min-h-11 rounded-md border border-border px-3 text-sm font-semibold disabled:opacity-50">
+                {t(status === 'checking' ? '正在检查更新…' : '检查更新')}
+              </button>
+              {status === 'latest' && <p role="status" className="mt-2 text-sm text-text-sub">{t('当前已是最新版本。')}</p>}
+              {status === 'error' && <p role="alert" className="mt-2 text-sm text-danger">{t('暂时无法检查更新，请稍后重试。')}</p>}
+            </>
+          ) : <p className="mt-1 font-mono text-[12px] text-text-sub">{t('版本 1.0.3')}</p>}
         </div>
       </section>
 
@@ -63,6 +93,10 @@ export default function About() {
       </section>
 
       <p className="mt-6 text-center text-[12px] text-text-sub">© {new Date().getFullYear()} FITBEST · thinkfit.cn</p>
+      {update && <AppUpdateDialog update={update} onDismiss={remember => {
+        dismissAppUpdate(update, remember)
+        setUpdate(undefined)
+      }} />}
     </div>
   )
 }

@@ -12,6 +12,7 @@ import Toggle from '../../components/Toggle'
 import { getPrefs, updatePrefs, type Prefs } from '../../utils/prefs'
 import { LANGS, currentLangLabel, getLangSetting, setLanguage, type LangSetting } from '../../i18n'
 import { pickNativeFeedbackImages } from '../../platform/files'
+import { useAppUpdates } from '../../platform/appUpdates'
 import { isNative } from '../../platform/runtime'
 import { usePwa } from '../../platform/pwa'
 
@@ -36,6 +37,7 @@ export default function Settings() {
   const { user } = useAuth()
   const hasLogin = user && (isCloudAccount() || user.id !== 'guest')
   const { installed } = usePwa()
+  const installedVersion = useAppUpdates(state => state.installedVersion)
 
   return (
     <div className="px-5 pt-5">
@@ -64,7 +66,10 @@ export default function Settings() {
         <Row to="/profile/data" icon={<Database size={16} />} label={t('数据管理')} desc={t('导出备份 · 导入记录 · 清空')} />
         {!isNative && <Row to="/profile/install" icon={<Download size={16} />} label={t('安装 Fitbest')} desc={installed ? t('已安装') : t('添加到主屏幕或应用列表')} />}
         <Row to="/profile/settings/feedback" icon={<MessageSquare size={16} />} label={t('意见反馈')} desc={t('报告问题或提出建议')} />
-        <Row to="/profile/about" icon={<Info size={16} />} label={t('关于 FITBEST')} desc={t('版本 1.0.3 · 隐私与协议')} />
+        <Row to="/profile/about" icon={<Info size={16} />} label={t('关于 FITBEST')}
+          desc={isNative
+            ? installedVersion ? `${t('版本 {{version}}', { version: installedVersion })} · ${t('隐私与协议')}` : t('隐私与协议')
+            : t('版本 1.0.3 · 隐私与协议')} />
       </section>
       {isNative && hasLogin && <LogoutSection />}
     </div>
