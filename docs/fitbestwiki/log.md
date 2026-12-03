@@ -867,3 +867,7 @@
 
 ## 2026-12-03 · ingest · 安卓 1.0.3 真机验收
 见 [[wiki/主题/构建发布与部署#用户端 1.0.3]]。
+
+## 2026-12-03 · ingest · Issue 17 厦门会员与撤权复验完成
+
+- 补充生产会员账号关联、原卡录入和人脸读取审核证据。记录短预约到期撤权清理、后续时段独立、沿用历史断网验收及单设备现场范围。 [[wiki/主题/门店门禁#Issue 17 生产联调范围]] · [会员证据](https://github.com/shinelincx/fitbest/actions/runs/47064985056) · [撤权证据](https://github.com/shinelincx/fitbest/actions/runs/47065938014)

@@ -133,6 +133,35 @@ class DoorAccessPostgresTest {
 
         var duplicate = call(HttpMethod.POST, path, token, Map.of("name", "另一会员", "cardNo", "000043", "phone", testPhone(user), "accountId", user));
         assertThat(duplicate.getStatusCode().value()).isEqualTo(409);
+
+        var portrait = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(140, 140, BufferedImage.TYPE_INT_RGB), "png", portrait);
+        byte[] original = portrait.toByteArray();
+        doReturn(new DoorFaceQuality.Result(true, List.of())).when(faceQuality).assess(any(byte[].class));
+        var form = new LinkedMultiValueMap<String, Object>();
+        form.add("photo", new ByteArrayResource(original) {
+            @Override public String getFilename() { return "staff-portrait.png"; }
+        });
+        form.add("consent", "true");
+        HttpHeaders adminHeaders = headers(token);
+        adminHeaders.setContentType(MediaType.MULTIPART_FORM_DATA);
+        String profilePhoto = path + "/" + profile.path("id").asText() + "/face";
+        var multipart = new HttpEntity<>(form, adminHeaders);
+        String uploadedFace = receipt(http.exchange(profilePhoto, HttpMethod.POST, multipart, String.class));
+        doReturn(original).when(objects).read(DoorAccessPhotoObjects.PREFIX + uploadedFace);
+        var preview = http.exchange(profilePhoto, HttpMethod.GET, new HttpEntity<>(headers(token)), byte[].class);
+        assertThat(preview.getStatusCode().value()).isEqualTo(200);
+        assertThat(preview.getHeaders().getContentType()).isEqualTo(MediaType.IMAGE_JPEG);
+        assertThat(call(HttpMethod.GET, "/api/v1/me/door-access", jwt.signAccess(user.toString()), null).getBody())
+            .contains(uploadedFace);
+        assertThat(db.queryForObject("SELECT count(*) FROM door_access_grants WHERE user_id=?", Integer.class, user)).isZero();
+
+        UUID anotherOrg = UUID.randomUUID();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?,'另一组织',?)", anotherOrg, anotherOrg.toString());
+        db.update("INSERT INTO door_access_members(org_id,user_id) VALUES (?,?)", anotherOrg, user);
+        assertThat(http.exchange(profilePhoto, HttpMethod.POST, multipart, String.class).getStatusCode().value()).isEqualTo(403);
+        assertThat(call(HttpMethod.GET, "/api/v1/me/door-access", jwt.signAccess(user.toString()), null).getBody())
+            .contains(uploadedFace);
     }
 
     @Test
