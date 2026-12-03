@@ -832,6 +832,55 @@ def verify_issue17(project):
     print(json.dumps(evidence, ensure_ascii=False))
 
 
+def issue17_retry_expiry(project, pilot_account):
+    server = container(project, "fitbest-server")
+    revision = output("docker", "inspect", "--format",
+        '{{index .Config.Labels "org.opencontainers.image.revision"}}', server).decode().strip()
+    if revision != "580b060df5be40156a61a3294e1000ecdef79211":
+        raise RuntimeError("The verified reservation expiry fix is not active")
+    postgres = container(project, "postgres")
+    sql = """
+        BEGIN;
+        SET LOCAL lock_timeout='4s';
+        SELECT pg_advisory_xact_lock(1161943120);
+        WITH target AS MATERIALIZED (
+            SELECT g.id, s.id gym_id, s.org_id
+            FROM store_reservations b JOIN users u ON u.id=b.user_id
+            JOIN gyms s ON s.id=b.gym_id
+            JOIN door_access_devices d ON d.id=b.device_id AND d.gym_id=s.id AND d.org_id=s.org_id
+            JOIN door_access_grants g ON g.reservation_id=b.id AND g.device_id=d.id AND g.user_id=u.id
+            WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active'
+                AND s.name='厦门' AND d.name='厦门运动馆' AND d.enabled AND d.managed
+                AND b.starts_at='2026-12-03 15:38:00+08'::timestamptz
+                AND b.ends_at='2026-12-03 15:48:00+08'::timestamptz
+                AND b.ends_at<now() AND b.state='confirmed' AND b.entered_at IS NOT NULL
+                AND EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=s.id AND a.target_id=b.id::text
+                    AND a.action='reservation.issue17.pilot')
+        ), rescheduled AS (
+            UPDATE door_access_grants g SET next_attempt=now() FROM target t
+            WHERE (SELECT count(*) FROM target)=1 AND g.id=t.id AND NOT g.allowed
+                AND g.state='revoking' AND g.remote_group IS NULL
+                AND NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=t.gym_id AND a.target_id=g.id::text
+                    AND a.action='reservation.issue17.recheck')
+            RETURNING g.id,t.gym_id,t.org_id
+        ), audit AS (
+            INSERT INTO audit_logs(id,org_id,gym_id,action,target_type,target_id,payload)
+            SELECT gen_random_uuid()::text,r.org_id,r.gym_id,'reservation.issue17.recheck','door_access',r.id::text,
+                '{"source":"confirmed-expiry-verification"}'::jsonb FROM rescheduled r
+        )
+        SELECT json_build_object('scoped_bookings',(SELECT count(*) FROM target),
+            'retry_queued',EXISTS(SELECT 1 FROM rescheduled),
+            'already_revoked',EXISTS(SELECT 1 FROM target t JOIN door_access_grants g ON g.id=t.id WHERE g.state='revoked'));
+        COMMIT;
+    """
+    rows = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "issue17-expiry", pilot_account, input=sql.encode()).decode().splitlines()
+    response = [json.loads(line) for line in rows if line.startswith("{")]
+    if len(response) != 1 or response[0]["scoped_bookings"] != 1:
+        raise RuntimeError("Could not identify the single approved expired pilot")
+    print(json.dumps(response[0]))
+
 def issue17_short_pilot(project, pilot_account):
     postgres = container(project, "postgres")
     server = container(project, "fitbest-server")
@@ -1774,6 +1823,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "issue17_retry_expiry":
+        issue17_retry_expiry(sys.argv[3], sys.argv[4])
     elif operation == "issue17_short_pilot":
         issue17_short_pilot(sys.argv[3], sys.argv[4])
     elif operation == "issue17_pilot_events":
