@@ -6,9 +6,15 @@ on:
         description: Production SH002 release phase
         required: true
         type: choice
-        options: [prepare, bind, verify, inspect]
+        options: [prepare, bind, verify, inspect, member-enable, member-verify]
       approved_controls:
         description: Comma-separated SH002 approvals after on-site verification, for example 000000:OPEN
+        type: string
+      expected_revision:
+        description: Full release SHA for SH002 member acceptance
+        type: string
+      member_test_since:
+        description: Optional Unix timestamp for checking the completed real member test
         type: string
 
 permissions:
@@ -30,6 +36,8 @@ jobs:
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
       DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
       APPROVED_CONTROLS: ${{ inputs.approved_controls }}
+      EXPECTED_REVISION: ${{ inputs.expected_revision }}
+      MEMBER_TEST_SINCE: ${{ inputs.member_test_since }}
       PHASE: ${{ inputs.phase }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,6 +52,8 @@ jobs:
           [[ $DEPLOY_PATH =~ ^/[a-zA-Z0-9_./-]+$ && $DEPLOY_PATH != *..* && $DEPLOY_PATH != / ]]
           [[ $DEPLOY_COMPOSE_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]]
           [[ -z $APPROVED_CONTROLS || $APPROVED_CONTROLS =~ ^000000:(OPEN|LOCK|UNLOCK)(,000000:(OPEN|LOCK|UNLOCK)){0,2}$ ]]
+          [[ -z $EXPECTED_REVISION || $EXPECTED_REVISION =~ ^[0-9a-f]{40}$ ]]
+          [[ -z $MEMBER_TEST_SINCE || $MEMBER_TEST_SINCE =~ ^[0-9]{10}$ ]]
           umask 077
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
@@ -58,10 +68,10 @@ jobs:
               exit
               ;;
             prepare) script=fitbest-server/deploy/install-locker-vendor-tls.sh ;;
-            bind|verify) script=fitbest-server/deploy/verify-locker-vendor-production.sh ;;
+            bind|verify|member-enable|member-verify) script=fitbest-server/deploy/verify-locker-vendor-production.sh ;;
             *) exit 1 ;;
           esac
           remote="/root/.fitbest-sh002-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.sh"
           scp "${args[@]}" -P "$port" "$script" "$target:$remote"
           ssh "${args[@]}" -p "$port" "$target" \
-            "trap 'rm -f -- \"$remote\"' EXIT; bash '$remote' '$DEPLOY_PATH' '$DEPLOY_COMPOSE_PROJECT' '$PHASE' '$APPROVED_CONTROLS' </dev/null"
+            "trap 'rm -f -- \"$remote\"' EXIT; bash '$remote' '$DEPLOY_PATH' '$DEPLOY_COMPOSE_PROJECT' '$PHASE' '$APPROVED_CONTROLS' '$EXPECTED_REVISION' '$MEMBER_TEST_SINCE' </dev/null"
