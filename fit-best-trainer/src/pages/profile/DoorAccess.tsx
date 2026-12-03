@@ -272,7 +272,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
               <div className="absolute inset-x-0 top-1/2 mx-auto grid -translate-y-1/2 place-items-center overflow-hidden" style={{ width: `min(100%, ${frameRatio * 100}dvh)`, aspectRatio: frameRatio, transform: mirrorPreview ? 'scaleX(-1)' : undefined }}>
                 {stream && <video ref={video} autoPlay muted playsInline onLoadedData={() => setCameraReady(true)} onResize={({ currentTarget }) => { if (currentTarget.videoHeight) { const ratio = currentTarget.videoWidth / currentTarget.videoHeight; setFrameRatio(ratio >= 1 ? 7 / 8 : ratio) } }} className="absolute inset-0 block size-full object-cover" aria-label={t('实时相机预览')} />}
               </div>
-              <div className="absolute inset-x-0 top-0 flex justify-between bg-gradient-to-b from-black/50 to-transparent px-4 pb-6 pt-[max(1rem,env(safe-area-inset-top))]">
+              <div className="absolute inset-x-0 top-0 flex justify-between bg-gradient-to-b from-black/50 to-transparent px-4 pb-6 pt-[max(1rem,var(--safe-area-inset-top,env(safe-area-inset-top,0px)))]">
                 <button type="button" aria-label={t('关闭相机')} className="grid size-11 place-items-center rounded-full bg-black/45" onClick={closeCamera}><X size={22} /></button>
                 <button type="button" aria-pressed={mirrorPreview} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-black/45 px-3 text-sm" onClick={() => setMirrorPreview(value => !value)}>{t(mirrorPreview ? '镜像预览：开' : '镜像预览：关')}</button>
               </div>

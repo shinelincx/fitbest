@@ -49,7 +49,7 @@ export default function NativeRuntime() {
     }
 
     void Promise.allSettled([
-      StatusBar.setOverlaysWebView({ overlay: true }),
+      StatusBar.setOverlaysWebView({ overlay: !isAndroid }),
       StatusBar.setStyle({ style: Style.Light }),
       StatusBar.setBackgroundColor({ color: '#f5f6f7' }),
       StatusBar.show(),

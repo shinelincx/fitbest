@@ -41,7 +41,7 @@ export default function Layout() {
   return (
     <div className={containerCls}>
       {/* 手机版顶部安全区 */}
-      {!IS_HD && <div className="h-[env(safe-area-inset-top)] shrink-0" />}
+      {!IS_HD && <div className="h-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))] shrink-0" />}
 
       <main ref={main} className={`${mainPaddingCls} ${isProfileForm ? 'scroll-pb-24' : ''}`}>
         <div className={contentWrapCls}>
