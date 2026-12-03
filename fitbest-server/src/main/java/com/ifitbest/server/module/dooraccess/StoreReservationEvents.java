@@ -98,16 +98,20 @@ class StoreReservationEvents {
     void monitor() {
         transactions.executeWithoutResult(tx -> {
             var row = access.first("""
-                SELECT b.id,b.user_id,s.name,b.starts_at,b.timezone,
-                    CASE WHEN g.face_state='active' AND g.card_state='failed' THEN '刷脸'
-                         WHEN g.card_state='active' AND g.face_state='failed' THEN '刷卡' END AS available_method
+                SELECT b.id,b.user_id,s.name,b.starts_at,b.timezone,n.available_method
                 FROM store_reservations b JOIN gyms s ON s.id=b.gym_id
                 JOIN door_access_grants g ON g.reservation_id=b.id
+                CROSS JOIN LATERAL (
+                    SELECT CASE
+                        WHEN g.face_state='active' AND g.card_state IN ('queued','syncing','failed')
+                           AND (g.card_state='failed' OR g.state='failed' OR b.opens_at<=now()) THEN '刷脸'
+                        WHEN g.card_state='active' AND g.face_state IN ('queued','syncing','failed')
+                           AND (g.face_state='failed' OR g.state='failed' OR b.opens_at<=now()) THEN '刷卡'
+                    END AS available_method
+                ) n
                 WHERE b.state='confirmed' AND b.entered_at IS NULL AND b.ends_at>now()
                   AND (
-                    (b.partial_notice_at IS NULL AND (
-                        (g.face_state='active' AND g.card_state='failed')
-                        OR (g.card_state='active' AND g.face_state='failed')))
+                    (b.partial_notice_at IS NULL AND n.available_method IS NOT NULL)
                     OR (b.notified_at IS NULL AND g.face_state IS DISTINCT FROM 'active'
                         AND g.card_state IS DISTINCT FROM 'active'
                         AND (g.state IN ('failed','revoking','revoked') OR b.opens_at<=now()))

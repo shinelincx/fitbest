@@ -81,7 +81,9 @@ class DoorAccessPhotos {
     }
 
     void retainOriginal(String key) {
-        db.update("DELETE FROM door_access_photo_cleanup WHERE object_key=?", key);
+        if (db.update("DELETE FROM door_access_photo_cleanup WHERE object_key=?", key) != 1) {
+            throw new BizException(503, "门禁照片保存超时，请重新提交");
+        }
     }
 
     void scheduleOriginalDeletion(String key) {
@@ -115,24 +117,15 @@ class DoorAccessPhotos {
             .findFirst().orElseThrow(() -> BizException.notFound("照片不可用"));
     }
 
-    void allowDeliveryFetch(UUID photo) {
-        if (photo == null) return;
-        // Commit before calling 海康 because its first download can occur during the request.
-        independent.executeWithoutResult(status -> db.update("""
-            UPDATE door_access_requests SET fetch_until=now()+interval '15 minutes'
-            WHERE id=? AND state='approved' AND consent_at IS NOT NULL AND oss_key IS NOT NULL
-            """, photo));
+    boolean hasOriginal(UUID photo) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM door_access_requests WHERE id=? AND state='approved' AND oss_key IS NOT NULL)
+            """, Boolean.class, photo));
     }
 
     String share(UUID id) {
         if (!origin.matches("https://[A-Za-z0-9.-]+(?::[0-9]+)?")) {
             throw new IllegalStateException("未配置门禁照片的 HTTPS 站点");
-        }
-        if (Boolean.TRUE.equals(db.queryForObject("""
-            SELECT EXISTS(SELECT 1 FROM door_access_requests WHERE id=? AND oss_key IS NOT NULL)
-            """, Boolean.class, id))) {
-            // 海康 keeps the URL on the person. The database opens a new short fetch window for each delivery.
-            return sharePrefix(id) + "oss." + ticket(id, 0);
         }
         long expires = Instant.now().getEpochSecond() + 900;
         return sharePrefix(id) + expires + "." + ticket(id, expires);
@@ -140,7 +133,7 @@ class DoorAccessPhotos {
 
     boolean expiredShare(UUID id, String url) {
         String ticket = sharedTicket(id, url);
-        return ticket != null && !ticket.startsWith("oss.") && Long.parseLong(ticket.substring(0, 10)) <= Instant.now().getEpochSecond();
+        return ticket != null && Long.parseLong(ticket.substring(0, 10)) <= Instant.now().getEpochSecond();
     }
 
     boolean isShare(UUID id, String url) {
@@ -151,7 +144,7 @@ class DoorAccessPhotos {
         String prefix = sharePrefix(id);
         if (!url.startsWith(prefix)) return null;
         String ticket = url.substring(prefix.length());
-        return ticket.matches(TICKET_FORMAT) || ticket.matches("oss[.][A-Za-z0-9_-]{43}") ? ticket : null;
+        return ticket.matches(TICKET_FORMAT) ? ticket : null;
     }
 
     private String sharePrefix(UUID id) {
@@ -159,15 +152,6 @@ class DoorAccessPhotos {
     }
 
     byte[] shared(UUID id, String ticket) {
-        if (secret.length() >= 32 && ticket != null && ticket.matches("oss[.][A-Za-z0-9_-]{43}")
-            && MessageDigest.isEqual(ticket(id, 0).getBytes(StandardCharsets.US_ASCII),
-                ticket.substring(4).getBytes(StandardCharsets.US_ASCII))) {
-            return db.query("""
-                SELECT oss_key FROM door_access_requests
-                WHERE id=? AND state='approved' AND consent_at IS NOT NULL AND fetch_until>now() AND oss_key IS NOT NULL
-                """, (rs, row) -> normalize(objects.read(rs.getString("oss_key"))), id).stream()
-                .findFirst().orElseThrow(() -> BizException.notFound("照片不可用"));
-        }
         if (secret.length() < 32 || ticket == null || !ticket.matches(TICKET_FORMAT)) {
             throw BizException.notFound("照片不可用");
         }
@@ -177,9 +161,12 @@ class DoorAccessPhotos {
             throw BizException.notFound("照片不可用");
         }
         return db.query("""
-            SELECT photo FROM door_access_requests WHERE id=? AND state='approved' AND consent_at IS NOT NULL
-              AND photo_until>now() AND photo IS NOT NULL
-            """, (rs, row) -> read(rs.getBytes("photo")), id).stream().findFirst()
+            SELECT photo,oss_key FROM door_access_requests WHERE id=? AND state='approved' AND consent_at IS NOT NULL
+              AND (oss_key IS NOT NULL OR (photo_until>now() AND photo IS NOT NULL))
+            """, (rs, row) -> {
+                String key = rs.getString("oss_key");
+                return key == null ? read(rs.getBytes("photo")) : normalize(objects.read(key));
+            }, id).stream().findFirst()
             .orElseThrow(() -> BizException.notFound("照片不可用"));
     }
 

@@ -148,9 +148,9 @@ public class DoorAccessController {
                                    @RequestParam(defaultValue = "false") boolean consent) throws IOException {
         rateLimit(admin);
         if (!"face".equals(kind) && (!"card".equals(kind) || photo != null)) throw BizException.badRequest("无效的门禁凭证类型");
-        return Map.of("id", "face".equals(kind)
-            ? access.enrollFace(admin, gymId, access.findUser(phone), getPhoto(photo), consent)
-            : access.enrollCard(admin, gymId, phone, cardNo));
+        if (!"face".equals(kind)) return Map.of("id", access.enrollCard(admin, gymId, phone, cardNo));
+        access.gym(admin, gymId);
+        return Map.of("id", access.enrollFace(admin, gymId, access.findUser(phone), getPhoto(photo), consent));
     }
 
     @AuthedAdmin

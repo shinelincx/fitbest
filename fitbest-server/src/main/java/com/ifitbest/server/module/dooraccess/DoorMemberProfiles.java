@@ -17,7 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class DoorMemberProfiles {
-    record Input(String name, String cardNo, String phone) {}
+    record Input(String name, String cardNo, String phone, UUID accountId) {}
 
     private static final String PROFILE = """
         SELECT p.id,p.name,p.card_no,p.user_id,u.nickname,
@@ -61,13 +61,22 @@ class DoorMemberProfiles {
         if (name.isEmpty() || name.length() > 120) throw badRequest("请输入 1 至 120 个字符的会员姓名");
         String card = input.cardNo() == null || input.cardNo().isBlank() ? null : DoorAccessService.cardNumber(input.cardNo());
         var current = id == null ? null : access.first(
-            "SELECT user_id,card_no FROM door_member_profiles WHERE id=? AND org_id=? FOR UPDATE", id, org);
+            "SELECT name,user_id,card_no FROM door_member_profiles WHERE id=? AND org_id=?", id, org);
         if (id != null && current == null) throw notFound("会员不存在或不在管理范围");
         UUID oldUser = current == null ? null : (UUID) current.get("user_id");
         String oldCard = current == null ? null : (String) current.get("card_no");
         UUID user = input.phone() == null || input.phone().isBlank() ? oldUser : access.findUser(input.phone().strip());
         if (oldUser != null && !oldUser.equals(user)) throw conflict("请先处理该会员已关联账号的门禁授权");
         if (user != null) access.lockUser(user);
+        if (input.phone() != null && !input.phone().isBlank()
+            && (!Objects.equals(user, input.accountId()) || !Objects.equals(access.phone(user), input.phone().strip()))) {
+            throw conflict("手机号对应账号已变化，请重新查询确认");
+        }
+        access.lockCard(org, card);
+        if (current != null && !Objects.equals(current, access.first(
+                "SELECT name,user_id,card_no FROM door_member_profiles WHERE id=? AND org_id=? FOR UPDATE", id, org))) {
+            throw conflict("会员资料已更新，请刷新后再保存");
+        }
         UUID profileId = id == null ? UUID.randomUUID() : id;
         try {
             if (current == null) {

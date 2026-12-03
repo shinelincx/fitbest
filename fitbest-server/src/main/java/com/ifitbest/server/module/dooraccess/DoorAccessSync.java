@@ -148,7 +148,7 @@ class DoorAccessSync {
                 finish(id, true, face, card);
                 return;
             }
-            poll(id, grant, face, card, rows, withinWindow);
+            poll(id, grant, member, face, card, rows, withinWindow);
             return;
         }
         if (person == null && !allowed) {
@@ -164,7 +164,7 @@ class DoorAccessSync {
                 site.authTeamNo(), person, org, user);
         }
         db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
-        UUID pendingFaceGrant = face != null && group == null && !face.equals(grant.get("effective_face_id")) ? id : null;
+        UUID pendingFaceGrant = face != null && !face.equals(grant.get("effective_face_id")) ? id : null;
         boolean changed;
         if (!allowed && reservationId != null) {
             // Revocation must proceed if a requested credential cannot be uploaded.
@@ -215,14 +215,15 @@ class DoorAccessSync {
                 cloud.deleteGroup(site, group);
                 db.update("UPDATE door_access_grants SET remote_group=NULL WHERE id=?", id);
             }
-            if (group == null && confirmed(grant, false, null, null) && grant.get("attempted_at") == null) {
+            if (group == null && confirmed(grant, false, null, null) && grant.get("attempted_at") == null
+                && !credentialRemovalPending(access.first("SELECT face_id,card_id,remote_face_id,remote_card_id "
+                    + "FROM door_access_members WHERE org_id=? AND user_id=?", org, user))) {
                 finish(id, false, null, null);
                 return;
             }
         }
         db.update("UPDATE door_access_grants SET attempted_at=now() WHERE id=?", id);
         try {
-            if (allowed) photos.allowDeliveryFetch(face);
             batch = cloud.issue(site);
         } catch (DoorAccessCloud.Failure e) {
             if (e.code == 120524 && allowed && (reservationId == null
@@ -306,13 +307,14 @@ class DoorAccessSync {
             boolean expired = list.stream().anyMatch(row -> row.path("type").asInt() == type
                 && row.path("id").asText().equals(ownedKey) && photos.expiredShare(desired, row.path("content").asText()));
             // An unsuccessful vendor receipt can arrive after the terminal has installed the face.
-            if (!expired || Boolean.TRUE.equals(db.queryForObject("""
+            if (!expired) return false;
+            if (!photos.hasOriginal(desired) && (Boolean.TRUE.equals(db.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM door_access_grants g JOIN gyms s ON s.id=g.gym_id
                     WHERE s.org_id=? AND g.user_id=? AND (g.effective_face_id=?
                         OR ((g.allowed OR g.effective_allowed) AND (g.remote_group IS NOT NULL OR g.attempted_at IS NOT NULL)))
                 )
-                """, Boolean.class, org, user, desired)) || cloud.findGroup(site, pendingFaceGrant) != null) return false;
+                """, Boolean.class, org, user, desired)) || cloud.findGroup(site, pendingFaceGrant) != null)) return false;
         }
         if (previous != null && previousKey == null && !Objects.equals(previous, desired)) {
             var oldRequest = access.first("SELECT card_no FROM door_access_requests WHERE id=?", previous);
@@ -328,7 +330,6 @@ class DoorAccessSync {
                       AND (oss_key IS NOT NULL OR (photo IS NOT NULL AND photo_until>now()))
                     """, desired);
                 if (row == null) throw new IllegalStateException("待下发的人脸原图已清理，请重新采集");
-                photos.allowDeliveryFetch(desired);
                 content = photos.share(desired);
             } else {
                 var row = access.first("SELECT card_no FROM door_access_requests WHERE id=? AND state='approved'", desired);
@@ -377,7 +378,12 @@ class DoorAccessSync {
         return attempted.isAfter(Instant.now().minusSeconds(180));
     }
 
-    private void poll(UUID id, Map<String, Object> grant, UUID face, UUID card, List<DoorAccessCloud.Result> rows,
+    private static boolean credentialRemovalPending(Map<String, Object> member) {
+        return (member.get("face_id") == null && member.get("remote_face_id") != null)
+            || (member.get("card_id") == null && member.get("remote_card_id") != null);
+    }
+
+    private void poll(UUID id, Map<String, Object> grant, Map<String, Object> member, UUID face, UUID card, List<DoorAccessCloud.Result> rows,
                       boolean withinWindow) {
         boolean outdated = !Objects.equals(grant.get("issued_revision"), grant.get("revision"));
         boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
@@ -392,9 +398,9 @@ class DoorAccessSync {
             return;
         }
         if (!allowed) {
-            if (proof(rows, 5, 2) || (
+            if (!credentialRemovalPending(member) && (proof(rows, 5, 2) || (
                 revokeProof(rows, 1, grant.get("effective_face_id")) && revokeProof(rows, 2, grant.get("effective_card_id"))
-                && (proof(rows, 1, 2) || proof(rows, 2, 2)))) {
+                && (proof(rows, 1, 2) || proof(rows, 2, 2))))) {
                 finish(id, false, null, null);
             } else {
                 db.update("UPDATE door_access_grants SET batch_no=NULL WHERE id=?", id);

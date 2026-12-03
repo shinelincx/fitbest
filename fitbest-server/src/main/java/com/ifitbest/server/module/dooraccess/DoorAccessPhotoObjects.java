@@ -11,16 +11,17 @@ import com.aliyun.oss.OSSException;
 import com.aliyun.oss.common.auth.DefaultCredentialProvider;
 import com.aliyun.oss.common.comm.SignVersion;
 import com.aliyun.oss.model.ObjectMetadata;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
 class DoorAccessPhotoObjects {
-    static final String PREFIX = "door-access/faces/";
+    static final String PREFIX = "faces/";
     private final String bucket;
     private final OSS oss;
 
-    DoorAccessPhotoObjects(@Value("${FITBEST_DOOR_OSS_BUCKET:}") String bucket,
+    DoorAccessPhotoObjects(@Value("${FITBEST_DOOR_OSS_BUCKET:${FITBEST_OSS_BUCKET:}}") String bucket,
                            @Value("${FITBEST_DOOR_OSS_REGION:${FITBEST_OSS_REGION:}}") String region,
                            @Value("${FITBEST_DOOR_OSS_ENDPOINT:${FITBEST_OSS_ENDPOINT:}}") String endpoint,
                            @Value("${FITBEST_DOOR_OSS_ACCESS_KEY_ID:${FITBEST_OSS_ACCESS_KEY_ID:}}") String accessKey,
@@ -67,6 +68,11 @@ class DoorAccessPhotoObjects {
         } catch (OSSException | ClientException ex) {
             throw new IllegalStateException("门禁人脸原图待清理");
         }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        if (oss != null) oss.shutdown();
     }
 
     private OSS client(String key) {

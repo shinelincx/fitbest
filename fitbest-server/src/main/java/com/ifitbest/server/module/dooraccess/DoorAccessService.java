@@ -147,7 +147,7 @@ public class DoorAccessService {
 
     private void retireFaces(UUID user) {
         db.query("""
-            UPDATE door_access_requests SET state='withdrawn',photo=NULL,photo_until=NULL,fetch_until=NULL
+            UPDATE door_access_requests SET state='withdrawn',photo=NULL,photo_until=NULL
             WHERE user_id=? AND kind='face' AND state IN ('pending','approved')
             RETURNING oss_key
             """, (rs, row) -> rs.getString("oss_key"), user).stream()
@@ -159,9 +159,16 @@ public class DoorAccessService {
         UUID org = (UUID) gym(actor, gymId).get("org_id");
         requireOrgOperator(actor, org);
         lockUser(user);
-        if (!"super".equals(actor.role()) && currentFace(user) != null && first("""
-            SELECT 1 FROM door_access_members WHERE user_id=? AND org_id<>? AND face_id IS NOT NULL LIMIT 1
-            """, user, org) != null) throw forbidden("共用人脸请由用户本人或平台管理员更新");
+        if (!"super".equals(actor.role()) && first("""
+            SELECT 1 FROM door_member_profiles WHERE org_id=? AND user_id=?
+            """, org, user) == null) throw notFound("请先关联本组织会员的 Fitbest 账号");
+        if (!"super".equals(actor.role()) && first("""
+            SELECT 1 FROM door_access_members WHERE user_id=? AND org_id<>?
+            UNION ALL SELECT 1 FROM door_member_profiles WHERE user_id=? AND org_id<>?
+            UNION ALL SELECT 1 FROM door_access_requests WHERE user_id=? AND org_id<>? AND kind='face'
+              AND state IN ('pending','approved')
+            LIMIT 1
+            """, user, org, user, org, user, org) != null) throw forbidden("共用人脸请由用户本人或平台管理员更新");
         UUID id = saveFace(user, photo, consent);
         db.update("""
             INSERT INTO door_access_members(org_id,user_id,face_id) VALUES (?,?,?)
@@ -349,6 +356,11 @@ public class DoorAccessService {
         UUID card = cardId == null ? oldCard : cardId;
         var faceRequest = approved(face, org, user, "face");
         var cardRequest = approved(card, org, user, "card");
+        var profileCard = first("SELECT card_no FROM door_member_profiles WHERE org_id=? AND user_id=? AND card_no IS NOT NULL",
+            org, user);
+        if (profileCard != null && (cardRequest == null || !Objects.equals(profileCard.get("card_no"), cardRequest.get("card_no")))) {
+            throw conflict("请使用会员信息中录入的门禁卡");
+        }
         if (faceRequest == null && cardRequest == null) throw badRequest("请至少选择一项已审核凭证");
         if (!Objects.equals(oldFace, face) || !Objects.equals(oldCard, card)) {
             var existing = db.queryForList("""
@@ -443,7 +455,14 @@ public class DoorAccessService {
             """, previous.get("card_id"), user, org);
     }
 
+    void lockCard(UUID org, String card) {
+        if (card == null) return;
+        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 93717))",
+            (rs, row) -> Boolean.TRUE, org + ":" + card);
+    }
+
     private void claimCard(UUID org, UUID user, String cardNo) {
+        lockCard(org, cardNo);
         if (first("""
             SELECT id FROM door_member_profiles WHERE org_id=? AND card_no=? AND user_id IS DISTINCT FROM ?
             """, org, cardNo, user) != null) throw conflict("该卡号已记录在本组织的其他会员档案");
@@ -510,6 +529,7 @@ public class DoorAccessService {
                 """, org, user);
         }
         remove(user, org, kind);
+        if ("card".equals(kind)) db.update("UPDATE door_member_profiles SET card_no=NULL WHERE org_id=? AND user_id=?", org, user);
         record(admin, org, gymId, "door.removeCredential", user, Map.of("kind", kind));
     }
 

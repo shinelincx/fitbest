@@ -125,13 +125,13 @@ class DoorAccessPostgresTest {
         assertThat(profile.path("user_id").isNull()).isTrue();
 
         var linked = call(HttpMethod.PUT, path + "/" + profile.path("id").asText(), token,
-            Map.of("name", "会员姓名", "cardNo", "000042", "phone", testPhone(user)));
+            Map.of("name", "会员姓名", "cardNo", "000042", "phone", testPhone(user), "accountId", user));
         assertThat(linked.getStatusCode().is2xxSuccessful()).isTrue();
         JsonNode associated = new ObjectMapper().readTree(linked.getBody());
         assertThat(associated.path("user_id").asText()).isEqualTo(user.toString());
         assertThat(associated.path("name").asText()).isEqualTo("会员姓名");
 
-        var duplicate = call(HttpMethod.POST, path, token, Map.of("name", "另一会员", "cardNo", "000043", "phone", testPhone(user)));
+        var duplicate = call(HttpMethod.POST, path, token, Map.of("name", "另一会员", "cardNo", "000043", "phone", testPhone(user), "accountId", user));
         assertThat(duplicate.getStatusCode().value()).isEqualTo(409);
     }
 
@@ -297,7 +297,7 @@ class DoorAccessPostgresTest {
                 UUID.randomUUID(), user, testPhone(user));
             String token = jwt.signAccess(user.toString());
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/gyms/" + gym + "/members", platform,
-                Map.of("name", "预约会员", "cardNo", "000735", "phone", testPhone(user))).getStatusCode().value()).isEqualTo(200);
+                Map.of("name", "预约会员", "cardNo", "000735", "phone", testPhone(user), "accountId", user)).getStatusCode().value()).isEqualTo(200);
             var root = "/api/v1/me/store-reservations";
             String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString())));
             FAKE.rows.set(List.of(Map.of("personNo", "OTHER-PERSON", "deviceSerial", doorSerial,
@@ -322,6 +322,23 @@ class DoorAccessPostgresTest {
             db.update("UPDATE door_access_grants SET attempted_at=now()-interval '4 minutes' WHERE reservation_id=?", UUID.fromString(id));
             step(user);
             assertThat(call(HttpMethod.GET, root, token, null).getBody()).contains("\"card_state\":\"active\"");
+            doReturn(new DoorFaceQuality.Result(true, List.of())).when(faceQuality).assess(any(byte[].class));
+            var portrait = new ByteArrayOutputStream();
+            ImageIO.write(new BufferedImage(140, 140, BufferedImage.TYPE_INT_RGB), "png", portrait);
+            String newFace = receipt(submit(token, "face", null, portrait.toByteArray(), true));
+            FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
+                    "dataType", 1, "operateType", 1, "sendStatus", 2)));
+            step(user);
+            step(user);
+            assertThat(FAKE.credentials.values()).anySatisfy(record ->
+                assertThat(record.get("content").toString()).contains(newFace));
+            events.monitor();
+            events.monitor();
+            assertThat(call(HttpMethod.GET, "/api/v1/me/notifications", token, null).getBody())
+                .containsOnlyOnce("预约部分门禁凭证下发失败").contains("可使用刷卡入场");
+            assertThat(call(HttpMethod.GET, root, token, null).getBody())
+                .contains(id).contains("\"card_state\":\"active\"");
+
             assertThat(FAKE.reservationGroup.get().path("timePlanId").asInt()).isEqualTo(735);
             assertThat(FAKE.reservationGroup.get().path("devices").path(0).path("id").asText()).isEqualTo(doorSerial);
             var period = FAKE.holiday.get().path("holidayList").path(0);
@@ -394,6 +411,7 @@ class DoorAccessPostgresTest {
         db.update("DELETE FROM door_member_profiles WHERE org_id=?", org);
         db.update("DELETE FROM door_access_requests WHERE org_id=?", org);
         for (UUID user : users) {
+            db.update("DELETE FROM door_access_requests WHERE user_id=?", user);
             db.update("DELETE FROM notifications WHERE user_id=?", user);
             db.update("DELETE FROM user_identities WHERE user_id=?", user);
             db.update("DELETE FROM users WHERE id=?", user);

@@ -92,7 +92,7 @@ export default function DoorMembers() {
 
   async function save(input: MemberInput) {
     if (!edit || (phone && !account)) return
-    const payload = { ...input, cardNo: input.cardNo?.trim() ?? '', phone: account ? phone : undefined }
+    const payload = { ...input, cardNo: input.cardNo?.trim() ?? '', phone: account ? phone : undefined, accountId: account?.userId }
     setBusy(true)
     try {
       if (edit === 'new') await http.post(path, payload)
