@@ -842,7 +842,9 @@ def issue17_member_requests(project, pilot_account):
         SELECT json_build_object('gym',s.id,'linked',EXISTS(
             SELECT 1 FROM door_member_profiles p WHERE p.org_id=s.org_id AND p.user_id=u.id AND p.gym_id=s.id),
             'recent_member_audit',EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=s.id AND a.admin_id IS NOT NULL
-                AND a.action IN ('door.member.create','door.member.update')
+                AND a.action='door.member.save'
+                AND EXISTS(SELECT 1 FROM door_member_profiles p WHERE p.org_id=s.org_id AND p.user_id=u.id
+                    AND p.gym_id=s.id AND p.id::text=a.target_id)
                 AND a.created_at>=(now() AT TIME ZONE 'UTC')-interval '25 minutes'))
         FROM users u JOIN door_access_members m ON m.user_id=u.id JOIN gyms s ON s.org_id=m.org_id
         JOIN door_access_devices d ON d.gym_id=s.id AND d.enabled AND d.managed AND d.name='厦门运动馆'
