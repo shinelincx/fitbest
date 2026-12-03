@@ -850,5 +850,20 @@
   "体脂肪比例": "Body fat ratio",
   "肌肉比例": "Muscle ratio",
   "次/分钟": "bpm",
-  "岁": "years"
+  "岁": "years",
+  "消息中心": "Message center",
+  "消息详情": "Message details",
+  "消息不存在": "Message not found",
+  "消息加载失败": "Could not load messages",
+  "查看系统消息": "View system messages",
+  "全部已读": "Mark all as read",
+  "没有未读消息": "No unread messages",
+  "处理中…": "Working…",
+  "未读": "Unread",
+  "暂无消息": "No messages yet",
+  "消息分页": "Message pages",
+  "查看预约": "View reservation",
+  "请在手机网页版查看预约": "Open the mobile website to view the reservation",
+  "标记已读失败，请重试": "Could not mark as read. Try again.",
+  "{{count}} 条未读消息": "{{count}} unread messages"
 }

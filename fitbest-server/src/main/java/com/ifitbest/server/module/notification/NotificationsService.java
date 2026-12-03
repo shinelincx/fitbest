@@ -1,7 +1,6 @@
 package com.ifitbest.server.module.notification;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -24,14 +23,25 @@ public class NotificationsService {
         this.notifications = notifications;
     }
 
-    public Map<String, Object> list(UUID userId, int limit) {
+    public Map<String, Object> list(UUID userId, int limit, Integer page) {
         int size = Math.min(Math.max(limit, 1), 50);
-        List<Notification> items = notifications.findByUserIdOrderByCreatedAtDesc(userId, PageRequest.of(0, size));
-        long unreadCount = notifications.countByUserIdAndReadAtIsNull(userId);
+        int pageNumber = page == null ? 1 : Math.max(page, 1);
+        if ((pageNumber - 1L) * size > Integer.MAX_VALUE) throw BizException.badRequest("页码超出范围");
+        var items = notifications.findByUserIdOrderByCreatedAtDescIdDesc(userId, PageRequest.of(pageNumber - 1, size));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("items", items.stream().map(NotificationsService::serialize).toList());
-        out.put("unreadCount", unreadCount);
+        out.put("unreadCount", unreadCount(userId));
+        if (page != null) out.put("hasMore", items.hasNext());
         return out;
+    }
+
+    public long unreadCount(UUID userId) {
+        return notifications.countByUserIdAndReadAtIsNull(userId);
+    }
+
+    public Map<String, Object> detail(UUID userId, UUID id) {
+        return serialize(notifications.findByIdAndUserId(id, userId)
+            .orElseThrow(() -> BizException.notFound("通知不存在")));
     }
 
     public static Map<String, Object> serialize(Notification n) {
@@ -49,14 +59,15 @@ public class NotificationsService {
 
     @Transactional
     public Map<String, Object> markRead(UUID userId, UUID id) {
-        Notification notification = notifications.findByIdAndUserId(id, userId).orElse(null);
-        if (notification == null) {
+        if (notifications.markRead(userId, id, Times.nowUtc()) == 0 && !notifications.existsByIdAndUserId(id, userId)) {
             throw BizException.notFound("通知不存在");
         }
-        if (notification.getReadAt() == null) {
-            notification.setReadAt(Times.nowUtc());
-            notifications.save(notification);
-        }
+        return Map.of("ok", true);
+    }
+
+    @Transactional
+    public Map<String, Object> markAllRead(UUID userId) {
+        notifications.markAllRead(userId, Times.nowUtc());
         return Map.of("ok", true);
     }
 }

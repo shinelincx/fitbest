@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
+  Bell,
   BookOpen,
   ChevronRight,
   ClipboardList,
@@ -232,6 +233,7 @@ export default function Profile() {
 
           {/* 设置入口 */}
           <section className="reveal reveal-7 overflow-hidden rounded-md border border-border bg-surface">
+            <Row to="/profile/messages" icon={<Bell size={16} aria-hidden="true" />} label={t('消息中心')} desc={t('查看系统消息')} />
             {supportsDoorAccess && <Row to="/profile/store-reservations" icon={<CalendarDays size={16} />} label={t('门店预约')} desc={t('选择门店和时段，查看预约与通行状态')} />}
             {supportsDoorAccess && <Row to="/profile/store-lockers" icon={<Package size={16} aria-hidden="true" />} label={t('门店储物柜')} desc={t('查看空闲箱格、存物和取物')} />}
             {supportsDoorAccess && <Row to="/profile/door-access" icon={<KeyRound size={16} />} label={t('门店门禁')} desc={t('申请人脸或门禁卡，查看通行状态')} />}

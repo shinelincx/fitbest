@@ -802,5 +802,22 @@
   "计划训练记录": "Verlauf geplanter Trainings",
   "官方训练计划": "Offizielle Trainingspläne",
   "暂无官方训练计划": "Noch keine offiziellen Trainingspläne",
-  "此计划暂不可用": "Dieser Plan ist nicht verfügbar"
+  "此计划暂不可用": "Dieser Plan ist nicht verfügbar",
+  "消息中心": "Nachrichtencenter",
+  "消息详情": "Nachrichtendetails",
+  "消息不存在": "Nachricht nicht gefunden",
+  "消息加载失败": "Nachrichten konnten nicht geladen werden",
+  "查看系统消息": "Systemnachrichten ansehen",
+  "全部已读": "Alle als gelesen markieren",
+  "没有未读消息": "Keine ungelesenen Nachrichten",
+  "处理中…": "Wird verarbeitet…",
+  "未读": "Ungelesen",
+  "暂无消息": "Noch keine Nachrichten",
+  "消息分页": "Nachrichtenseiten",
+  "上一页": "Vorherige Seite",
+  "下一页": "Nächste Seite",
+  "查看预约": "Reservierung ansehen",
+  "请在手机网页版查看预约": "Öffne die mobile Website, um die Reservierung anzusehen",
+  "标记已读失败，请重试": "Konnte nicht als gelesen markiert werden. Bitte erneut versuchen.",
+  "{{count}} 条未读消息": "{{count}} ungelesene Nachrichten"
 }

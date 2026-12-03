@@ -8,6 +8,7 @@ import {
   ShopOutlined,
   CalendarOutlined,
   FileTextOutlined,
+  BellOutlined,
   LogoutOutlined,
   LockOutlined,
   UserOutlined,
@@ -49,6 +50,7 @@ const menuItems = [
   { key: '/door-access', icon: <LockOutlined aria-hidden="true" />, label: '门禁管理' },
   { key: '/events', icon: <CalendarOutlined aria-hidden="true" />, label: '赛事' },
   { key: '/feedback', icon: <FileTextOutlined aria-hidden="true" />, label: '意见反馈' },
+  { key: '/message-records', icon: <BellOutlined aria-hidden="true" />, label: '消息记录' },
   { key: '/audit', icon: <FileTextOutlined aria-hidden="true" />, label: '审计日志' },
   {
     key: 'pwa-apps',
@@ -156,7 +158,7 @@ export default function AdminLayout() {
       selectedKeys={[userDetail ? '/users' : pathname]}
       items={[...menuItems.filter(({ key }) =>
         (key !== '/feedback' || canAccessFeedback(admin)) && (!['/door-access', '/door-members', '/store-reservations', '/store-lockers'].includes(key) || canManageDoorAccess(admin))
-        && (key !== '/body-measurements' || isPlatform(admin))
+        && (!['/body-measurements', '/message-records'].includes(key) || isPlatform(admin))
       ), ...maintenanceItems]}
       onClick={({ key }) => {
         setMobileMenu(false)

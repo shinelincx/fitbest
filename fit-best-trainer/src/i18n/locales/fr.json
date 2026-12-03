@@ -802,5 +802,22 @@
   "计划训练记录": "Historique des séances planifiées",
   "官方训练计划": "Plans d’entraînement officiels",
   "暂无官方训练计划": "Aucun plan d’entraînement officiel pour le moment",
-  "此计划暂不可用": "Ce plan est indisponible"
+  "此计划暂不可用": "Ce plan est indisponible",
+  "消息中心": "Centre de messages",
+  "消息详情": "Détails du message",
+  "消息不存在": "Message introuvable",
+  "消息加载失败": "Impossible de charger les messages",
+  "查看系统消息": "Consulter les messages système",
+  "全部已读": "Tout marquer comme lu",
+  "没有未读消息": "Aucun message non lu",
+  "处理中…": "Traitement en cours…",
+  "未读": "Non lu",
+  "暂无消息": "Aucun message pour le moment",
+  "消息分页": "Pages des messages",
+  "上一页": "Page précédente",
+  "下一页": "Page suivante",
+  "查看预约": "Voir la réservation",
+  "请在手机网页版查看预约": "Ouvrez le site mobile pour consulter la réservation",
+  "标记已读失败，请重试": "Impossible de marquer comme lu. Réessayez.",
+  "{{count}} 条未读消息": "{{count}} messages non lus"
 }

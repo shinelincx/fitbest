@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -102,6 +103,83 @@ class DoorAccessPostgresTest {
     @AfterAll
     static void stopFake() {
         FAKE.server.stop(0);
+    }
+
+    @Test
+    void reservationMessageHistoryIsPrivateAndSearchable() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID operator = UUID.randomUUID();
+        UUID scopedOperator = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        UUID reservation = UUID.randomUUID();
+        UUID old = UUID.randomUUID();
+        String phone = testPhone(user);
+        String inbox = "/api/v1/me/notifications";
+        String records = "/api/v1/admin/notifications";
+        var json = new ObjectMapper();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?,'消息验收',?)", org, org.toString());
+        db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'消息接收账号',now()), (?,'另一位接收账号',now())", user, other);
+        try {
+            String platform = admin(operator, org, "super", null, testPhone(operator));
+            String scoped = admin(scopedOperator, org, "org_admin", null, testPhone(scopedOperator));
+            String userToken = jwt.signAccess(user.toString());
+            String otherToken = jwt.signAccess(other.toString());
+            db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())",
+                UUID.randomUUID(), user, phone);
+            db.update("""
+                INSERT INTO notifications(id,user_id,type,title,body,created_at,read_at)
+                VALUES (?,?,'store_reservation','历史通知','历史内容','2026-01-01 23:59:59','2026-01-02 00:00:00')
+                """, old, user);
+            Instant beforeSend = Instant.now().minusSeconds(1);
+            StoreReservations.notifyUser(db, user, reservation, "预约已取消", "场地临时关闭");
+            StoreReservations.notifyUser(db, other, reservation, "他人预约取消", "他人消息正文");
+
+            var first = json.readTree(call(HttpMethod.GET, inbox + "?page=1&limit=1", userToken, null).getBody());
+            var newest = first.path("items").get(0);
+            String id = newest.path("id").asText();
+            assertThat(Instant.parse(newest.path("createdAt").asText()))
+                .isBetween(beforeSend, Instant.now().plusSeconds(1));
+            assertThat(newest.path("link").asText()).endsWith("?reservation=" + reservation);
+            assertThat(first.path("hasMore").asBoolean()).isTrue();
+            var second = json.readTree(call(HttpMethod.GET, inbox + "?page=2&limit=1", userToken, null).getBody());
+            assertThat(second.path("items").get(0).path("id").asText()).isEqualTo(old.toString());
+            assertThat(second.path("items").get(0).path("readAt").asText()).startsWith("2026-01-02T00:00");
+            assertThat(second.path("hasMore").asBoolean()).isFalse();
+            assertThat(call(HttpMethod.GET, inbox + "/" + id, otherToken, null).getStatusCode().value()).isEqualTo(404);
+            assertThat(call(HttpMethod.POST, inbox + "/" + id + "/read", otherToken, null).getStatusCode().value()).isEqualTo(404);
+            assertThat(call(HttpMethod.GET, inbox + "/" + id, userToken, null).getHeaders().getCacheControl()).isEqualTo("no-store");
+            assertThat(call(HttpMethod.GET, inbox + "/unread-count", userToken, null).getBody()).contains("\"unreadCount\":1");
+
+            assertThat(call(HttpMethod.GET, records, scoped, null).getStatusCode().value()).isEqualTo(403);
+            assertThat(call(HttpMethod.GET, records + "/" + id, scoped, null).getStatusCode().value()).isEqualTo(403);
+            var query = records + "?keyword=临时关闭&recipient=" + phone + "&type=store_reservation&read=false";
+            var search = json.readTree(call(HttpMethod.GET, query, platform, null).getBody());
+            assertThat(search.path("total").asInt()).isEqualTo(1);
+            assertThat(search.path("items").get(0).path("id").asText()).isEqualTo(id);
+            var masked = call(HttpMethod.GET, records + "/" + id, platform, null);
+            assertThat(masked.getBody()).contains("场地临时关闭", com.ifitbest.server.common.util.Masks.phone(phone)).doesNotContain(phone);
+            assertThat(call(HttpMethod.GET, records + "?recipient=" + user + "&from=2026-01-01&to=2026-01-01&read=true",
+                platform, null).getBody()).contains(old.toString()).doesNotContain(id);
+
+            assertThat(call(HttpMethod.POST, inbox + "/" + id + "/read", userToken, null).getStatusCode().value()).isEqualTo(200);
+            String readDetail = call(HttpMethod.GET, inbox + "/" + id, userToken, null).getBody();
+            assertThat(json.readTree(readDetail).path("readAt").isTextual()).isTrue();
+            assertThat(call(HttpMethod.POST, inbox + "/" + id + "/read", userToken, null).getStatusCode().value()).isEqualTo(200);
+            assertThat(call(HttpMethod.GET, inbox + "/" + id, userToken, null).getBody()).isEqualTo(readDetail);
+            assertThat(call(HttpMethod.GET, query, platform, null).getBody()).contains("\"total\":0");
+
+            StoreReservations.notifyUser(db, user, reservation, "另一条待阅读的预约消息", "仍未阅读");
+            assertThat(call(HttpMethod.POST, inbox + "/read-all", userToken, null).getStatusCode().value()).isEqualTo(200);
+            assertThat(call(HttpMethod.GET, inbox + "/unread-count", userToken, null).getBody()).contains("\"unreadCount\":0");
+            assertThat(call(HttpMethod.GET, inbox + "/unread-count", otherToken, null).getBody()).contains("\"unreadCount\":1");
+            StoreReservations.notifyUser(db, user, reservation, "标记之后到达", "新消息");
+            assertThat(call(HttpMethod.GET, inbox + "/unread-count", userToken, null).getBody()).contains("\"unreadCount\":1");
+        } finally {
+            db.update("DELETE FROM users WHERE id IN (?,?)", user, other);
+            db.update("DELETE FROM admin_users WHERE org_id = ?", org);
+            db.update("DELETE FROM orgs WHERE id = ?", org);
+        }
     }
 
     @Test

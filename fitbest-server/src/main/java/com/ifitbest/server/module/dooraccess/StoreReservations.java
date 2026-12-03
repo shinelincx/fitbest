@@ -500,7 +500,7 @@ class StoreReservations {
     static void notifyUser(JdbcTemplate db, UUID user, UUID id, String title, String body) {
         db.update("""
             INSERT INTO notifications(id,user_id,type,title,body,link,created_at)
-            VALUES(?,?,'store_reservation',?,?,?,now())
+            VALUES(?,?,'store_reservation',?,?,?,now() AT TIME ZONE 'UTC')
             """, UUID.randomUUID(), user, title, body, "/profile/store-reservations?reservation=" + id);
     }
 

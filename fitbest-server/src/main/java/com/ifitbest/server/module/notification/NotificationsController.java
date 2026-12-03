@@ -3,6 +3,8 @@ package com.ifitbest.server.module.notification;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,13 +28,32 @@ public class NotificationsController {
     }
 
     @GetMapping
-    public Map<String, Object> list(@CurrentUser UUID userId,
-                                    @RequestParam(required = false) Integer limit) {
-        return notifications.list(userId, limit == null ? 20 : limit);
+    public ResponseEntity<Map<String, Object>> list(@CurrentUser UUID userId,
+        @RequestParam(defaultValue = "20") int limit, @RequestParam(required = false) Integer page) {
+        return privateResponse(notifications.list(userId, limit, page));
+    }
+
+    @GetMapping("unread-count")
+    public ResponseEntity<Map<String, Object>> unreadCount(@CurrentUser UUID userId) {
+        return privateResponse(Map.of("unreadCount", notifications.unreadCount(userId)));
+    }
+
+    @GetMapping("{id}")
+    public ResponseEntity<Map<String, Object>> detail(@CurrentUser UUID userId, @PathVariable UUID id) {
+        return privateResponse(notifications.detail(userId, id));
     }
 
     @PostMapping("{id}/read")
     public Map<String, Object> markRead(@CurrentUser UUID userId, @PathVariable UUID id) {
         return notifications.markRead(userId, id);
+    }
+
+    @PostMapping("read-all")
+    public Map<String, Object> markAllRead(@CurrentUser UUID userId) {
+        return notifications.markAllRead(userId);
+    }
+
+    private static ResponseEntity<Map<String, Object>> privateResponse(Map<String, Object> body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 }

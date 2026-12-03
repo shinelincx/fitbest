@@ -21,6 +21,7 @@ const MachineModels = lazy(() => import('@/pages/machines/Models'))
 const Gyms = lazy(() => import('@/pages/gyms'))
 const Events = lazy(() => import('@/pages/events'))
 const Feedback = lazy(() => import('@/pages/feedback'))
+const MessageRecords = lazy(() => import('@/pages/message-records'))
 const DoorAccess = lazy(() => import('@/pages/door-access'))
 const DoorMembers = lazy(() => import('@/pages/door-access/Members'))
 const StoreReservations = lazy(() => import('@/pages/StoreReservations'))
@@ -88,6 +89,7 @@ export const router = createBrowserRouter(
           { path: 'gyms', handle: '门店管理', element: withSuspense(<Gyms />) },
           { path: 'events', handle: '赛事管理', element: withSuspense(<Events />) },
           { path: 'feedback', handle: '意见反馈', element: <Restricted allowed={canAccessFeedback}><Feedback /></Restricted> },
+          { path: 'message-records', handle: '消息记录', element: <Restricted allowed={isPlatform}><MessageRecords /></Restricted> },
           { path: 'store-reservations', handle: '门店预约', element: <Restricted allowed={canManageDoorAccess}><StoreReservations /></Restricted> },
           { path: 'store-lockers', handle: '储物柜管理', element: <Restricted allowed={canManageDoorAccess}><StoreLockers /></Restricted> },
           { path: 'door-members', handle: '会员信息', element: <Restricted allowed={canManageDoorAccess}><DoorMembers /></Restricted> },

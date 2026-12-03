@@ -20,7 +20,6 @@ type Booking = {
   starts_at: string; ends_at: string; opens_at: string; state: string; door_state: string
   face_state: string | null; card_state: string | null; entered_at: string | null; cancel_reason: string | null
 }
-type Note = { id: string; type: string; title: string; body: string; link: string; readAt: string | null }
 
 function time(value: string, timezone: string) {
   return new Intl.DateTimeFormat(undefined, {
@@ -37,7 +36,6 @@ export default function StoreReservations() {
   const gymId = params.get('gym') || ''
   const [gyms, setGyms] = useState<Gym[]>([])
   const [bookings, setBookings] = useState<Booking[]>([])
-  const [notes, setNotes] = useState<Note[]>([])
   const [availability, setAvailability] = useState<Availability>()
   const [busy, setBusy] = useState('')
   const [loading, setLoading] = useState(true)
@@ -54,12 +52,7 @@ export default function StoreReservations() {
     setLoading(true)
     setAvailability(undefined)
     const load = mine
-      ? Promise.all([
-          request<Booking[]>(api, options).then(setBookings),
-          request<{ items: Note[] }>('/me/notifications', options).then(result => {
-            setNotes(result.items.filter(note => note.type === 'store_reservation'))
-          }),
-        ])
+      ? request<Booking[]>(api, options).then(setBookings)
       : Promise.all([
           request<Gym[]>(api + '/gyms', options).then(setGyms),
           gymId ? request<Availability>(api + '/gyms/' + gymId + '/slots', options).then(setAvailability) : Promise.resolve(),
@@ -107,16 +100,6 @@ export default function StoreReservations() {
     } finally {
       setBusy('')
       setVersion(v => v + 1)
-    }
-  }
-
-  async function readNote(note: Note) {
-    setError('')
-    try {
-      if (!note.readAt) await request('/me/notifications/' + note.id + '/read', { method: 'POST', userId })
-      setVersion(v => v + 1)
-    } catch (err) {
-      setError((err as Error).message)
     }
   }
 
@@ -169,13 +152,7 @@ export default function StoreReservations() {
       )}
       {!loading && mine && (
         <>
-          {notes.length > 0 && <section className={card} aria-label={t('预约通知')}>
-            <h2 className="font-semibold">{t('预约通知')}</h2>
-            {notes.map(note => <div key={note.id} className="space-y-2 border-t border-border pt-3">
-              <p className="font-medium">{note.title}</p><p className="text-sm">{note.body}</p>
-              <Link className={button} to={note.link} onClick={() => void readNote(note)}>{t('查看预约')}</Link>
-            </div>)}
-          </section>}
+          <Link className={button} to="/profile/messages" state={{ messageEntry: 'reservations' }}>{t('消息中心')}</Link>
           {!ordered.length && !error && <p>{t('暂无预约')}</p>}
           {ordered.map(item => {
             const methods = [item.face_state === 'active' && t('刷脸'), item.card_state === 'active' && t('刷卡')].filter(Boolean)

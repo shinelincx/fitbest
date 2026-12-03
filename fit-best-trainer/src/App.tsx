@@ -1,4 +1,4 @@
-import { isCloudAccount } from './utils/auth'
+import { isCloudAccount, isCloudAuthed } from './utils/auth'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -14,6 +14,7 @@ import Profile from './pages/Profile'
 import EditProfile from './pages/profile/EditProfile'
 import Security from './pages/profile/Security'
 import Notifications from './pages/profile/Notifications'
+import MessageCenter from './pages/profile/MessageCenter'
 import Settings, { FeedbackSettings, LanguageSettings, TrainingPreferences } from './pages/profile/Settings'
 import Install from './pages/profile/Install'
 import Identities from './pages/profile/Identities'
@@ -31,12 +32,16 @@ import Pins from './pages/Pins'
 import Discover from './pages/Discover'
 import { isNative, supportsDoorAccess } from './platform/runtime'
 
-function AccountPage({ children, requireLogin = false }: { children: ReactNode; requireLogin?: boolean }) {
+function AccountPage({ children, requireLogin = false, cloudOnly = false }: {
+  children: ReactNode; requireLogin?: boolean; cloudOnly?: boolean
+}) {
   const { user, authPending } = useAuth()
   const { t } = useTranslation()
   const { pathname } = useLocation()
   if (authPending) return <p role="status" className="px-5 py-6 text-sm text-text-sub">{t('正在恢复登录…')}</p>
-  if (!user || (requireLogin && user.id === 'guest' && !isCloudAccount())) return <Navigate to="/login" replace state={{ returnTo: loginReturn(pathname) }} />
+  if (!user || (cloudOnly && !isCloudAuthed()) || (requireLogin && user.id === 'guest' && !isCloudAccount())) {
+    return <Navigate to="/login" replace state={{ returnTo: loginReturn(pathname) }} />
+  }
   return children
 }
 
@@ -76,6 +81,7 @@ export default function App() {
               element={isNative && !supportsDoorAccess ? <Navigate to="/profile/settings" replace /> : <AccountPage requireLogin><Identities /></AccountPage>}
             />
             <Route path="/profile/notifications" element={<Notifications />} />
+            <Route path="/profile/messages/:id?" element={<AccountPage cloudOnly><MessageCenter /></AccountPage>} />
             <Route path="/profile/data" element={<Data />} />
             <Route path="/profile/about" element={<About />} />
             <Route path="/login" element={<AuthPage mode="login" />} />
