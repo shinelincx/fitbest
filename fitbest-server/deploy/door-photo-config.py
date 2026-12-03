@@ -832,6 +832,53 @@ def verify_issue17(project):
     print(json.dumps(evidence, ensure_ascii=False))
 
 
+def issue17_pilot_status(project, pilot_account):
+    postgres = container(project, "postgres")
+    sql = """
+        BEGIN READ ONLY;
+        WITH target AS MATERIALIZED (
+            SELECT u.id user_id, s.id gym_id, s.org_id, d.id device_id
+            FROM users u CROSS JOIN gyms s JOIN door_access_devices d ON d.gym_id=s.id AND d.org_id=s.org_id
+            WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active'
+              AND s.name='厦门' AND d.name='厦门运动馆' AND d.enabled AND d.managed
+              AND EXISTS (SELECT 1 FROM store_reservation_rules rr WHERE rr.gym_id=s.id AND rr.device_id=d.id AND rr.enabled)
+              AND (SELECT count(*) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled)=1
+        ), face AS (
+            SELECT r.id,r.state,r.oss_key
+            FROM target t JOIN door_access_requests r ON r.user_id=t.user_id
+            WHERE r.kind='face' AND r.oss_key LIKE 'faces/%'
+        )
+        SELECT json_build_object(
+            'active_originals',(SELECT count(*) FROM face WHERE state='approved'),
+            'retired_originals',(SELECT count(*) FROM face WHERE state='withdrawn'),
+            'original_cleanup_pending',(SELECT count(*) FROM face f JOIN door_access_photo_cleanup q ON q.object_key=f.oss_key WHERE f.state='withdrawn'),
+            'profile_linked',EXISTS(SELECT 1 FROM door_member_profiles p WHERE p.org_id=t.org_id AND p.user_id=t.user_id),
+            'card_recorded',EXISTS(SELECT 1 FROM door_access_members m JOIN door_access_requests r ON r.id=m.card_id
+                WHERE m.org_id=t.org_id AND m.user_id=t.user_id AND r.state='approved' AND r.card_no IS NOT NULL),
+            'ordinary_entitlement',EXISTS(SELECT 1 FROM door_access_grants g WHERE g.user_id=t.user_id AND g.gym_id=t.gym_id
+                AND g.reservation_id IS NULL AND (g.allowed OR g.effective_allowed)),
+            'recent_bookings',COALESCE((SELECT json_agg(json_build_object(
+                'starts',to_char(b.starts_at AT TIME ZONE 'Asia/Shanghai','HH24:MI'),
+                'ends',to_char(b.ends_at AT TIME ZONE 'Asia/Shanghai','HH24:MI'),
+                'entered',b.entered_at IS NOT NULL, 'booking_state',b.state, 'door_state',g.state,
+                'face_state',g.face_state, 'card_state',g.card_state, 'allowed',g.allowed,
+                'group_present',g.remote_group IS NOT NULL,
+                'current_face_confirmed',EXISTS(SELECT 1 FROM face f WHERE f.state='approved' AND f.id=g.effective_face_id),
+                'full_notice',b.notified_at IS NOT NULL, 'partial_notice',b.partial_notice_at IS NOT NULL
+            ) ORDER BY b.starts_at)
+                FROM store_reservations b JOIN door_access_grants g ON g.reservation_id=b.id
+                WHERE b.user_id=t.user_id AND b.gym_id=t.gym_id AND b.device_id=t.device_id
+                  AND b.created_at>=now()-interval '4 hours'), '[]'::json)
+        ) FROM target t WHERE (SELECT count(*) FROM target)=1;
+        ROLLBACK;
+    """
+    result = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "issue17-pilot", pilot_account, input=sql.encode()).decode().strip()
+    if not result:
+        raise RuntimeError("Could not resolve exactly one approved pilot account and active entrance")
+    print(json.dumps(json.loads(result), ensure_ascii=False))
+
 def pilot_readiness(project, pilot_account, deploy_path):
     server = container(project, "fitbest-server")
     revision = output(
@@ -1546,6 +1593,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "issue17_pilot_status":
+        issue17_pilot_status(sys.argv[3], sys.argv[4])
     elif operation == "issue17_verify":
         verify_issue17(sys.argv[3])
     elif operation == "pilot_readiness":
