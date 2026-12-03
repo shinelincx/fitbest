@@ -832,6 +832,77 @@ def verify_issue17(project):
     print(json.dumps(evidence, ensure_ascii=False))
 
 
+def issue17_short_pilot(project, pilot_account):
+    postgres = container(project, "postgres")
+    server = container(project, "fitbest-server")
+    revision = output("docker", "inspect", "--format",
+        '{{index .Config.Labels "org.opencontainers.image.revision"}}', server).decode().strip()
+    if revision != "3ac6e28cdb26218b85f503dc338d4f441b4d9875":
+        raise RuntimeError("Expected approved Issue 17 production revision")
+    sql = """
+        BEGIN;
+        SET LOCAL lock_timeout = '4s';
+        SELECT pg_advisory_xact_lock(1161943131);
+        WITH target AS MATERIALIZED (
+            SELECT u.id user_id,s.id gym_id,s.org_id,s.timezone,d.id device_id,
+                   date_trunc('minute',now())+interval '8 minutes' AS opens,
+                   date_trunc('minute',now())+interval '18 minutes' AS ends,
+                   b.opens_at AS formal_opens
+            FROM store_reservations b JOIN users u ON u.id=b.user_id
+            JOIN gyms s ON s.id=b.gym_id
+            JOIN door_access_devices d ON d.id=b.device_id AND d.gym_id=s.id AND d.org_id=s.org_id
+            JOIN store_reservation_rules r ON r.gym_id=s.id AND r.device_id=d.id AND r.enabled
+            JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
+            JOIN door_access_requests face ON face.id=m.face_id AND face.id=m.remote_face_id AND face.user_id=u.id
+                AND face.kind='face' AND face.state='approved' AND face.oss_key LIKE 'faces/%'
+            JOIN door_access_requests card ON card.id=m.card_id AND card.id=m.remote_card_id AND card.user_id=u.id
+                AND card.kind='card' AND card.state='approved' AND card.card_no IS NOT NULL
+            JOIN door_access_grants g ON g.reservation_id=b.id AND g.state='active' AND g.allowed
+                AND g.face_state='active' AND g.card_state='active'
+            WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active'
+                AND s.name='厦门' AND s.status='active' AND s.timezone='Asia/Shanghai'
+                AND d.name='厦门运动馆' AND d.enabled AND d.managed
+                AND b.starts_at='2026-12-03 16:00:00+08'::timestamptz
+                AND b.state='confirmed' AND b.entered_at IS NULL
+                AND (SELECT count(*) FROM door_access_points p WHERE p.device_id=d.id AND p.enabled)=1
+            FOR UPDATE OF u,s
+        ), eligible AS (
+            SELECT t.* FROM target t WHERE (SELECT count(*) FROM target)=1
+                AND t.ends+interval '4 minutes'<t.formal_opens
+                AND NOT EXISTS(SELECT 1 FROM door_access_grants ordinary WHERE ordinary.user_id=t.user_id
+                    AND ordinary.gym_id=t.gym_id AND ordinary.reservation_id IS NULL
+                    AND (ordinary.allowed OR ordinary.effective_allowed OR ordinary.remote_group IS NOT NULL))
+                AND NOT EXISTS(SELECT 1 FROM store_reservations other WHERE other.state<>'cancelled'
+                    AND (other.device_id=t.device_id OR other.user_id=t.user_id)
+                    AND other.opens_at<t.ends AND other.ends_at>t.opens)
+                AND NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=t.gym_id
+                    AND a.action='reservation.issue17.pilot' AND a.created_at>=(now() AT TIME ZONE 'UTC')-interval '1 hour')
+        ), booking AS (
+            INSERT INTO store_reservations(id,user_id,gym_id,device_id,starts_at,ends_at,opens_at,timezone,cutoff_minutes)
+            SELECT gen_random_uuid(),user_id,gym_id,device_id,opens,ends,opens,timezone,5 FROM eligible
+            RETURNING id,user_id,gym_id,device_id,starts_at,ends_at
+        ), grant_job AS (
+            INSERT INTO door_access_grants(id,user_id,gym_id,device_id,reservation_id,allowed,expires_at,face_state,card_state)
+            SELECT id,user_id,gym_id,device_id,id,true,ends_at,'queued','queued' FROM booking RETURNING id
+        ), audit AS (
+            INSERT INTO audit_logs(id,org_id,gym_id,action,target_type,target_id,payload)
+            SELECT gen_random_uuid()::text,e.org_id,b.gym_id,'reservation.issue17.pilot','door_access',b.id::text,
+                jsonb_build_object('source','approved-on-site-acceptance','singleEntrance',true)
+            FROM booking b JOIN eligible e ON e.gym_id=b.gym_id
+        )
+        SELECT json_build_object('short_reservation_queued',EXISTS(SELECT 1 FROM grant_job),
+            'opens_beijing',(SELECT to_char(starts_at AT TIME ZONE 'Asia/Shanghai','HH24:MI') FROM booking),
+            'ends_beijing',(SELECT to_char(ends_at AT TIME ZONE 'Asia/Shanghai','HH24:MI') FROM booking));
+        COMMIT;
+    """
+    rows = output("docker", "exec", "-i", postgres, "sh", "-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "pilot_account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "issue17-short", pilot_account, input=sql.encode()).decode().splitlines()
+    response = [json.loads(line) for line in rows if line.startswith("{")]
+    if len(response) != 1 or not response[0]["short_reservation_queued"]:
+        raise RuntimeError("The unique short pilot did not satisfy the scope or time constraints")
+    print(json.dumps(response[0]))
+
 def issue17_pilot_events(project, pilot_account):
     import re
     from datetime import datetime, timedelta, timezone
@@ -851,7 +922,8 @@ def issue17_pilot_events(project, pilot_account):
         JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id AND m.remote_team=d.auth_team_no
         WHERE lower(trim(u.nickname))=lower(:'pilot_account') AND u.status='active' AND s.name='厦门'
           AND d.name='厦门运动馆' AND d.enabled AND d.managed
-          AND b.starts_at='2026-12-03 16:00:00+08'::timestamptz AND b.ends_at='2026-12-03 17:00:00+08'::timestamptz
+          AND EXISTS(SELECT 1 FROM audit_logs a WHERE a.gym_id=b.gym_id AND a.action='reservation.issue17.pilot'
+              AND a.target_id=b.id::text AND a.created_at>=(now() AT TIME ZONE 'UTC')-interval '3 hours')
           AND EXISTS(SELECT 1 FROM store_reservation_rules r WHERE r.gym_id=s.id AND r.device_id=d.id AND r.enabled);
     """
     rows = output("docker", "exec", "-i", postgres, "sh", "-c",
@@ -1675,6 +1747,8 @@ try:
         refresh_pilot_photo(sys.argv[3], sys.argv[4])
     elif operation == "recheck_released_pilot":
         recheck_released_pilot(sys.argv[3], sys.argv[4])
+    elif operation == "issue17_short_pilot":
+        issue17_short_pilot(sys.argv[3], sys.argv[4])
     elif operation == "issue17_pilot_events":
         issue17_pilot_events(sys.argv[3], sys.argv[4])
     elif operation == "issue17_pilot_status":
