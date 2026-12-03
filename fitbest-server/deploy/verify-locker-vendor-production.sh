@@ -151,6 +151,9 @@ SQL
 )
   printf 'Completed SH002 box 1 member deposit, pickup and release cycles: %s\n' "$evidence"
   pg -P pager=off -v since="$member_test_since" <<'SQL'
+SELECT b.present,b.vendor_state,b.vendor_occupied,b.observed_at AT TIME ZONE 'UTC' observed_utc
+FROM locker_compartments b JOIN locker_cabinets c ON c.id=b.cabinet_id JOIN gyms g ON g.id=c.gym_id
+WHERE g.code='SH002' AND c.device_key='000000' AND b.lock_no=1;
 SELECT o.kind,o.state,count(*) FROM locker_operations o JOIN locker_uses u ON u.id=o.use_id
 JOIN locker_compartments b ON b.id=u.compartment_id JOIN locker_cabinets c ON c.id=b.cabinet_id
 JOIN gyms g ON g.id=c.gym_id
@@ -158,5 +161,43 @@ WHERE g.code='SH002' AND c.device_key='000000' AND b.lock_no=1
   AND o.started_at >= to_timestamp(:'since'::bigint)
 GROUP BY o.kind,o.state ORDER BY o.kind,o.state;
 SQL
+  sample_uses=$(pg -At -v since="$member_test_since" <<'SQL'
+SELECT u.id FROM locker_uses u JOIN locker_compartments b ON b.id=u.compartment_id
+JOIN locker_cabinets c ON c.id=b.cabinet_id JOIN gyms g ON g.id=c.gym_id
+WHERE g.code='SH002' AND c.device_key='000000' AND b.lock_no=1
+  AND u.started_at>=to_timestamp(:'since'::bigint);
+SQL
+)
+  python3 - "$member_test_since" "$sample_uses" <<'PY'
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+import re
+import sys
+
+since = int(sys.argv[1])
+uses = set(sys.argv[2].splitlines())
+counts = Counter()
+pattern = re.compile(r'\[([^\]]+)\] "POST [^" ]*/me/lockers/uses/([0-9a-f-]{36})/(pickup|finish) HTTP/[^"]+" (\d{3}) ')
+for path in Path("/var/log/nginx").glob("*access*.log"):
+    if not path.is_file():
+        continue
+    with path.open("rb") as stream:
+        stream.seek(max(0,path.stat().st_size-1000000))
+        for line in stream:
+            match = pattern.search(line.decode("utf-8","replace"))
+            if not match or match[2] not in uses:
+                continue
+            try:
+                timestamp = datetime.strptime(match[1],"%d/%b/%Y:%H:%M:%S %z").timestamp()
+            except ValueError:
+                continue
+            if timestamp >= since:
+                counts[match[3],match[4]] += 1
+for (action,status), count in sorted(counts.items()):
+    print("SH002 test API access:",action,status,count)
+if not counts:
+    print("No scoped member requests in the available Nginx access logs.")
+PY
   [[ $evidence =~ ^[1-9][0-9]*$ ]]
 fi
