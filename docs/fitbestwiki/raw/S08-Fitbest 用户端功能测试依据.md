@@ -133,3 +133,8 @@
 
 - 用户反馈注销后的手机号无法再次注册，要求同一手机号可重新注册且不保留之前的历史数据。当前工作基线为 `4f33a5f946f1f477a839b012d62e906c7aa3bd15`。旧账号保留策略和新账号数据隔离要求在 [[wiki/主题/API与账户#注销后手机号重新注册]] 中记录。
 - 用户在澄清中选择「新账号从零开始，旧账号历史按现有规则隔离」。以新账号归属隔离核验训练及其他既有记录。
+
+## 2026-12-03 · 手机号重新注册生产结果
+
+- 修复提交 `2af147c357689508edd61175ee64ed332ac98640` 的首次流程中，Firefox 测试 `tests/app-releases.spec.ts` 在选择 English 后等待更新说明文本框超时。第 2 次运行完成构建、镜像发布及部署。服务端与浏览器客户端集成共 132 项通过，3 项按环境条件跳过。生产部署在太平洋时间 23:22:28 确认目标镜像，23:22:29 完成。 [首轮阻塞](https://github.com/shinelincx/fitbest/actions/runs/47283109374/attempts/1) · [生产部署任务](https://github.com/shinelincx/fitbest/actions/runs/47283109374/job/144884754680)
+- 23:22:55 公网返回健康 `UP`。匿名 `DELETE /api/v1/me` 返回 401，短信登录和密码注册传入非法参数均返回原生 400。23:23:09，现役服务镜像为 `sha-2af147c3…`，只读查询确认 `flyway_schema_history` 的 V36 成功、校验值为 `1091964928`，已注销账号手机号绑定为零。 [健康探针](https://cloud.thinkfiter.com/actuator/health) · [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs) · [只读核对任务](https://github.com/shinelincx/fitbest/actions/runs/47288731588/job/144891680891)

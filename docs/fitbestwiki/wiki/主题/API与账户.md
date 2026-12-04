@@ -212,9 +212,11 @@ Java Controller 使用 `/api/v1`，分享落地页由 `/s/{code}` 提供。发�
 
 **实现。** `DELETE /api/v1/me` 在原有身份验证成功后，同一事务内停用账号、撤销会话并解除手机身份绑定。Flyway V36 释放此前状态为 `deleted` 的账号占用的手机号。保留活跃账号的手机号和账号数据归属。新用户按正常短信验证码流程注册并获得新 ID，旧训练记录继续归属原账号。 [注销服务](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/user/UsersService.java) · [V36 迁移](../../../../fitbest-server/src/main/resources/db/migration/V36__release_deleted_account_phone_identities.sql)
 
-**本地验收通过。** PostgreSQL 16 和 Redis 7 上，短信和密码注册修复前均返回 401，修复后均返回全新账号 ID。新账号的身高和出生年为空，训练目标为默认值，训练列表为空。原账号 access token 和 refresh token 均被拒绝，旧训练仍归原账号。V35 升级至 V36 后，已注销账号的手机号释放，原邮箱、活跃账号的手机号及训练记录仍可在数据库核对。首次复验中的测试重复发码触发限频，调整用例后 `mvn -B -q verify` 通过 127 项，7 项按配套环境条件跳过。当前为本地实施结果，待发布。 [注册与数据隔离测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/TrainingSyncPostgresTest.java) · [V35 升级测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/config/FlywayBaselinePostgresTest.java)
+**本地验收通过。** PostgreSQL 16 和 Redis 7 上，短信和密码注册修复前均返回 401，修复后均返回全新账号 ID。新账号的身高和出生年为空，训练目标为默认值，训练列表为空。原账号 access token 和 refresh token 均被拒绝，旧训练仍归原账号。V35 升级至 V36 后，已注销账号的手机号释放，原邮箱、活跃账号的手机号及训练记录仍可在数据库核对。首次复验中的测试重复发码触发限频，调整用例后 `mvn -B -q verify` 通过 127 项，7 项按配套环境条件跳过。 [注册与数据隔离测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/TrainingSyncPostgresTest.java) · [V35 升级测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/config/FlywayBaselinePostgresTest.java)
 
 **2026-12-03 · 已授权生产发布。** 用户要求推送并部署手机号重新注册修复。发布前远端 `main` 为 `4f33a5f9`，V36 与主线迁移编号相容。公网健康为 `UP`，既有短信登录、密码注册和账号注销路由均存在。沿用主线 CI/CD，同一分支的前序器械资产部署完成后由流水线继续处理本次发布。发布后核对生产版本、迁移和接口可用性。 [前序主线流水线](https://github.com/shinelincx/fitbest/actions/runs/47281887102) · [[wiki/主题/构建发布与部署#CI 与发布]]
+
+**生产发布和复验通过。** 太平洋时间 2026-12-03 23:22:28，部署任务确认 `2af147c3` 生效。首次 CI 的管理端语言标签用例超时，同提交重跑后全部校验和部署通过。23:22:55 公网健康为 `UP`，OpenAPI 中账号接口可用。匿名注销返回 401，两种注册入口的非法参数请求均返回 400。23:23:09 在生产 PostgreSQL 只读核对 V36 为成功，校验值 `1091964928`，已注销账号的手机号绑定为零。注册端到端使用隔离环境的合成验证码。 [生产部署任务](https://github.com/shinelincx/fitbest/actions/runs/47283109374/job/144884754680) · [生产迁移只读核对](https://github.com/shinelincx/fitbest/actions/runs/47288731588/job/144891680891) · [[raw/S08-Fitbest 用户端功能测试依据#2026-12-03 · 手机号重新注册生产结果]]
 
 ## 安卓 WebView 登录 H5 草案
 
