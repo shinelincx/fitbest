@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { CalendarDays, ChevronRight, Clock3, ListChecks, MapPin, Package, Store } from 'lucide-react'
+import { CalendarDays, ChevronRight, Clock3, ListChecks, MapPin, Package, RefreshCw, Store } from 'lucide-react'
 import PageHeader from '../../components/PageHeader'
 import { request } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
@@ -234,7 +234,12 @@ export default function StoreReservations() {
 
   return (
     <main className="space-y-4 px-5 pb-28 pt-5">
-      <PageHeader title={menu ? '门店预约' : mine ? '预约记录' : gymId ? '选择时段' : '选择门店'} />
+      <PageHeader title={menu ? '门店预约' : mine ? '预约记录' : gymId ? '选择时段' : '选择门店'} action={!menu && (
+        <button type="button" aria-label={t('刷新')} disabled={loading} onClick={() => { setError(''); setVersion(v => v + 1) }}
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface disabled:opacity-50">
+          <RefreshCw size={18} aria-hidden="true" className={loading ? 'motion-safe:animate-spin' : undefined} />
+        </button>
+      )} />
       {menu ? <nav className="overflow-hidden rounded-xl border border-border bg-surface">
         {([{ view: 'gyms', title: '进行预约', Icon: CalendarDays, color: 'bg-orange-50 text-orange-700' },
            { view: 'mine', title: '预约记录', Icon: ListChecks, color: 'bg-blue-50 text-blue-700' }]).map(({ view, title, Icon, color }) =>
@@ -242,7 +247,7 @@ export default function StoreReservations() {
             <span className={'rounded-xl p-3 ' + color}><Icon size={20} /></span>
             <span className="flex-1 text-base font-semibold">{t(title)}</span><ChevronRight size={18} className="text-text-sub" />
           </button>)}
-      </nav> : <div className="flex justify-end"><button className={button} onClick={() => { setError(''); setVersion(v => v + 1) }}>{t('刷新')}</button></div>}
+      </nav> : null}
       {!mine && cancelError && <p role="alert" className="rounded-md border border-danger p-3 text-sm">{cancelError.message}</p>}
       {error && <p role="alert" className="rounded-md border border-danger p-3 text-sm">{error}</p>}
       {!menu && loading && <p role="status" className="text-sm text-text-sub">{t('加载中…')}</p>}
@@ -277,7 +282,6 @@ export default function StoreReservations() {
       )}
       {!loading && mine && (
         <>
-          <Link className={button} to="/profile/messages" state={{ messageEntry: 'reservations' }}>{t('消息中心')}</Link>
           {!ordered.length && !error && <p>{t('暂无预约')}</p>}
           {ordered.map(item => {
             const methods = [item.face_state === 'active' && t('刷脸'), item.card_state === 'active' && t('刷卡')].filter(Boolean)

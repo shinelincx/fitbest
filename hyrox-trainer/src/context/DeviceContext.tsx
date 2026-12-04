@@ -1,9 +1,11 @@
+import { parseFtmsTreadmillRange } from '../../../fit-best-trainer/src/ble/ftmsControl'
+import type { TreadmillRange } from '../../../fit-best-trainer/src/ble/privateTreadmill'
 import { connectPrivate } from './privateBle'
-import { cacheKey, matchBleRule, readMachineNavigation, validate } from '../../../fit-best-trainer/src/api/machineNavigationRules'
+import { cacheKey, isResistanceDisabled, matchBleRule, readMachineNavigation, validate } from '../../../fit-best-trainer/src/api/machineNavigationRules'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   FTMS_SERVICE, CONTROL_POINT, HEART_RATE_SERVICE, HEART_RATE_MEASUREMENT,
-  ftmsMeasurement, parseHeartRateData, startFtms, stopFtms, type DeviceMetrics, type DeviceType,
+  adjustFtms, ftmsMeasurement, parseHeartRateData, startFtms, stopFtms, type DeviceMetrics, type DeviceType,
 } from '../../../race-trainer-shared/ftms'
 
 export type { DeviceMetrics, DeviceType } from '../../../race-trainer-shared/ftms'
@@ -16,6 +18,7 @@ export interface DeviceState {
   status: ConnectStatus
   connected: boolean
   metrics: DeviceMetrics
+  range?: TreadmillRange
   choosing?: boolean
   running: boolean
   error?: string
@@ -56,6 +59,7 @@ interface DeviceContextValue {
   disconnectDevice: (type: DeviceType) => void
   startDevice: (type: DeviceType, reset?: boolean) => Promise<boolean>
   stopDevice: (type: DeviceType, pause?: boolean) => Promise<boolean>
+  adjust: (type: DeviceType, value: number) => Promise<void>
   resetAllDevices: () => void
 }
 
@@ -159,6 +163,9 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         releaseData?.()
         connection.privateBle?.dispose()
       }
+      const reportRange = (range: TreadmillRange) => {
+        if (connections.current[type] === connection && cardio && (type === 'treadmill' || !isResistanceDisabled(rules.current, device.name ?? ''))) update(type, { range })
+      }
       async function standard() {
         const service = await server.getPrimaryService(serviceId)
         const characteristic = await service.getCharacteristic(measurement.uuid)
@@ -179,11 +186,18 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
             const control = await service.getCharacteristic(CONTROL_POINT)
             await control.startNotifications()
             connection.control = control
+            if (cardio) {
+              const field = type === 'treadmill' ? 'incline' : 'resistance'
+              const characteristic = await service.getCharacteristic(field === 'incline' ? 0x2ad5 : 0x2ad6)
+              const raw = await characteristic.readValue()
+              const range = parseFtmsTreadmillRange(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength), field)
+              if (range) reportRange(range)
+            }
           } catch { /* Some machines only broadcast measurements. */ }
         }
       }
       const proprietary = async () => {
-        connection.privateBle = await connectPrivate(server, type === 'treadmill', receive)
+        connection.privateBle = await connectPrivate(server, type === 'treadmill', receive, reportRange)
       }
       if (!cardio) await standard()
       else {
@@ -266,6 +280,17 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     return job
   }, [update])
 
+  async function adjust(type: DeviceType, value: number) {
+    const link = connections.current[type]
+    const range = devices[type].range
+    if (!link?.server?.connected || !link.collect || link.stopping || !range) throw new Error('请在器械训练中调节')
+    const steps = (value - range.min) / (range.step || 1)
+    if (!Number.isFinite(value) || value < range.min || value > range.max || Math.abs(steps - Math.round(steps)) > 0.00001) throw new Error('请输入范围内的有效档位')
+    if (link.privateBle) await link.privateBle.adjust(value)
+    else if (link.control) await adjustFtms(link.control, type === 'treadmill', value)
+    else throw new Error('当前器械不支持远程调节')
+  }
+
   const resetAllDevices = useCallback(() => {
     for (const type of types) {
       if (type === 'heartRate') continue
@@ -275,7 +300,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   }, [stopDevice, update])
 
   return (
-    <DeviceContext.Provider value={{ devices, supported, connectDevice, disconnectDevice, startDevice, stopDevice, resetAllDevices }}>
+    <DeviceContext.Provider value={{ devices, adjust, supported, connectDevice, disconnectDevice, startDevice, stopDevice, resetAllDevices }}>
       {children}
     </DeviceContext.Provider>
   )

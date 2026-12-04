@@ -1,3 +1,4 @@
+import MachineControls from '../components/MachineControls'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -513,6 +514,7 @@ export default function Train({ userId }: { userId: string | null }) {
 
   return (
     <div className="flex h-full flex-col px-5 pt-5 hd:lg:grid hd:lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] hd:lg:content-start hd:lg:items-start hd:lg:gap-x-6 hd:lg:px-8 hd:lg:pt-7">
+      <MachineControls key={phaseDeviceType} type={phaseDeviceType} />
       {/* 模块进度 */}
       <div className="reveal reveal-1 mb-3 hd:lg:col-start-1 hd:lg:row-start-1 hd:lg:mb-5">
         <div className="mb-2 flex items-center justify-between text-xs hd:lg:text-sm">

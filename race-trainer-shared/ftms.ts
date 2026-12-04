@@ -60,6 +60,11 @@ export async function startFtms(control: ControlPoint, reset: boolean) {
   await command(control, CP_START)
 }
 
+export function adjustFtms(control: ControlPoint, incline: boolean, value: number) {
+  const raw = Math.round(value * 10)
+  return command(control, incline ? 0x03 : 0x04, raw & 255, (raw >> 8) & 255)
+}
+
 export async function stopFtms(control: ControlPoint, pause = false) {
   await command(control, CP_STOP, pause ? 0x02 : 0x01)
 }
