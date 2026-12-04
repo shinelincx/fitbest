@@ -1,4 +1,4 @@
-import { Activity, Award, BicepsFlexed, Bone, CalendarDays, ChartNoAxesColumnIncreasing, ChartPie, CircleDot, Dna, Droplet, Droplets, Dumbbell, Egg, Flame, Gauge, Gem, HeartPulse, Layers, Percent, PersonStanding, Scale, Scan, Waves, type LucideIcon } from 'lucide-react'
+import { Activity, Award, BicepsFlexed, Bone, CalendarDays, ChartNoAxesColumnIncreasing, ChartPie, ChevronRight, CircleDot, Dna, Droplet, Droplets, Dumbbell, Egg, Flame, Gauge, Gem, HeartPulse, Layers, Percent, PersonStanding, Scale, Scan, Waves, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -38,7 +38,7 @@ const resultColors = {
 
 function ResultBadge({ type }: { type: Summary['resultType'] }) {
   const { t } = useTranslation()
-  return <span className={`ml-auto shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${resultColors[type]}`}>{t(status[type])}</span>
+  return <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${resultColors[type]}`}>{t(status[type])}</span>
 }
 
 const panel = 'rounded-xl border border-border bg-surface p-4'
@@ -104,15 +104,16 @@ function Records({ userId, page }: { userId: string; page: number }) {
         <Link className={`${panel} flex items-center justify-between gap-3`}
           to={`${route}/${row.id}?page=${page}`}>
           <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-3">
-              <MeasurementDate value={row} list />
+            <div className="flex flex-col items-start gap-2">
               <ResultBadge type={row.resultType} />
+              <MeasurementDate value={row} list />
             </div>
             {(row.weightKg > 0 || row.fatPercentage != null) && <dl className="mt-4 flex flex-wrap items-end gap-x-7 gap-y-3">
               {row.weightKg > 0 && <div><dt className="text-xs text-text-sub">{t('体重')}</dt><dd><Reading value={row.weightKg} unit="kg" /></dd></div>}
               {row.fatPercentage != null && <div><dt className="text-xs text-text-sub">{t('体脂率')}</dt><dd><Reading value={row.fatPercentage} unit="%" /></dd></div>}
             </dl>}
           </div>
+          <ChevronRight size={18} aria-hidden="true" className="shrink-0 text-text-sub" />
         </Link>
       </li>)}
     </ul>
@@ -162,7 +163,7 @@ function MetricCard({ metric }: { metric: Metric }) {
   const [Icon, color] = metricStyle(metric.key)
   return <div className="flex min-h-32 min-w-0 flex-col rounded-xl bg-surface p-4">
     <dt className="text-sm font-medium text-text-sub">{t(metric.label)}</dt>
-    <dd className="my-2 [&_.font-mono]:text-2xl"><Reading value={metric.value} unit={metric.unit ? t(metric.unit) : ''} integer={metric.key === 'heartRate' || metric.key === 'bodyAge'} /></dd>
+    <dd className="my-2 [&_.font-mono]:text-[1.75rem] [&_.font-mono]:font-semibold"><Reading value={metric.value} unit={metric.unit ? t(metric.unit) : ''} integer={metric.key === 'heartRate' || metric.key === 'bodyAge'} /></dd>
     <dd aria-hidden="true" className={`mt-auto self-end rounded-lg p-1.5 text-white ${color}`}><Icon size={18} /></dd>
   </div>
 }
@@ -188,10 +189,13 @@ function Measurement({ userId, id }: { userId: string; id: string }) {
   }
   return <div className="space-y-5">
     <section className={panel}>
-      <div className="flex items-start justify-between gap-3"><MeasurementDate value={summary} list /><ResultBadge type={summary.resultType} /></div>
-      <dl className="mt-5 flex flex-wrap gap-x-6 gap-y-3 rounded-lg bg-surface-2 px-3 py-3 empty:hidden [&>div]:grow [&_dt]:text-xs [&_dd]:mt-1 [&_dd]:font-semibold [&_dd]:tabular-nums">
-        {data.heightCm != null && <div><dt className="text-text-sub">{t('测量时身高')}</dt><dd>{data.heightCm.toFixed(1)} cm</dd></div>}
-        {data.age != null && data.age >= 0 && <div><dt className="text-text-sub">{t('测量时年龄')}</dt><dd>{data.age} {t('岁')}</dd></div>}
+      <div className="flex flex-col items-start gap-3">
+        <ResultBadge type={summary.resultType} />
+        <MeasurementDate value={summary} list />
+      </div>
+      <dl className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-x-4 gap-y-5 border-t border-border pt-5 empty:hidden [&_dt]:text-sm [&_dd]:mt-1.5 [&_dd]:text-[23px] [&_dd]:leading-tight [&_dd]:font-semibold [&_dd]:tabular-nums">
+        {data.heightCm != null && <div><dt className="text-text-sub">{t('测量时身高')}</dt><dd>{data.heightCm.toFixed(1)} <span className="text-xs font-normal text-text-sub">cm</span></dd></div>}
+        {data.age != null && data.age >= 0 && <div><dt className="text-text-sub">{t('测量时年龄')}</dt><dd>{data.age} <span className="text-xs font-normal text-text-sub">{t('岁')}</span></dd></div>}
         {(data.sex === 0 || data.sex === 1) && <div><dt className="text-text-sub">{t('测量时性别')}</dt><dd>{t(data.sex === 0 ? '女' : '男')}</dd></div>}
       </dl>
       {summary.resultType === 'composition' && summary.heartRate == null &&

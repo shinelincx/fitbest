@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { CalendarDays, ChevronRight, Clock3, ListChecks, MapPin, Package, RefreshCw, Store } from 'lucide-react'
+import { CalendarDays, ChevronRight, Clock3, KeyRound, ListChecks, MapPin, Package, RefreshCw, Store } from 'lucide-react'
+import EmptyRecords from '../../components/EmptyRecords'
 import PageHeader from '../../components/PageHeader'
 import { request } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
@@ -21,7 +22,28 @@ function optionLabel(option: AdmissionOption) {
   const unit = option.kind === 'visit' ? '次' : '元'
   return `${option.name} · 本次 ${option.amount} ${unit}（可用 ${option.available} ${unit}）`
 }
-type Availability = { eligibility: string; slots: Slot[] }
+const requirements = {
+  credential_required: {
+    title: '预约前请先开通门禁',
+    description: '请录入人脸，或联系门店工作人员登记门禁卡并关联当前账号。开通后即可返回预约。',
+    action: '去开通门禁',
+    slotAction: '先去开通门禁',
+  },
+  phone_required: {
+    title: '开通门禁前请先验证手机号',
+    description: '绑定并验证手机号后，再录入人脸或联系门店工作人员登记门禁卡。',
+    action: '验证手机号',
+    slotAction: '需先验证手机号',
+  },
+  pending: {
+    title: '门禁凭证正在审核',
+    description: '可先查看时段。门禁审核通过后，再回来提交预约。',
+    action: '查看门禁申请',
+    slotAction: '门禁审核中',
+  },
+}
+type Requirement = (typeof requirements)[keyof typeof requirements] & { to: string }
+type Availability = { eligibility: 'ready' | keyof typeof requirements; slots: Slot[] }
 type Booking = {
   id: string; gym_id: string; gym_name: string; entrance_name: string; timezone: string
   starts_at: string; ends_at: string; opens_at: string; state: string; door_state: string
@@ -30,6 +52,14 @@ type Booking = {
   benefit_kind: string | null; billing_state: string | null; review_state: string | null
   evidence_time: string | null
 }
+type ReservationAction =
+  | { kind: 'create'; gym: Gym; slot: Slot; option: AdmissionOption; closeSource: () => void }
+  | { kind: 'cancel'; booking: Booking; closeSource?: () => void }
+
+function canCancel(booking: Booking, now: number) {
+  return ['confirmed', 'cancel_pending'].includes(booking.state)
+    && !booking.entered_at && now < Date.parse(booking.starts_at)
+}
 
 function time(value: string, timezone: string) {
   return new Intl.DateTimeFormat(undefined, {
@@ -37,15 +67,27 @@ function time(value: string, timezone: string) {
   }).format(new Date(value))
 }
 
+function reservationRequirement(eligibility: Availability['eligibility'], gym: Gym): Requirement | undefined {
+  if (eligibility === 'ready') return
+  const copy = requirements[eligibility]
+  if (!copy) return
+  const accessPath = eligibility === 'pending' ? '/profile/door-access/status' : '/profile/door-access'
+  return { ...copy, to: eligibility === 'phone_required' ? '/profile/identities' : accessPath + '?gym=' + encodeURIComponent(gym.id) }
+}
+
 const slotColors = {
   可预约: 'border-primary/25 bg-primary/5',
-  已预约: 'border-emerald-400 bg-emerald-50 text-emerald-900',
-  进行中: 'border-blue-300 bg-blue-50 text-blue-900',
+  已预约: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+  进行中: 'border-blue-200 bg-blue-50 text-blue-900',
   不可预约: 'border-border bg-surface-2 text-text-sub',
 }
 type VisibleSlot = Pick<Slot, 'startsAt' | 'endsAt' | 'opensAt'> & Partial<Pick<Slot, 'remaining' | 'cutoffAt' | 'bookable'>>
 
-function SlotPicker({ gym, slots, bookings, busy, onConfirm, onCancel }: { gym: Gym; slots: Slot[]; bookings: Booking[]; busy: boolean; onConfirm: (slot: Slot, option: AdmissionOption) => void; onCancel: (booking: Booking, close: () => void) => void }) {
+function SlotPicker({ gym, slots, bookings, busy, now, requirement, onAction }: {
+  gym: Gym; slots: Slot[]; bookings: Booking[]; busy: boolean; now: number
+  requirement?: Requirement
+  onAction: (action: ReservationAction) => void
+}) {
   const { t, i18n } = useTranslation()
   const dialog = useRef<HTMLDialogElement>(null)
   const [selected, setSelected] = useState<VisibleSlot>()
@@ -54,13 +96,8 @@ function SlotPicker({ gym, slots, bookings, busy, onConfirm, onCancel }: { gym: 
   const currentOption = currentSlot?.cards?.find(option => option.benefitId === benefit)
   const day = new Intl.DateTimeFormat(i18n.language, { timeZone: gym.timezone, year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
   const clock = new Intl.DateTimeFormat(i18n.language, { timeZone: gym.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-  const shortDate = new Intl.DateTimeFormat(i18n.language, { timeZone: gym.timezone, month: 'numeric', day: 'numeric' })
   const activeBookings = bookings.filter(item => item.gym_id === gym.id && ['confirmed', 'cancel_pending'].includes(item.state))
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
+  const closeDetail = () => dialog.current?.close()
   function findBooking(slot: VisibleSlot) {
     return activeBookings.find(item => Date.parse(item.starts_at) === Date.parse(slot.startsAt) && Date.parse(item.ends_at) === Date.parse(slot.endsAt))
   }
@@ -75,15 +112,11 @@ function SlotPicker({ gym, slots, bookings, busy, onConfirm, onCancel }: { gym: 
     const label = bookingLabel(slot)
     if (label === '进行中') return '进行中'
     if (label) return '已预约'
-    return slot.bookable && slot.cutoffAt && Date.parse(slot.cutoffAt) > now ? '可预约' : '不可预约'
+    const hasSpace = (slot.remaining ?? 0) > 0
+    const beforeCutoff = slot.cutoffAt && Date.parse(slot.cutoffAt) > now
+    return beforeCutoff && (slot.bookable || (requirement && hasSpace)) ? '可预约' : '不可预约'
   }
-  function cutoffLabel(slot: VisibleSlot) {
-    if (!slot.cutoffAt) return ''
-
-    const instant = Date.parse(slot.cutoffAt)
-    const prefix = day.format(instant) === day.format(Date.parse(slot.startsAt)) ? '' : shortDate.format(instant) + ' '
-    return t('截止') + ' ' + prefix + clock.format(instant)
-  }
+  const selectedStatus = selected && status(selected)
   const visible: VisibleSlot[] = slots.filter(slot => Date.parse(slot.endsAt) > now)
   for (const item of activeBookings) {
     if (Date.parse(item.starts_at) > now || Date.parse(item.ends_at) <= now) continue
@@ -91,6 +124,14 @@ function SlotPicker({ gym, slots, bookings, busy, onConfirm, onCancel }: { gym: 
       visible.push({ startsAt: item.starts_at, endsAt: item.ends_at, opensAt: item.opens_at })
     }
   }
+  const cutoffOffsets = new Set(visible.filter(slot => slot.cutoffAt).map(slot =>
+    (Date.parse(slot.startsAt) - Date.parse(slot.cutoffAt!)) / 60000))
+  const [minutes] = cutoffOffsets
+  const cutoffRule = cutoffOffsets.size !== 1 || !Number.isInteger(minutes)
+    ? t('各时段的预约截止时间请查看时段详情。')
+    : minutes === 0 ? t('时段开始时截止预约。')
+    : minutes > 0 ? t('每个时段开始前 {{minutes}} 分钟截止预约。', { minutes })
+    : t('每个时段开始后 {{minutes}} 分钟截止预约。', { minutes: -minutes })
   const groups = new Map<string, VisibleSlot[]>()
   for (const slot of visible.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))) {
     const date = day.format(Date.parse(slot.startsAt))
@@ -98,6 +139,7 @@ function SlotPicker({ gym, slots, bookings, busy, onConfirm, onCancel }: { gym: 
     groups.get(date)!.push(slot)
   }
   return <>
+    {groups.size > 0 && <p className="text-xs leading-5 text-text-sub">{cutoffRule}</p>}
     <div className="flex flex-wrap gap-x-4 gap-y-2 text-[13px]">
       {Object.entries(slotColors).map(([label, color]) => <span key={label} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={'size-3.5 rounded border ' + color} />{t(label)}</span>)}
     </div>
@@ -106,14 +148,21 @@ function SlotPicker({ gym, slots, bookings, busy, onConfirm, onCancel }: { gym: 
       <h3 className="flex items-center gap-2 text-base font-semibold"><CalendarDays size={18} className="text-primary" />{date}</h3>
       <div className="grid grid-cols-3 gap-2">
         {items.map(slot => {
+          const slotStatus = status(slot)
           const label = bookingLabel(slot)
           return <button key={slot.startsAt} type="button" disabled={busy} aria-haspopup="dialog"
-          onClick={() => { setSelected(slot); setBenefit(slots.find(item => item.startsAt === slot.startsAt)?.cards?.[0]?.benefitId ?? ''); dialog.current?.showModal() }}
-          className={'min-h-20 min-w-0 rounded-lg border px-0.5 py-3 text-center ' + slotColors[status(slot)]}>
-          <span className="block whitespace-nowrap text-[clamp(12px,3.6vw,15px)] font-semibold tracking-tight tabular-nums">{clock.format(Date.parse(slot.startsAt))}–{clock.format(Date.parse(slot.endsAt))}</span>
-          <span className="mt-0.5 block text-[13px] leading-5">{(label && t(label)) || (status(slot) === '可预约' ? t('名额') + ' ' + slot.remaining : t(slot.remaining === 0 ? '已满' : '不可预约'))}</span>
-          <span className="mt-0.5 block text-[13px] leading-5 tabular-nums">{cutoffLabel(slot)}</span>
-        </button>})}
+            onClick={() => { setSelected(slot); setBenefit(slots.find(item => item.startsAt === slot.startsAt)?.cards?.[0]?.benefitId ?? ''); dialog.current?.showModal() }}
+            className={'min-w-0 rounded-xl border px-1 py-3.5 text-center ' + slotColors[slotStatus]}>
+            <span className="block whitespace-nowrap text-[clamp(12px,3.6vw,14px)] leading-5 font-medium tabular-nums">
+              {clock.format(Date.parse(slot.startsAt))}–{clock.format(Date.parse(slot.endsAt))}
+            </span>
+            <span className="mt-2 block text-[16px] leading-5 font-semibold">
+              {slotStatus === '可预约'
+                ? <>{t('名额')} <span className="font-normal tabular-nums">{slot.remaining}</span></>
+                : t(label || (slot.remaining === 0 ? '已满' : '不可预约'))}
+            </span>
+          </button>
+        })}
       </div>
     </section>)}
     <dialog ref={dialog} aria-labelledby="slot-detail-title" className="fixed inset-0 m-auto w-[90%] max-w-sm rounded-2xl bg-surface p-5 text-text backdrop:bg-black/45">
@@ -136,11 +185,21 @@ function SlotPicker({ gym, slots, bookings, busy, onConfirm, onCancel }: { gym: 
             {currentSlot.cards.map(option => <option key={option.benefitId} value={option.benefitId}>{optionLabel(option)}</option>)}
           </select>
         </label> : <p className="mb-4 text-sm">{t(currentSlot?.cardIssue || '需要覆盖该门店和整个时段且额度充足的入场权益')}</p>)}
-        <div className="flex gap-2"><button className={button + ' flex-1'} onClick={() => dialog.current?.close()}>{t('返回')}</button>
-          {selectedBooking ? <button className={button + ' flex-1 text-danger'} disabled={busy || !!selectedBooking.entered_at}
-            onClick={() => onCancel(selectedBooking, () => dialog.current?.close())}>{t(selectedBooking.entered_at ? '已经入场不能取消' : '取消预约')}</button> :
-          <button className={button + ' flex-1 bg-text text-surface'} disabled={busy || !currentOption || status(selected) !== '可预约'}
-            onClick={() => { if (currentSlot && currentOption && status(currentSlot) === '可预约') { dialog.current?.close(); onConfirm(currentSlot,currentOption) } }}>{t(bookingLabel(selected) || (status(selected) === '可预约' ? '确认预约' : '不可预约'))}</button>}</div>
+        <div className="flex gap-2">
+          <button type="button" className={button + ' flex-1'} onClick={closeDetail}>{t('返回')}</button>
+          {selectedBooking && canCancel(selectedBooking, now) &&
+            <button type="button" className={button + ' flex-1 text-danger'} disabled={busy}
+              onClick={() => onAction({ kind: 'cancel', booking: selectedBooking, closeSource: closeDetail })}>{t('取消预约')}</button>}
+          {!selectedBooking && requirement && selectedStatus === '可预约' &&
+            <Link to={requirement.to} className={button + ' flex-1 bg-text text-center text-surface'}
+              onClick={closeDetail}>{t(requirement.slotAction)}</Link>}
+          {!selectedBooking && (!requirement || selectedStatus !== '可预约') &&
+            <button type="button" className={button + ' flex-1 bg-text text-surface'} disabled={busy || !currentOption || selectedStatus !== '可预约'}
+            onClick={() => {
+              const slot = slots.find(item => item.startsAt === selected.startsAt && item.endsAt === selected.endsAt)
+              if (slot?.bookable && currentOption && status(slot) === '可预约') onAction({ kind: 'create', gym, slot, option: currentOption, closeSource: closeDetail })
+            }}>{t(selectedStatus === '可预约' ? '确认预约' : '不可预约')}</button>}
+        </div>
       </>}
     </dialog>
   </>
@@ -196,6 +255,37 @@ function BookingPayment({ item, userId, onChange }: { item: Booking; userId?: st
   </div>
 }
 
+function ReservationConfirmation({ action, busy, allowed, onClose, onConfirm }: {
+  action: ReservationAction; busy: boolean; allowed: boolean; onClose: () => void; onConfirm: () => void
+}) {
+  const { t } = useTranslation()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const cancelling = action.kind === 'cancel'
+  const [name, start, end, timezone] = action.kind === 'cancel'
+    ? [action.booking.gym_name, action.booking.starts_at, action.booking.ends_at, action.booking.timezone]
+    : [action.gym.name, action.slot.startsAt, action.slot.endsAt, action.gym.timezone]
+
+  useEffect(() => { dialog.current?.showModal() }, [])
+
+  return <dialog ref={dialog} onClose={onClose} aria-labelledby="reservation-confirmation-title"
+    className="fixed inset-0 m-auto w-[90%] max-w-sm space-y-4 rounded-2xl border border-border bg-surface p-5 text-text backdrop:bg-black/45">
+    <h2 id="reservation-confirmation-title" className="text-xl font-bold">{t(cancelling ? '确认取消这次预约？' : '确认提交这次预约？')}</h2>
+    <div className="space-y-2 rounded-lg bg-surface-2 p-3">
+      <p className="flex items-center gap-2 font-semibold"><Store size={18} className="shrink-0 text-primary" aria-hidden="true" />{name}</p>
+      <p className="text-sm text-text-sub">{time(start, timezone)} – {time(end, timezone)}</p>
+      {action.kind === 'create' && <p>{optionLabel(action.option)}</p>}
+    </div>
+    {!allowed && <p role="status" className="text-sm text-text-sub">{t(cancelling ? '当前预约已无法取消' : '当前时段已不可预约')}</p>}
+    <div className="grid grid-cols-2 gap-2">
+      <button type="button" className={button} onClick={() => dialog.current?.close()}>{t('返回')}</button>
+      <button type="button" disabled={busy || !allowed}
+        className={button + (cancelling ? ' border-danger text-danger' : ' bg-text text-surface')} onClick={onConfirm}>
+        {t(cancelling ? '确认取消' : '确认预约')}
+      </button>
+    </div>
+  </dialog>
+}
+
 export default function StoreReservations() {
   const { t, i18n } = useTranslation()
   const { user } = useAuth()
@@ -214,7 +304,15 @@ export default function StoreReservations() {
   const [version, setVersion] = useState(0)
   const gym = gyms.find(item => item.id === gymId)
   const [created, setCreated] = useState<Booking>()
+  const [action, setAction] = useState<ReservationAction>()
+  const [now, setNow] = useState(Date.now)
   const receipt = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    if (!mine && !gymId) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [mine, gymId])
   useEffect(() => {
     if (created) receipt.current?.showModal()
   }, [created])
@@ -254,7 +352,7 @@ export default function StoreReservations() {
   }
 
   async function create(slot: Slot, option: AdmissionOption) {
-    if (!gym || busy || !slot.bookable) return
+    if (!gym || busy || availability?.eligibility !== 'ready' || !slot.bookable || Date.parse(slot.cutoffAt) <= Date.now()) return
     setBusy(slot.startsAt)
     setError('')
     try {
@@ -273,14 +371,9 @@ export default function StoreReservations() {
     }
   }
 
-  async function cancel(booking: Booking, close?: () => void) {
+  async function cancel(booking: Booking) {
+    if (busy || !canCancel(booking, Date.now())) return
     setError('')
-    if (booking.entered_at) {
-      setCancelError({ bookingId: booking.id, message: t('已经入场不能取消') })
-      return
-    }
-    if (!window.confirm([t('确认取消这次预约？'), booking.gym_name, time(booking.starts_at, booking.timezone) + ' – ' + time(booking.ends_at, booking.timezone)].join('\n'))) return
-    close?.()
     setBusy(booking.id)
     setCancelError(undefined)
     try {
@@ -296,24 +389,43 @@ export default function StoreReservations() {
     }
   }
 
+  function isActionAllowed(action: ReservationAction, now: number) {
+    if (action.kind === 'create') {
+      return gym?.id === action.gym.id && availability?.eligibility === 'ready'
+        && action.slot.bookable && now < Date.parse(action.slot.cutoffAt)
+    }
+    const booking = bookings.find(item => item.id === action.booking.id) ?? action.booking
+    return canCancel(booking, now)
+  }
+
+  function submitAction() {
+    if (!action || busy || !isActionAllowed(action, Date.now())) return
+    setAction(undefined)
+    action.closeSource?.()
+    if (action.kind === 'create') void create(action.slot, action.option)
+    else void cancel(action.booking)
+  }
+
   const ordered = focusedBooking
     ? [...bookings.filter(item => item.id === focusedBooking), ...bookings.filter(item => item.id !== focusedBooking)]
     : bookings
+  const requirement = gym && availability && reservationRequirement(availability.eligibility, gym)
 
   return (
-    <main className="space-y-4 px-5 pb-28 pt-5">
+    <main className={menu ? 'mx-auto max-w-xl px-5 pt-5 pb-6' : 'space-y-4 px-5 pb-28 pt-5'}>
       <PageHeader title={menu ? '门店预约' : mine ? '预约记录' : gymId ? '选择时段' : '选择门店'} action={!menu && (
         <button type="button" aria-label={t('刷新')} disabled={loading} onClick={() => { setError(''); setVersion(v => v + 1) }}
           className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface disabled:opacity-50">
           <RefreshCw size={18} aria-hidden="true" className={loading ? 'motion-safe:animate-spin' : undefined} />
         </button>
       )} />
-      {menu ? <nav className="overflow-hidden rounded-xl border border-border bg-surface">
-        {([{ view: 'gyms', title: '进行预约', Icon: CalendarDays, color: 'bg-orange-50 text-orange-700' },
-           { view: 'mine', title: '预约记录', Icon: ListChecks, color: 'bg-blue-50 text-blue-700' }]).map(({ view, title, Icon, color }) =>
-          <button key={view} onClick={() => show(view)} className="flex w-full items-center gap-3 border-b border-border p-4 text-left last:border-0">
-            <span className={'rounded-xl p-3 ' + color}><Icon size={20} /></span>
-            <span className="flex-1 text-base font-semibold">{t(title)}</span><ChevronRight size={18} className="text-text-sub" />
+      {menu ? <nav aria-label={t('门店预约')} className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+        {([{ view: 'gyms', title: '进行预约', Icon: CalendarDays },
+           { view: 'mine', title: '预约记录', Icon: ListChecks }]).map(({ view, title, Icon }) =>
+          <button key={view} type="button" onClick={() => show(view)} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-start active:bg-surface-2">
+            <Icon size={18} className="text-primary" aria-hidden="true" />
+            <span className="flex-1 text-sm font-semibold">{t(title)}</span>
+            <ChevronRight size={16} className="text-text-sub" aria-hidden="true" />
           </button>)}
       </nav> : null}
       {!mine && cancelError && <p role="alert" className="rounded-md border border-danger p-3 text-sm">{cancelError.message}</p>}
@@ -338,19 +450,22 @@ export default function StoreReservations() {
             {gym.address && <p className="flex items-start gap-2 text-base"><MapPin size={18} className="mt-1 shrink-0 text-text-sub" />{gym.address}</p>}
             <p className="flex items-center gap-2 text-sm text-text-sub"><Clock3 size={16} />{t('门店时区')} · {gym.timezone}</p>
           </header>
-          {availability.eligibility === 'phone_required' && <Link className={button} to="/profile/identities">{t('验证手机号')}</Link>}
-          {availability.eligibility === 'pending' && <p role="status">{t('门禁凭证正在审核')}</p>}
-          {['credential_required', 'pending'].includes(availability.eligibility) && (
-            <Link className={button} to={'/profile/door-access?gym=' + gym.id + '&name=' + encodeURIComponent(gym.org_name + ' · ' + gym.name)}>
-              {t(availability.eligibility === 'pending' ? '查看门禁申请' : '开通门禁')}
+          {requirement && <aside className="space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-4">
+            <h3 className="flex items-center gap-2 text-base font-semibold">
+              <KeyRound size={18} className="shrink-0 text-primary" aria-hidden="true" />{t(requirement.title)}
+            </h3>
+            <p className="text-sm leading-relaxed text-text-sub">{t(requirement.description)}</p>
+            <Link className={button + ' gap-2 bg-text text-surface'} to={requirement.to}>
+              {t(requirement.action)}<ChevronRight size={16} aria-hidden="true" />
             </Link>
-          )}
-          <SlotPicker key={gym.id} gym={gym} slots={availability.slots} bookings={bookings} busy={!!busy} onConfirm={create} onCancel={cancel} />
+          </aside>}
+          <SlotPicker key={gym.id} gym={gym} slots={availability.slots} bookings={bookings}
+            busy={!!busy} now={now} requirement={requirement} onAction={setAction} />
         </section>
       )}
       {!loading && mine && (
         <>
-          {!ordered.length && !error && <p>{t('暂无预约')}</p>}
+          {!ordered.length && !error && <EmptyRecords />}
           {ordered.map(item => {
             const methods = [item.face_state === 'active' && t('刷脸'), item.card_state === 'active' && t('刷卡')].filter(Boolean)
             const cancelMessage = cancelError?.bookingId === item.id ? cancelError.message : ''
@@ -364,7 +479,8 @@ export default function StoreReservations() {
               </header>
               <p className="flex items-center gap-2 rounded-lg bg-surface-2 p-3 font-semibold tabular-nums"><CalendarDays size={17} className="shrink-0 text-primary" />
                 {new Intl.DateTimeFormat(i18n.language, { timeZone: item.timezone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatRange(new Date(item.starts_at), new Date(item.ends_at))}</p>
-              <p className="text-sm text-text-sub">{t('入场时间')} · {time(item.opens_at, item.timezone)} – {time(item.ends_at, item.timezone)} · {item.timezone}</p>
+              {Date.parse(item.opens_at) !== Date.parse(item.starts_at) &&
+                <p className="text-sm text-text-sub">{t('入场时间')} · {time(item.opens_at, item.timezone)}</p>}
               {item.entered_at && <p>{t('已入场')} · {time(item.entered_at, item.timezone)}</p>}
               {item.membership_name && <p>{item.membership_name} · {t(({ held: '已预占', settled: '已结算', released: '已释放', unverified: '待人工核对' } as Record<string,string>)[item.billing_state ?? ''] || '待核对')}{item.benefit_kind !== 'term' && ` · ${item.booked_amount} ${item.benefit_kind === 'visit' ? '次' : '元'}`}</p>}
               {methods.length > 0 && item.state === 'confirmed'
@@ -376,8 +492,8 @@ export default function StoreReservations() {
               <div className="flex flex-wrap items-center gap-2">
                 {item.state === 'confirmed' && <Link className={button + ' gap-2 text-primary'} to={'/profile/store-lockers?gym=' + encodeURIComponent(item.gym_id)}>
                   <Package size={16} />{t('查看储物柜余量')}</Link>}
-              {['confirmed', 'cancel_pending'].includes(item.state) && (
-                <button type="button" className={button} disabled={!!busy} onClick={() => void cancel(item)}
+              {canCancel(item, now) && (
+                <button type="button" className={button} disabled={!!busy} onClick={() => setAction({ kind: 'cancel', booking: item })}
                         aria-describedby={cancelMessage ? cancelMessageId : undefined}>
                   {t(busy === item.id ? '处理中…' : '取消预约')}
                 </button>
@@ -398,9 +514,10 @@ export default function StoreReservations() {
         <p className="text-sm text-text-sub">{created.entrance_name} · {t('入场时间')} {time(created.opens_at, created.timezone)}</p>
         <Link className={button + ' w-full gap-2 text-primary'} to={'/profile/store-lockers?gym=' + encodeURIComponent(created.gym_id)}>
           <Package size={16} />{t('查看储物柜余量')}</Link>
-        <button className={button + ' w-full text-danger'} disabled={!!busy || !!created.entered_at} onClick={() => void cancel(created, () => receipt.current?.close())}>{t('取消预约')}</button>
-        <button className={button + ' w-full bg-text text-surface'} onClick={() => receipt.current?.close()}>{t('完成')}</button>
+        <button type="button" className={button + ' w-full bg-text text-surface'} onClick={() => receipt.current?.close()}>{t('完成')}</button>
       </dialog>}
+      {action && <ReservationConfirmation action={action} busy={!!busy} allowed={isActionAllowed(action, now)}
+        onClose={() => setAction(undefined)} onConfirm={submitAction} />}
     </main>
   )
 }

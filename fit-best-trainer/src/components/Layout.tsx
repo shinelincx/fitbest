@@ -13,12 +13,68 @@ export default function Layout() {
   const { t } = useTranslation()
   const { pathname } = useLocation()
   const main = useRef<HTMLElement>(null)
-  const { sessionExpired } = useAuth()
+  const profilePositions = useRef(new Map<string, number>())
+  const { user, sessionExpired } = useAuth()
   const { update } = usePwa()
+  const profileScrollKey = pathname === '/profile' ? 'fitbest:profile-scroll:' + (user?.id ?? 'signed-out') : null
 
   useLayoutEffect(() => {
-    main.current?.scrollTo({ top: 0 })
-  }, [pathname])
+    const scroller = main.current
+    if (!scroller) return
+    if (!profileScrollKey) {
+      scroller.scrollTop = 0
+      return
+    }
+
+    const positions = profilePositions.current
+    let savedTop = positions.get(profileScrollKey) ?? 0
+    try {
+      const stored = Number(sessionStorage.getItem(profileScrollKey))
+      if (!positions.has(profileScrollKey) && Number.isFinite(stored) && stored >= 0) savedTop = stored
+    } catch { /* The in-memory position still works if storage is unavailable. */ }
+    scroller.scrollTop = savedTop
+
+    let observer: ResizeObserver | undefined
+    const stopRestoring = () => {
+      observer?.disconnect()
+      observer = undefined
+    }
+    if (scroller.scrollTop < savedTop - 1 && scroller.firstElementChild) {
+      observer = new ResizeObserver(() => {
+        scroller.scrollTop = savedTop
+        if (scroller.scrollTop >= savedTop - 1) stopRestoring()
+      })
+      observer.observe(scroller.firstElementChild)
+    }
+
+    const rememberPosition = () => {
+      if (!observer) savedTop = scroller.scrollTop
+    }
+    const takeOver = () => {
+      if (!observer) return
+      stopRestoring()
+      rememberPosition()
+    }
+    const persist = () => {
+      positions.set(profileScrollKey, savedTop)
+      try { sessionStorage.setItem(profileScrollKey, String(savedTop)) } catch { /* Optional across documents. */ }
+    }
+    // Read the position while this page is visible, before shorter routes can clamp it.
+    scroller.addEventListener('scroll', rememberPosition, { passive: true })
+    scroller.addEventListener('pointerdown', takeOver, { passive: true })
+    scroller.addEventListener('wheel', takeOver, { passive: true })
+    scroller.addEventListener('keydown', takeOver)
+    window.addEventListener('pagehide', persist)
+    return () => {
+      stopRestoring()
+      persist()
+      scroller.removeEventListener('scroll', rememberPosition)
+      scroller.removeEventListener('pointerdown', takeOver)
+      scroller.removeEventListener('wheel', takeOver)
+      scroller.removeEventListener('keydown', takeOver)
+      window.removeEventListener('pagehide', persist)
+    }
+  }, [pathname, profileScrollKey])
   // 训练页全屏沉浸：隐藏所有导航
   const isTraining = pathname.startsWith('/train') || /^\/pin(\/|$)/.test(pathname)
   const isAuth = pathname.startsWith('/login') || pathname.startsWith('/register')

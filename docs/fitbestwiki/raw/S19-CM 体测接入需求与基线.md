@@ -38,3 +38,12 @@
 
 - `13943dc14df01379755951aaf1cdd083c7330e7a` 推送主线后，构建和测试、镜像发布、生产部署均成功。生产任务在太平洋时间 18:26:15 输出 `Production deployment verified`，18:26:16 完成。 [发布流水线](https://github.com/shinelincx/fitbest/actions/runs/47249109477) · [部署任务](https://github.com/shinelincx/fitbest/actions/runs/47249109477/job/144763816431)
 - 18:26:32 从公网验证健康为 `UP`。生产 OpenAPI 含补录五个字段、设备密钥和 Bearer，以及两条路由共享的绑定响应字段。两条路由的匿名 JSON 请求均返回 HTTP 401，错误体含 `code` 与 `message`。 [健康探针](https://cloud.thinkfiter.com/actuator/health) · [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs)
+
+## 2026-12-04 · 手机扫码导入报告需求
+
+- Issue #35 的可见版本更新于 `2026-12-04T08:29:03Z`，状态开放，初次检索无评论。用户要求按 Issue 补齐后端接口。提交 `1264f7eb8630c4811da13a41d7c528e061ce16e7` 的 Java 服务已有设备上传及用户与管理端查询，设备签名和手机报告写入尚缺。 [Issue #35](https://github.com/shinelincx/fitbest/issues/35) · [持久化基线](https://github.com/shinelincx/fitbest/blob/1264f7eb8630c4811da13a41d7c528e061ce16e7/fitbest-server/src/main/resources/db/migration/V26__cm_body_measurements.sql)
+- 对于待冻结的二维码格式和时效，用户回复「采用后端 v1 草案（推荐）」。具体字段、编码、签名和时效在 [[wiki/主题/API与账户#报告码签名与平台配置]] 维护。
+
+## 2026-12-04 · 手机扫码导入后端验收
+
+- 隔离 PostgreSQL 16 与 Redis 7 完成 27 项 CM、设备扫码和 Flyway 专项测试。V36 升级至 V37 保留既有回传来源、旧记录和删除占位。覆盖手机 Token、码签名、资料冲突、仅称重、跨账号竞争、同账号重试和后台查询。相同代码的 `mvn -B -q verify` 复跑共 132 项通过、7 项跳过。秤端与 App 真机链路待联调。 [[wiki/主题/API与账户#手机扫码导入实施与验收]]

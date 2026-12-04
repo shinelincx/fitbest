@@ -1,7 +1,7 @@
 {
   "name": "fit-best-trainer",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "cap:sync:android": "npm run build:native && cap sync android",
     "cap:sync:ios": "npm run build:native && cap sync ios",
     "android:debug": "npm run cap:sync:android && ./android/gradlew -p android :app:clean :app:assembleDebug",
+    "android:ui": "node scripts/android-ui.mjs",
     "android:bundle": "npm run cap:sync:android && ./android/gradlew -p android bundleRelease",
     "android:open": "cap open android",
     "ios:open": "cap open ios",

@@ -20,6 +20,8 @@ record CmBodyData(String infoId, UUID uid, OffsetDateTime measuredAt, Integer se
         "accesstoken", "refreshtoken", "token", "devicesecret", "devicekey", "xfitbestcmkey", "authorization", "sign");
     private static final String[] PART_IDS = {"LeftArm", "RightArm", "LeftLeg", "RightLeg", "Trunk"};
     private static final String[] PART_NAMES = {"左臂", "右臂", "左腿", "右腿", "躯干"};
+    private static final MetricField BMI = new MetricField("bmi", "BMI", "");
+    private static final MetricField HEART_RATE = new MetricField("heartRate", "心率", "次/分钟");
     private static final MetricField[] COMPOSITION = {
         new MetricField("fat", "体脂率", "%"), new MetricField("bodyFatKg", "体脂肪量", "kg"),
         new MetricField("muscleKg", "肌肉量", "kg"), new MetricField("skeletalMuscleKg", "骨骼肌量", "kg"),
@@ -129,8 +131,8 @@ record CmBodyData(String infoId, UUID uid, OffsetDateTime measuredAt, Integer se
     static List<MetricGroup> metrics(JsonNode data, String result) {
         List<MetricGroup> groups = new ArrayList<>();
         List<Metric> overview = new ArrayList<>();
-        addMetric(overview, data, new MetricField("bmi", "BMI", ""));
-        addMetric(overview, data, new MetricField("heartRate", "心率", "次/分钟"));
+        addMetric(overview, data, BMI);
+        addMetric(overview, data, HEART_RATE);
         if (!overview.isEmpty()) groups.add(new MetricGroup("其他指标", overview));
         if (!"composition".equals(result)) return groups;
 
@@ -140,13 +142,27 @@ record CmBodyData(String infoId, UUID uid, OffsetDateTime measuredAt, Integer se
         for (int i = 0; i < PART_IDS.length; i++) {
             String part = PART_IDS[i];
             List<Metric> metrics = new ArrayList<>();
-            addMetric(metrics, data, new MetricField("bodyFatKg" + part, "体脂肪量", "kg"));
-            addMetric(metrics, data, new MetricField("bodyFatRate" + part, "体脂肪比例", "%"));
-            addMetric(metrics, data, new MetricField("muscleKg" + part, "肌肉量", "kg"));
-            addMetric(metrics, data, new MetricField("muscleRate" + part, "肌肉比例", "%"));
+            for (MetricField field : segmentFields(part)) addMetric(metrics, data, field);
             if (!metrics.isEmpty()) groups.add(new MetricGroup(PART_NAMES[i], metrics));
         }
         return groups;
+    }
+
+    private static List<MetricField> segmentFields(String part) {
+        return List.of(new MetricField("bodyFatKg" + part, "体脂肪量", "kg"),
+            new MetricField("bodyFatRate" + part, "体脂肪比例", "%"),
+            new MetricField("muscleKg" + part, "肌肉量", "kg"),
+            new MetricField("muscleRate" + part, "肌肉比例", "%"));
+    }
+
+    static String importMetricUnit(String key) {
+        if (BMI.key().equals(key)) return BMI.unit();
+        if (HEART_RATE.key().equals(key)) return HEART_RATE.unit();
+        for (MetricField field : COMPOSITION) if (field.key().equals(key)) return field.unit();
+        for (String part : PART_IDS) {
+            for (MetricField field : segmentFields(part)) if (field.key().equals(key)) return field.unit();
+        }
+        throw BizException.badRequest("报告包含不支持的指标");
     }
 
     private static void addMetric(List<Metric> metrics, JsonNode data, MetricField field) {

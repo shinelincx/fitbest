@@ -1,6 +1,6 @@
 ---
 type: topic
-updated: 2026-12-03
+updated: 2026-12-04
 sources:
   - "[[raw/S01-系统设计方案]]"
   - "[[raw/S02-服务端与契约]]"
@@ -94,6 +94,110 @@ Content-Type: application/json
 **2026-12-03 · 已授权发布。** 用户要求推送并部署 Issue #18。沿用 `main` 的 GitHub Actions 流程完成构建、镜像发布和生产部署。发布前远端主线为 `025f93f0`，该提交上次流水线停在 Java 环境准备，生产仍运行前一次成功交付的版本。已从公网核对健康 `UP`、已发布成员绑定和待发布补录路由。部署后核对部署版本、健康、两个接口的 OpenAPI 和匿名授权拦截。 [前一次生产部署](https://github.com/shinelincx/fitbest/actions/runs/47245091984) · [主线环境准备中断](https://github.com/shinelincx/fitbest/actions/runs/47247016007) · [[wiki/主题/构建发布与部署#CI 与发布]]
 
 **已部署并通过公网复验。** 太平洋时间 2026-12-03 18:26:15，流水线确认生产服务和 Web 镜像已切换到 `13943dc1`，其中包含主线已有的 HYROX 提交 `025f93f0`。18:26:32，生产健康为 `UP`。在线 OpenAPI 列出补录 PATCH、必需设备密钥和用户 Bearer，以及成员绑定和档案补录共有的 `cmUid`、`missingFields` 与 `fillableFields`。匿名访问两条路由均收到原生 HTTP 401。真实设备扫码写入、秤屏继续体测和现场网络超时重试待真机联调。 [生产部署任务](https://github.com/shinelincx/fitbest/actions/runs/47249109477/job/144763816431) · [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs) · [[raw/S19-CM 体测接入需求与基线#2026-12-03 · 秤端补录生产结果]]
+
+## CM 手机扫码导入体测报告
+
+**2026-12-04 · 后端实施范围。** Issue #35 的写入入口为 `POST /api/v1/me/body-measurements/import`。用户在手机确认后，将秤上访客或普通本地用户的签名报告导入当前账号。共用历史和详情。平台后台可区分报告来源并为已登记设备管理公钥。沿用 `(deviceSn, infoId)` 防重与删除占位，已绑定 FitBest 成员的体测走原设备上传流程。完成签名校验后，按测量时档案和当地日期核对当前资料。冲突由手机提示用户重测、修改档案或确认仅保存体重。 [Issue #35](https://github.com/shinelincx/fitbest/issues/35) · [[wiki/来源/S19 摘要]] · [体测归档 ADR](../../../adr/0006-preserve-cm-measurement-history.md)
+
+**v1 后端方案已确认。** 用户选择采用后端草案。使用 Ed25519 签名，二维码编码为带版本头的无填充 base64url 载荷和签名。签名覆盖设备 SN、`infoId`、签名密钥 ID、来源、时间、测量快照和指标。复用手机 access token，设备公钥通过平台后台配置。签名有效期上限 7 天，测量当地日以验签后的 `measurementLocalDate` 为准，身高按四舍五入取整数厘米。旧版未验签报告码的支持范围另行确认，App 离线暂存、秤端固件和现场扫码属于客户端联调。 [Ed25519 规范](https://www.rfc-editor.org/rfc/rfc8032.html)
+
+**验证计划。** 用隔离 PostgreSQL、Redis、合成 Ed25519 设备和手机账号覆盖验签、生命周期、权限、指纹和跨账号并发去重、档案冲突、仅称重、后台来源查询及旧表升迁。
+
+### 手机扫码导入 v1 接口联调
+
+手机完成预览并取得用户确认后，以普通手机 access token 调用 `POST /api/v1/me/body-measurements/import`。内容类型为 `application/json`，请求体示例如下。`requestId` 为本次操作生成的 UUID，同次网络重试复用。报告去重沿用设备 SN 和原 `infoId`。
+
+```json
+{
+  "qrPayload": "FB-CM-REPORT:v1.<base64url JSON>.<base64url signature>",
+  "saveMode": "SAVE_FULL",
+  "requestId": "364d69e6-25ee-4d7a-a3cc-de373919bbf4"
+}
+```
+
+手机可提交 `SAVE_FULL` 或经用户确认后的 `SAVE_WEIGHT_ONLY`。首次保存成功返回 HTTP 200，如 `{"reportId":"796285ac-a200-4b40-89ca-65efa1b9f13f","resultType":"composition","alreadyImported":false}`。同一用户凭仍有效的签名报告重试时，返回已保存的 `reportId`、实际结果和 `alreadyImported:true`。响应使用 `Cache-Control: private, no-store`。保存结果可用现有本人列表与详情读取。保存完整报告时保留测量时传给 CM 算法的快照。仅体重归档的数据为体重、测量时间和记录归属。
+
+| HTTP | `code` | 处理 |
+| --- | --- | --- |
+| 400 | `INVALID_REPORT_PAYLOAD` | 格式、版本、时间或字段校验失败。重新扫码或核对设备。 |
+| 401 | `LOGIN_REQUIRED` | 手机会话失效，登录后重试。 |
+| 403 | `REPORT_UNAVAILABLE` | 签名、公钥、设备状态、会话类型或报告来源不符合要求。 |
+| 409 | `PROFILE_REVIEW_REQUIRED` | 核对差异，重测、修正档案后重试，或确认仅保存体重。 |
+| 409 | `REPORT_ALREADY_CLAIMED` / `REPORT_CONTENT_CONFLICT` | 归属已确定或原测量内容不同。 |
+| 410 | `REPORT_CODE_EXPIRED` / `REPORT_DELETED` | 凭证过期时重新出码，已删除的报告保持删除状态。 |
+| 422 | `REPORT_DATA_INCOMPLETE` | 完整报告所需的测量快照或体成分数据不足。重新测量或确认仅保存体重。 |
+
+错误体包含 `code` 和 `message`。档案冲突另含 `conflicts[]`，如 `{"field":"heightCm","measurementValue":165,"profileValue":175,"reason":"VALUE_MISMATCH"}`。缺少可对应资料时，`reason` 为 `PROFILE_MISSING`，`profileValue` 为 `null`。字段名为 `sex`、`ageAtMeasurement`、`heightCm`。周岁用 FitBest 完整生日和载荷中的测量当地日期计算，身高按四舍五入与秤端整数厘米比较。导入结束后手机主档案由原编辑接口管理。 [导入 API](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmReportImportController.java)
+
+### 报告码签名与平台配置
+
+秤端应签名精确的 ASCII 字符串 `FB-CM-REPORT:v1.<base64url(UTF-8 JSON)>`，随后拼接英文句点与 base64url 编码的 Ed25519 签名，两个 base64url 段均省略填充。二维码最多 2800 个 ASCII 字符。原始 JSON 可用任意键顺序，签名对应本次编码后的原字节。禁止重复键和未知字段。 [Ed25519 规范](https://www.rfc-editor.org/rfc/rfc8032.html)
+
+| 载荷字段 | v1 约定 |
+| --- | --- |
+| `kind`、`version` | `"CM_REPORT"` 和整数 `1`。 |
+| `deviceSn`、`infoId`、`keyId` | 已注册设备 SN、保存时分配的原测量 ID，以及当前设备公钥编号。`keyId` 最长 32 位，允许字母、数字、下划线、短横线。 |
+| `sourceRole` | 支持 `GUEST` 或 `LOCAL_PROFILE`。标记 `FITBEST_MEMBER` 的报告走设备回传。 |
+| `resultType` | `composition` 或 `weight_only`。 |
+| `measuredAt`、`issuedAt`、`expiresAt` | Unix 毫秒整数，满足测量时间不晚于出码时间，出码早于过期。单码最长有效 7 天，出码时间最多可比服务端当前时间快 5 分钟。 |
+| `measurementLocalDate` | 秤端测量当地的 `YYYY-MM-DD`。服务端校验日期对应测量时刻的 UTC−12 至 UTC+14 范围。 |
+| `weightKg` | 大于 0、最多 500 kg 的 JSON 数值。 |
+| `sex`、`ageAtMeasurement`、`heightCm` | 完整体测的算法快照，分别为整数 0 女／1 男、10–99 周岁、90–220 cm。仅称重可省略。 |
+| `metrics` | 指标对象，字段沿用现有 CM 详情映射。完整报告至少需要大于 0 的 `fat`。 |
+
+指标用 `fat`、`bodyFatKg`、`muscleKg`、`skeletalMuscleKg`、`musclePercentage`、`waterKg`、`waterPercentage`、`waterICWKg`、`waterECWKg`、`proteinKg`、`proteinPercentage`、`mineralKg`、`boneKg`、`loseFatWeightKg`、`vfPercentage`、`visceralFat`、`bmr`、`bodyScore`、`bodyAge`、`bmi`、`heartRate`。分段前缀 `bodyFatKg`、`bodyFatRate`、`muscleKg`、`muscleRate` 可拼接 `LeftArm`、`RightArm`、`LeftLeg`、`RightLeg`、`Trunk`。质量上限 500 kg，一般百分比上限 100，分段比例上限 1000，心率为 1–300 次/分钟的整数，身体年龄上限 150，基础代谢上限 15000，BMI、身体评分和内脏脂肪等级上限 200。其余指标数值为非负。 [指标映射](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmBodyData.java)
+
+平台管理员用后台 Bearer 调用 `PUT /api/v1/admin/cm-devices/{deviceSn}/report-signing-key`，发送 `{"keyId":"qa-1","publicKey":"<base64url 无填充的 X.509 SPKI 公钥>"}`。每台设备使用独立的密钥对和当前有效的公钥编号。同一公钥已配置给另一台设备时返回 409。轮换公钥后旧签名失效，设备停用或调用同路径的 `DELETE` 会撤销公钥。配置、轮换或撤销成功均返回 204。后台 `GET /api/v1/admin/body-measurements?source=MOBILE_QR_IMPORT` 可查手机导入记录，设备回传来源为 `DEVICE_UPLOAD`，后台详情返回同一来源值。 [平台 API](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmRecordsController.java)
+
+下方 Node.js 样例每次生成一份适用于隔离测试设备的公钥和有效报告码。将输出的 `signingKey` 用于配置公钥，按 `profile` 准备测试账号，再以手机 Bearer 提交 `request`。扫码验收可用 `request.qrPayload` 绘制二维码。
+
+```javascript
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
+
+const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+const now = Date.now()
+const measuredAt = now - 60_000
+const measurementLocalDate = new Date(measuredAt + 8 * 3_600_000).toISOString().slice(0, 10)
+const birthDate = `${Number(measurementLocalDate.slice(0, 4)) - 30}-01-01`
+const keyId = 'qa-1'
+const payload = {
+  kind: 'CM_REPORT',
+  version: 1,
+  deviceSn: 'CM-QR-QA-001',
+  infoId: randomUUID(),
+  keyId,
+  sourceRole: 'GUEST',
+  resultType: 'composition',
+  measuredAt,
+  measurementLocalDate,
+  issuedAt: now,
+  expiresAt: now + 3_600_000,
+  sex: 1,
+  heightCm: 175,
+  ageAtMeasurement: 30,
+  weightKg: 68.4,
+  metrics: { fat: 18.2, bmi: 22.3, muscleKg: 52.5 },
+}
+const signed = `FB-CM-REPORT:v1.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`
+const signature = sign(null, Buffer.from(signed, 'ascii'), privateKey).toString('base64url')
+console.log(JSON.stringify({
+  signingKey: { keyId, publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url') },
+  profile: { birthDate, gender: 'male', heightCm: 175 },
+  request: { qrPayload: `${signed}.${signature}`, saveMode: 'SAVE_FULL', requestId: randomUUID() },
+}, null, 2))
+```
+
+### 手机扫码导入实施与验收
+
+**2026-12-04 · 后端已实施。** Flyway V37 增加报告来源和原始测量指纹，并为 CM 设备配置验签公钥。旧设备上报及旧删除占位继续使用原防重键。新导入按手机账号归属，手机写入、设备回传、删除和公钥变更经同一设备行锁串行。原测量指纹参与判断同键冲突，重新出码时间、过期时间和签名密钥编号不参与指纹计算，以支持同一原测量重新签发。 [归档实现](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmReportImports.java) · [V37 迁移](../../../../fitbest-server/src/main/resources/db/migration/V37__cm_mobile_report_import.sql)
+
+**专项测试通过。** 隔离 PostgreSQL 16 与 Redis 7 上，CM 体测 11 项、设备扫码 8 项、Flyway 8 项共 27 项通过。覆盖 OpenAPI、同账号重试、跨账号并发、内容冲突、撤销与过期、绑定来源拒绝、篡改拦截、测量当地日和跨生日、身高整厘米规则、档案差异、仅称重归档字段、后台来源过滤及旧数据与删除占位迁移。文档中的 Node.js 生成器实测生成 629 字符的签名码。 [CM 体测集成测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/cm/CmPostgresTest.java) · [迁移测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/config/FlywayBaselinePostgresTest.java)
+
+**服务端回归通过。** 首次全量运行的预约通知时间戳断言失败，记录时刻落在 JVM 时间窗口外。复测时读取 PostgreSQL 与 JVM 时钟，观察到约 0.65 秒差异。相同版本全量复跑通过，`mvn -B -q verify` 共 132 项通过、7 项按环境条件跳过，完成打包。 [[raw/S19-CM 体测接入需求与基线#2026-12-04 · 手机扫码导入后端验收]]
+
+**联调待办。** 后端 OpenAPI 和合成测试码已准备。秤端断网出码、实体扫码、App 离线队列、账号切换确认和部署待联调或发布。
+
+**2026-12-04 · 已授权生产发布。** 用户要求推送并部署 Issue #35。发布前远端主线为 `8cadc568`，包含前序会员端 1.0.4 更新。重放本次后端改动，沿用 `main` 的 GitHub Actions 流程。公网健康为 `UP`，手机扫码导入路由尚待发布。部署后核对运行镜像、生产 V37、OpenAPI、来源筛选与匿名请求的授权拦截。 [前序主线流水线](https://github.com/shinelincx/fitbest/actions/runs/47301304894) · [[wiki/主题/构建发布与部署#CI 与发布]]
 
 ## CM 体测接入与记录查看
 
@@ -322,3 +426,33 @@ Android 构建与 APK 资源核验通过，已安装并启动。
 
 客户端仅在展示时去掉设备名末尾以间隔点分隔的 32 位十六进制标识，保留可读名称。授权仍使用原扫码会话。
 验收：名称带标识和带正常间隔点的样例已核对；安卓包构建、覆盖安装及冷启动成功，真实扫码授权仍待现场核验。
+
+### 体测记录详情入口
+2026-12-04 需求：每条可点击的体测记录在右侧增加向下箭头指引，复用整卡详情链接。
+补充需求：详情顶部摘要与下方指标字号落差过大；提高摘要读数权重、收小指标卡读数并统一单位层级。
+安卓真机验收：列表 4 条记录均显示向下箭头，点击首条进入详情。顶部身高、年龄、性别实际字号 20px，下方指标读数 19px，页面无横向溢出。
+修订：详情导航使用向右箭头；结果类型置于时间上方，头部资料增加留白，下方读数只比最初版本略小。
+真机复验：4 条列表记录均有向右箭头，首条标签位于时间上方。详情头部资料为 23px，指标由上一版 19px 调为 28px（最初 30px），无横向溢出。
+
+### 编辑资料打开时的数据来源
+当前 EditProfile 从 AuthContext.user 初始化各字段；有本地会话缓存时，进入编辑页本身不重新读取服务端资料。2026-12-04 安卓真机从个人中心点击编辑，本次切页观测到 GET /me 请求数为 0。
+修订方案：云端编辑入口等最新资料返回再初始化表单，失败可重试；游客使用本地资料。居中放大头像、增加行距，并修复字段收起后保存读取空节点导致的异常。
+实施与真机：云端资料请求成功再显示可编辑字段，刷新失败可重试。104px 头像水平居中，字段行高至少 64px，移除橙色聚焦框。修复字段收起后读取空 input.validity 中断保存。安卓实测 GET /me 200 → 使用相同数值的不同小数格式提交 PATCH /me 200 → 返回个人中心 → 再进 GET /me 200；输入无框阴影，头像中心偏差 0px。
+编辑交互修订：行内编辑改为主题弹窗，输入项单独输入、性别及生日单独选择。确认编辑草稿，取消丢弃本次弹窗修改，最终保存统一提交。
+本轮编辑页面仅显示「生日」，移除独立出生年份行。生日弹窗选择年、月、日。Android debug 构建成功，安装时无线 ADB 离线，重连超时，本轮真机待验收。
+修订：头像区域去除重复昵称，年月选择也使用应用内面板；复核弹窗确认到页面保存完整路径。
+安卓真机已验证：头像下方无昵称文本，生日弹窗提供 127 个年份和 12 个月份，原生 select 数量为零。未改动点击保存显示「资料没有修改」。以等值身高改变小数格式，确认字段再保存，实际 PATCH /me 返回 200 并回到个人中心。
+
+### 我的页面菜单样式
+
+2026-12-04 用户要求本周目标、动作库与训练记录对齐门店服务和设置菜单。统一为左侧圆形图标、中间标题及说明、右侧箭头的整行入口。已设定的本周目标仍可在菜单下方查看进度。
+
+安卓真机核对了三项入口与门店储物柜和设置的行样式，分别进入目标设置、动作库和训练记录。
+
+### 返回我的页面时恢复滚动位置
+
+2026-12-04 用户反馈子页面返回「我的」会回到页首。共用布局原先在路径变化时统一重置滚动。方案在离开「我的」时按账号保存内部滚动位置，返回时恢复，覆盖历史返回、显式跳转及同源动作库返回。其余页面继续按原有方式处理。内容异步加载时等可滚动高度足够后恢复。
+
+TypeScript 检查和 8 项既有布局测试通过。安卓真机验证设置、储物柜的页头返回，本周目标的显式返回与动作库跨文档返回。储物柜从 330px 恢复至 330px，动作库跨文档回到距离原位 2px 内，进入设置时从页首开始。ADB 注入系统返回键未触发该页面导航，系统返回手势未验收。
+需求更新：资料保存成功留在编辑页，以保存响应更新表单基线并提示已保存。
+生日年/月分别用上下三角反映自身展开状态。云端真机核对 GET /me 200，体重及身高与页面一致；PATCH /me 200 后仍在编辑页且出现已保存提示。

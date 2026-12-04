@@ -68,13 +68,13 @@ function MessageList({ userId, page, entry }: { userId: string; page: number; en
       </button>
     </div>
     {markFailed && <p className="mb-3" role="alert">{t('标记已读失败，请重试')}</p>}
-    {data.items.length ? <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+    {data.items.length ? <ul className="grid gap-3">
       {data.items.map(item => <li key={item.id}>
         <Link to={`${route}/${item.id}${page > 1 ? `?page=${page}` : ''}`} state={{ fromInbox: true }}
-          className="flex min-h-16 items-center gap-3 px-4 py-3 focus-visible:outline-offset-[-2px]">
+          className="flex min-h-16 items-center gap-3 rounded-xl border border-border bg-surface p-4 active:bg-surface-2 focus-visible:outline-offset-2">
           <span className="min-w-0 flex-1">
             <span className="block break-words text-sm font-semibold">{item.title}</span>
-            <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-text-sub">
+            <span className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-text-sub">
               <MessageTime value={item.createdAt} />
               {!item.readAt && <span className="font-semibold text-primary">{t('未读')}</span>}
             </span>

@@ -3,6 +3,7 @@ import { X, Trash2, Camera, CreditCard, ScanFace, ClipboardList, ChevronRight, R
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import EmptyRecords from '../../components/EmptyRecords'
 import PageHeader from '../../components/PageHeader'
 import { useAuth } from '../../context/AuthContext'
 import { request } from '../../api/client'
@@ -34,7 +35,7 @@ const heading = 'flex items-center gap-2 font-display text-base font-bold'
 const menu = [
   { path: 'card', title: '门禁卡', icon: CreditCard },
   { path: 'face', title: '人脸通行', icon: ScanFace },
-  { path: 'status', title: '通行记录', icon: ClipboardList },
+  { path: 'status', title: '门禁记录', icon: ClipboardList },
 ] as const
 
 export default function DoorAccess() {
@@ -64,7 +65,6 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
   const userId = user?.id
   const [params] = useSearchParams()
   const reservationGym = params.get('gym')
-  const reservationGymName = params.get('name')
   const [result, setResult] = useState<{ userId: string; data: Snapshot }>()
   const snapshot = result?.userId === userId ? result?.data : undefined
   const [error, setError] = useState('')
@@ -233,14 +233,17 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
 
   const requests = snapshot?.requests ?? []
   const cardHints = snapshot?.cardHints ?? []
+  const hasRecords = requests.length > 0 || (snapshot?.grants.length ?? 0) > 0
 
   return (
     <main className="mx-auto max-w-xl space-y-4 px-5 pt-5 pb-6">
-      <PageHeader title={item.title} />
-      {reservationGym && <div className={panel}>
-        <p className="text-sm">{t('为门店预约开通门禁')} · {reservationGymName}</p>
-        <Link className={button} to={'/profile/store-reservations?gym=' + reservationGym}>{t('返回门店预约')}</Link>
-      </div>}
+      <PageHeader title={item.title} action={item.path === 'status' && (
+        <button type="button" aria-label={t('刷新')} disabled={busy || (!snapshot && !error)}
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface disabled:opacity-50"
+          onClick={() => void action(() => Promise.resolve())}>
+          <RefreshCw size={18} aria-hidden="true" />
+        </button>
+      )} />
       {error && <p role="alert" className="rounded-md border border-danger/30 bg-surface p-3 text-sm text-danger">{error}</p>}
       {!snapshot && !error && <p role="status" className="rounded-lg border border-border bg-surface p-4 text-sm leading-relaxed text-text-sub">{t('加载中…')}</p>}
       {item.path !== 'status' && snapshot && !snapshot.phoneReady && (
@@ -322,12 +325,8 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
           </dialog>
         </div>}
       </>}
-      {item.path === 'status' && snapshot && <section className={panel} aria-label={t('申请记录')}>
-        <div className="flex items-center justify-between gap-2">
-          <h2 className={heading}><ClipboardList size={18} aria-hidden="true" className="text-primary" />{t('通行记录')}</h2>
-          <button className="inline-flex min-h-11 items-center gap-1 px-2 text-sm font-medium text-text-sub disabled:opacity-50" disabled={busy} onClick={() => void action(() => Promise.resolve())}><RefreshCw size={14} aria-hidden="true" />{t('刷新')}</button>
-        </div>
-        {!requests.length && !snapshot.grants.length && <p className="rounded-md bg-surface-2 py-5 text-center text-sm text-text-sub">{t('暂无申请')}</p>}
+      {item.path === 'status' && snapshot && !hasRecords && !error && <EmptyRecords />}
+      {item.path === 'status' && snapshot && hasRecords && <section className={panel} aria-label={t('门禁记录')}>
         {requests.map(item => <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2 text-sm" key={item.id}>
           <span>{t(item.kind === 'face' ? '人脸' : '门禁卡')} {item.card_hint} <span className="inline-block rounded-full bg-surface-2 px-2 py-0.5 text-xs text-text-sub">{t(item.id === currentFaceId ? '已保存' : statusLabels[item.state] || item.state)}</span></span>
           {item.state === 'pending' && <button className={button} disabled={busy} onClick={() =>

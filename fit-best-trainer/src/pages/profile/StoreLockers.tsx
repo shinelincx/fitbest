@@ -1,18 +1,28 @@
-import { useEffect, useState } from 'react'
+import { ArrowRight, CalendarDays, Check, ChevronRight, CircleAlert, Info, LockKeyhole, Package, Phone, RefreshCw, Store } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import PageHeader from '../../components/PageHeader'
 import { request } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
+import { useNativeBack } from '../../platform/NativeRuntime'
 
 const api = '/me/lockers'
-const card = 'space-y-3 rounded-lg border border-border bg-surface p-4'
-const button = 'inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 py-2 text-sm font-medium disabled:opacity-50'
+const card = 'rounded-lg border border-border bg-surface p-4'
+const buttonBase = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 py-2 text-center text-sm font-semibold disabled:opacity-50'
+const button = buttonBase + ' border-border'
+const primaryButton = buttonBase + ' border-text bg-text text-bg'
 const openLabel: Record<string, string> = {
   pending: '正在确认开柜结果', opened: '已开柜', not_opened: '柜门未打开', unknown: '开柜结果待核实',
   acknowledged: '柜机已受理开柜',
 }
 const boxLabel = { mine: '我在使用', available: '空闲', occupied: '使用中', unavailable: '暂不可用' }
+const boxStyles = {
+  mine: { tile: 'border-primary/25 bg-primary/5', label: 'text-primary-dark' },
+  available: { tile: 'border-emerald-200 bg-emerald-50', label: 'text-emerald-800' },
+  occupied: { tile: 'border-blue-200 bg-blue-50', label: 'text-blue-800' },
+  unavailable: { tile: 'border-border bg-surface-2', label: 'text-text-sub' },
+}
 
 type Gym = { id: string; name: string; can_store: boolean }
 type Box = {
@@ -40,6 +50,9 @@ export default function StoreLockers() {
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<{ path: string; requestId: string }>()
   const [releasePending, setReleasePending] = useState<string>()
+  const gymPicker = useRef<HTMLDialogElement>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  useNativeBack(pickerOpen, () => gymPicker.current?.close())
   const selectedData = data?.gym.id === selected ? data : undefined
   const own = selectedData?.boxes.find(box => box.state === 'mine')
   const oneTapPickup = own?.lockTelemetry === false
@@ -127,73 +140,151 @@ export default function StoreLockers() {
     }
   }
 
-  const free = selectedData?.boxes.filter(box => box.state === 'available').length ?? 0
-  return <>
-    <PageHeader title={t('门店储物柜')} />
-    <div className="mx-auto max-w-xl space-y-4 px-4 pb-8">
-      {gyms.length > 0 && <div className={card}>
-        <label className="block space-y-2">
-          <span>{t('门店')}</span>
-          <select className="min-h-11 w-full rounded-md border border-border bg-surface px-3"
-            value={selected || ''} disabled={busy} onChange={event => {
-              setNotice('')
-              setError('')
-              setRetry(undefined)
-              setParams({ gym: event.target.value })
-            }}>
-            {selected && !gyms.some(gym => gym.id === selected) && <option value={selected}>{t('预约门店')}</option>}
-            {gyms.map(gym => <option key={gym.id} value={gym.id}>{gym.name}</option>)}
-          </select>
-        </label>
-        <button className={button} type="button" disabled={busy || loading} onClick={() => {
+  function switchGym(gymId: string) {
+    if (busy) return
+    gymPicker.current?.close()
+    if (gymId === selected) return
+    setNotice('')
+    setError('')
+    setRetry(undefined)
+    setParams({ gym: gymId })
+  }
+
+  const cabinets = new Map<string, Box[]>()
+  for (const box of selectedData?.boxes ?? []) {
+    const boxes = cabinets.get(box.cabinet)
+    if (boxes) boxes.push(box)
+    else cabinets.set(box.cabinet, [box])
+  }
+  const selectedGym = gyms.find(gym => gym.id === selected)
+  return <div className="mx-auto max-w-xl px-5 pt-5 pb-8">
+    <PageHeader title="门店储物柜" action={gyms.length > 0 && (
+      <button type="button" aria-label={t('刷新状态')} disabled={busy || loading}
+        className="flex size-11 items-center justify-center rounded-full border border-border bg-surface disabled:opacity-50"
+        onClick={() => {
           setError('')
           setVersion(value => value + 1)
-        }}>{t('刷新状态')}</button>
+        }}>
+        <RefreshCw size={18} aria-hidden="true" className={loading ? 'motion-safe:animate-spin' : undefined} />
+      </button>
+    )} />
+    <div className="space-y-4">
+      {gyms.length > 0 && <button type="button" aria-haspopup="dialog" aria-label={t('切换门店')} disabled={busy}
+        className={card + ' flex w-full items-center gap-3 text-start active:bg-surface-2 disabled:opacity-50'}
+        onClick={() => {
+          gymPicker.current?.showModal()
+          setPickerOpen(true)
+        }}>
+        <span className="grid size-10 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
+          <Store size={19} aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs text-text-sub">{t('当前门店')}</span>
+          <span className="mt-0.5 block break-words text-lg font-bold leading-tight">{selectedGym?.name ?? t('预约门店')}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-text-sub">
+          {t('切换门店')}<ChevronRight size={16} aria-hidden="true" />
+        </span>
+      </button>}
+      <dialog ref={gymPicker} onClose={() => setPickerOpen(false)} aria-labelledby="locker-gym-picker-title"
+        className="fixed inset-0 m-auto max-h-[85dvh] w-[90%] max-w-sm space-y-4 overflow-y-auto rounded-2xl border border-border bg-surface p-5 text-text backdrop:bg-black/45">
+        <h2 id="locker-gym-picker-title" className="text-xl font-bold">{t('选择门店')}</h2>
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {gyms.map(gym => <li key={gym.id}>
+            <button type="button" aria-current={gym.id === selected ? 'true' : undefined}
+              className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-start active:bg-surface-2"
+              onClick={() => switchGym(gym.id)}>
+              <Store size={18} className="shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1 break-words text-sm font-semibold">{gym.name}</span>
+              {gym.id === selected && <Check size={18} className="shrink-0 text-primary" aria-hidden="true" />}
+            </button>
+          </li>)}
+        </ul>
+        <button type="button" className={button + ' w-full'} onClick={() => gymPicker.current?.close()}>{t('关闭')}</button>
+      </dialog>
+      {error && <p role="alert" className="flex items-start gap-2 rounded-md border border-danger/25 bg-danger/5 p-3 text-sm text-danger">
+        <CircleAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" />{error}
+      </p>}
+      {notice && <p role="status" className={card + ' flex items-start gap-2 text-sm'}>
+        <Info size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />{t(notice)}
+      </p>}
+      {!selectedData && loading && <p role="status" className={card + ' text-sm text-text-sub'}>{t('加载中…')}</p>}
+      {!loading && !error && gyms.length === 0 && <div className={card + ' flex flex-col items-center gap-4 py-7 text-center'}>
+        <Package size={26} aria-hidden="true" className="text-primary" />
+        <p className="max-w-72 text-sm leading-relaxed text-text-sub">{t('当前没有可用储物服务的预约，也没有正在使用的箱格。')}</p>
+        <Link className={primaryButton} to="/profile/store-reservations">
+          <CalendarDays size={17} aria-hidden="true" />{t('查看门店预约')}
+          <ArrowRight size={16} aria-hidden="true" />
+        </Link>
       </div>}
-      {error && <p role="alert" className="rounded-md border border-red-500 p-3">{error}</p>}
-      {notice && <p role="status" className="rounded-md border border-border p-3">{t(notice)}</p>}
-      {!selectedData && loading && <p role="status">{t('加载中…')}</p>}
-      {!loading && !error && gyms.length === 0 && <div className={card}>
-        <p>{t('当前没有可用储物服务的预约，也没有正在使用的箱格。')}</p>
-        <Link className={button} to="/profile/store-reservations">{t('查看门店预约')}</Link>
-      </div>}
-      {selected && !loading && !error && !selectedData && gyms.length > 0 && <p className={card}>{t('该门店当前暂无可用储物服务。')}</p>}
-      {own && <section className={card} aria-label={t('我的箱格')}>
-        <h2 className="font-semibold">{t('我的箱格')} · {own.cabinet} {own.lockNo}</h2>
-        <p>{own.lastResult ? t(openLabel[own.lastResult] || '已登记现场处置') : t('使用中')}</p>
-        {!own.online && <p>{t('柜机暂不可远程开柜，请联系门店。')}</p>}
-        {!own.gymActive && <p>{t('门店当前状态受限，取物资格仍保留。')}</p>}
-        <div className="flex flex-wrap gap-2">
-          {retryRelease
-            ? <button className={button} type="button" disabled={busy} onClick={() => void finish(own)}>{t('重新核对箱格')}</button>
-            : <button className={button} type="button" disabled={busy || !own.online || !own.gymActive}
-              onClick={() => void open(own, 'pickup')}>{t(oneTapPickup ? '取出' : '取物开柜')}</button>}
+      {selected && !loading && !error && !selectedData && gyms.length > 0 && <p className={card + ' text-sm text-text-sub'}>{t('该门店当前暂无可用储物服务。')}</p>}
+      {own && <section className="space-y-4 rounded-lg border border-primary/25 bg-surface p-4" aria-labelledby="own-locker-title">
+        <div className="flex items-center gap-3">
+          <span className="grid size-12 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
+            <LockKeyhole size={22} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 id="own-locker-title" className="break-words text-lg font-bold leading-tight">{own.cabinet}</h2>
+            <p className="mt-1 text-xs text-text-sub">{t('我的箱格')}</p>
+          </div>
+          <span className="font-mono text-3xl leading-none font-semibold tabular-nums">{own.lockNo}</span>
+        </div>
+        {own.lastResult && <p className="text-sm text-text-sub">{t(openLabel[own.lastResult] || '已登记现场处置')}</p>}
+        {(!own.online || !own.gymActive) && <div className="space-y-1 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+          {!own.online && <p>{t('柜机暂不可远程开柜，请联系门店。')}</p>}
+          {!own.gymActive && <p>{t('门店当前状态受限，取物资格仍保留。')}</p>}
+        </div>}
+        <div className="flex flex-wrap gap-2 *:grow">
           {selectedData?.canStore && !retryRelease && <button className={button} type="button" disabled={busy || !own.online || !own.gymActive}
             onClick={() => void open(own, 'add')}>{t('继续存物 / 补放')}</button>}
+          {retryRelease
+            ? <button className={primaryButton} type="button" disabled={busy} onClick={() => void finish(own)}>{t('重新核对箱格')}</button>
+            : <button className={primaryButton} type="button" disabled={busy || !own.online || !own.gymActive}
+              onClick={() => void open(own, 'pickup')}>{t(oneTapPickup ? '取出' : '取物开柜')}</button>}
           {!oneTapPickup && own.lastKind === 'pickup' && own.lastResult === 'opened' &&
             <button className={button} type="button" disabled={busy} onClick={() => void finish(own)}>
               {t('确认已取完并关门')}
             </button>}
         </div>
-        <p>{t('联系门店')} · {/^[+\d ()-]+$/.test(own.contact)
-          ? <a className="underline" href={'tel:' + own.contact.replace(/[ ()-]/g, '')}>{own.contact}</a> : own.contact}</p>
+        <p className="flex items-start gap-2 border-t border-border pt-3 text-xs text-text-sub">
+          <Phone size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span>{t('联系门店')} · {/^[+\d ()-]+$/.test(own.contact)
+            ? <a className="font-medium text-text underline underline-offset-2" href={'tel:' + own.contact.replace(/[ ()-]/g, '')}>{own.contact}</a> : own.contact}</span>
+        </p>
       </section>}
-      {selectedData && <section className={card} aria-label={t('箱格状态')}>
-        <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">{t('箱格状态')}</h2>
-          <span className="rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-800">{free ? t('空闲') + ' · ' + free : selectedData.boxes.length && selectedData.boxes.every(box => box.state === 'occupied' || box.state === 'mine') ? t('已满') : t('暂无可选箱格')}</span></div>
-        {!selectedData.canStore && <p>{t('当前不在存物窗口内。已使用的箱格仍可取物。')}</p>}
-        {selectedData.boxes.length === 0 && <p>{t('该门店暂无可用箱格。')}</p>}
-        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {selectedData.boxes.map(box => <li className="space-y-1 rounded-md border border-border p-3" key={box.id}>
-            <p className="break-words font-medium">{box.cabinet} · {box.lockNo}</p>
-            <p className="text-sm">{t(boxLabel[box.state])}</p>
-            {box.state === 'available' && selectedData.canStore && !own &&
-              <button type="button" className={button} disabled={busy}
-                aria-label={t('选择并开柜') + ' ' + box.cabinet + ' ' + box.lockNo}
-                onClick={() => void open(box, 'deposit')}>{t('选择并开柜')}</button>}
-          </li>)}
-        </ul>
+      {selectedData && <section className="space-y-3" aria-label={t('箱格状态')}>
+        {!selectedData.canStore && <p className="flex items-start gap-2 rounded-md bg-surface-2 p-3 text-xs text-text-sub">
+          <Info size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{t('当前不在存物窗口内。已使用的箱格仍可取物。')}
+        </p>}
+        {!cabinets.size && <p className={card + ' text-sm text-text-sub'}>{t('该门店暂无可用箱格。')}</p>}
+        {Array.from(cabinets, ([name, boxes]) => {
+          const free = boxes.filter(box => box.state === 'available').length
+          const full = boxes.every(box => box.state === 'occupied' || box.state === 'mine')
+          return <div key={name} className={card + ' space-y-3'}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold">
+                <Package size={19} className="shrink-0 text-primary" aria-hidden="true" />
+                <span className="min-w-0 break-words">{name}</span>
+              </h2>
+              <span className={'rounded-full px-3 py-1 text-xs font-semibold tabular-nums ' + (free ? 'bg-emerald-50 text-emerald-800' : 'bg-surface-2 text-text-sub')}>
+                {free ? t('空闲') + ' · ' + free : t(full ? '已满' : '暂无可选箱格')}
+              </span>
+            </div>
+            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {boxes.map(box => <li className={'flex min-w-0 flex-col gap-2 rounded-md border px-3 py-4 ' + boxStyles[box.state].tile} key={box.id}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <span className="font-mono text-xl leading-none font-semibold tabular-nums">{box.lockNo}</span>
+                  <span className={'text-[13px] font-semibold ' + boxStyles[box.state].label}>{t(boxLabel[box.state])}</span>
+                </div>
+                {box.state === 'available' && selectedData.canStore && !own &&
+                  <button type="button" className="mt-auto min-h-11 w-full rounded-md border border-border bg-surface px-1 py-2 text-[13px] font-semibold disabled:opacity-50" disabled={busy}
+                    aria-label={t('选择并开柜') + ' ' + box.cabinet + ' ' + box.lockNo}
+                    onClick={() => void open(box, 'deposit')}>{t('选择并开柜')}</button>}
+              </li>)}
+            </ul>
+          </div>
+        })}
       </section>}
     </div>
-  </>
+  </div>
 }
