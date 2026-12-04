@@ -206,7 +206,15 @@ function Stocktake({ staff, logout }: { staff: Staff; logout: () => void }) {
     })
     const ready = scanner.start(
       { facingMode: 'environment' },
-      { fps: 10 },
+      {
+        fps: 8,
+        qrbox: (width, height) => ({ width: width - 24, height: Math.round(height * 0.55) }),
+        videoConstraints: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
+        },
+      },
       (code) => {
         if (disposed || (code === last && Date.now() - at < 1800)) return
         last = code
@@ -360,10 +368,17 @@ function Stocktake({ staff, logout }: { staff: Staff; logout: () => void }) {
               {dealer.risk_date} {dealer.risk_source}
             </aside>
           )}
-          <div id="stock-camera" />
           <button type="button" onClick={() => scanning(!scan)}>
             {scan ? '结束连扫' : '打开相机连扫'}
           </button>
+          <div className="warehouse-camera">
+            {scan && (
+              <p role="status">
+                {note || '将完整二维码或条码放在取景框内'} · 已读 {d.codes.length} 个标签
+              </p>
+            )}
+            <div id="stock-camera" />
+          </div>
           <label>
             SN / 扫码头
             <input
@@ -396,7 +411,7 @@ function Stocktake({ staff, logout }: { staff: Staff; logout: () => void }) {
           {busy ? '处理中…' : d.pending ? '重试并核对原单' : checked ? '确认整单过账' : '校验扫码清单'}
         </button>
       </form>
-      <p role="status">{note}</p>
+      {!scan && <p role="status">{note}</p>}
     </>
   )
 }

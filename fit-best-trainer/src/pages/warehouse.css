@@ -35,6 +35,25 @@
   border-inline-start: 4px solid #c88d34;
   padding: 0.7rem;
 }
+.warehouse-camera {
+  min-width: 0;
+  overflow: hidden;
+}
+.warehouse-camera p {
+  margin: 0 0 0.5rem;
+}
+@supports (zoom: 0.25) {
+  /* html5-qrcode sizes its decoding canvas from this element's layout width. */
+  #stock-camera {
+    width: 100%;
+    zoom: 0.5;
+  }
+  @media (max-width: 480px) {
+    #stock-camera {
+      zoom: 0.25;
+    }
+  }
+}
 .warehouse-page li {
   overflow-wrap: anywhere;
   margin: 0.5rem 0;
