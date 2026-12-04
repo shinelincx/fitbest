@@ -15,3 +15,7 @@
 
 - 用户确认按修订目录开发，按设计规范优化界面，完成后推送和部署。当前实现证据见统一菜单、浏览器回归和 V38 迁移。 [菜单配置](../../../fit-best-admin/src/router/menu.ts) · [浏览器回归](../../../fit-best-admin/tests/maintenance.spec.ts) · [V38](../../../fitbest-server/src/main/resources/db/migration/V38__independent_asset_model_specification.sql)
 - 保留 Fitbest 红色主题、暗色侧栏、顶栏唯一页标题与横向筛选。媒体控件沿用加号、右侧缩略图、点击预览和右上角删除规则。 [媒体选择](../../../fit-best-admin/src/components/AdminFilePicker.tsx) · [Ant Design 导航](https://ant.design/docs/spec/navigation-cn/) · [Ant Design 上传](https://ant.design/components/upload-cn/)
+
+## 2026-12-04 · 运营后台菜单改版最终验收
+
+- 本地 Firefox 31 项通过。真实 PostgreSQL 验证迁移 V38 和各页局部写入，服务端复跑 134 项通过、7 项按环境条件跳过。本地全量初跑使用了错误 Redis 地址且数据库与 JVM 时钟暂有偏差，调整连接后复跑通过。资产本地 HTTP 服务停止后，浏览器可通过 Service Worker 缓存直达离线同步页。 [正式发布](https://github.com/shinelincx/fitbest/actions/runs/47305613809) · [[raw/S06-构建与部署#2026-12-04 · 运营后台菜单改版生产发布]]
