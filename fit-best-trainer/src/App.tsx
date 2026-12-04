@@ -16,6 +16,7 @@ import Security from './pages/profile/Security'
 import Notifications from './pages/profile/Notifications'
 import MessageCenter from './pages/profile/MessageCenter'
 import Settings, { FeedbackSettings, LanguageSettings, TrainingPreferences } from './pages/profile/Settings'
+import Warehouse from './pages/Warehouse'
 import Install from './pages/profile/Install'
 import Identities from './pages/profile/Identities'
 import DoorAccess from './pages/profile/DoorAccess'
@@ -72,6 +73,7 @@ export default function App() {
               element={<AccountPage requireLogin><Security /></AccountPage>}
             />
             <Route path="/profile/settings" element={<Settings />} />
+            <Route path="/staff/warehouse" element={<Warehouse />} />
             <Route path="/profile/settings/feedback" element={<FeedbackSettings />} />
             <Route path="/profile/settings/training" element={<TrainingPreferences />} />
             <Route path="/profile/settings/language" element={<LanguageSettings />} />

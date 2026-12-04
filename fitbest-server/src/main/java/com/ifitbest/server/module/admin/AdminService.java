@@ -881,7 +881,12 @@ public class AdminService {
     @Transactional
     public Map<String, Object> updateMachine(JwtCodec.AdminPayload admin, UUID id, UUID inputGymId,
                                              MachineStatus status, String firmware) {
-        Machine machine = lookupMachineInScope(admin, id);
+        Machine machine = machines.findForUpdate(id).filter(row -> inMachineScope(admin,row))
+            .orElseThrow(() -> BizException.notFound("器械不存在"));
+        if (machines.managedAsset(id) && ((inputGymId != null && !inputGymId.equals(machine.getGymId()))
+                || (status != null && status != machine.getStatus()))) {
+            throw BizException.conflict("请在器械资产作业中办理交接或启停");
+        }
 
         if (inputGymId != null && (isSuper(admin) || "org_admin".equals(admin.role()))) {
             Gym gym = gyms.findById(inputGymId).orElse(null);

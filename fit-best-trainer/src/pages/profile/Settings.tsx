@@ -64,6 +64,7 @@ export default function Settings() {
         <Row to="/profile/settings/training" icon={<Volume2 size={16} />} label={t('训练偏好')} desc={`${t('提示音')} · ${t('震动反馈')}`} />
         <Row to="/profile/settings/language" icon={<Languages size={16} />} label={t('语言')} desc={t(currentLangLabel())} />
         <Row to="/profile/data" icon={<Database size={16} />} label={t('数据管理')} desc={t('导出备份 · 导入记录 · 清空')} />
+        <Row to="/staff/warehouse" icon={<Database size={16}/>} label="仓储作业" desc="员工登录 · 批量扫码入出库" />
         {!isNative && <Row to="/profile/install" icon={<Download size={16} />} label={t('安装 Fitbest')} desc={installed ? t('已安装') : t('添加到主屏幕或应用列表')} />}
         <Row to="/profile/settings/feedback" icon={<MessageSquare size={16} />} label={t('意见反馈')} desc={t('报告问题或提出建议')} />
         <Row to="/profile/about" icon={<Info size={16} />} label={t('关于 FITBEST')}

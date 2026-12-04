@@ -1,0 +1,44 @@
+.warehouse-page {
+  max-width: 38rem;
+  margin: auto;
+  padding: 0 1rem 5rem;
+  color: var(--color-text, #233c41);
+}
+.warehouse-page form,
+.warehouse-page fieldset,
+.warehouse-page label {
+  display: grid;
+  gap: 0.55rem;
+}
+.warehouse-page form,
+.warehouse-page fieldset {
+  gap: 0.9rem;
+  min-width: 0;
+}
+.warehouse-page input,
+.warehouse-page select,
+.warehouse-page button {
+  border: 1px solid #92a6aa;
+  background: white;
+  color: #153b46;
+  border-radius: 0.5rem;
+  padding: 0.6rem;
+  font: inherit;
+}
+.warehouse-page button {
+  cursor: pointer;
+}
+.warehouse-page button:disabled {
+  opacity: 0.55;
+}
+.warehouse-page aside {
+  border-inline-start: 4px solid #c88d34;
+  padding: 0.7rem;
+}
+.warehouse-page li {
+  overflow-wrap: anywhere;
+  margin: 0.5rem 0;
+}
+.warehouse-page li strong {
+  color: #9a3a20;
+}

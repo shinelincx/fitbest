@@ -42,6 +42,7 @@ const menuItems = [
   { key: '/sessions', icon: <AppstoreOutlined aria-hidden="true" />, label: '训练记录' },
   { key: '/body-measurements', icon: <HeartOutlined aria-hidden="true" />, label: '体测记录' },
   { key: '/machines', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械' },
+  { key: '/equipment-assets', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械资产' },
   { key: '/machine-models', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械型号' },
   { key: '/gyms', icon: <ShopOutlined aria-hidden="true" />, label: '门店' },
   { key: '/store-reservations', icon: <CalendarOutlined aria-hidden="true" />, label: '门店预约' },
