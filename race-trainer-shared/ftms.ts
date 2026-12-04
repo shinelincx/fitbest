@@ -2,6 +2,8 @@ export type DeviceType = 'treadmill' | 'rower' | 'ski' | 'bike' | 'sled' | 'rep'
 
 export interface DeviceMetrics {
   speed?: number // km/h (or m/s for rower/ski)
+  incline?: number
+  resistance?: number
   distance?: number // meters (or reps for rep device)
   power?: number // watts
   cadence?: number // spm or rpm
@@ -60,9 +62,9 @@ export async function startFtms(control: ControlPoint, reset: boolean) {
   await command(control, CP_START)
 }
 
-export function adjustFtms(control: ControlPoint, incline: boolean, value: number) {
-  const raw = Math.round(value * 10)
-  return command(control, incline ? 0x03 : 0x04, raw & 255, (raw >> 8) & 255)
+export function adjustFtms(control: ControlPoint, field: 'speed' | 'incline' | 'resistance', value: number) {
+  const raw = Math.round(value * (field === 'speed' ? 100 : 10))
+  return command(control, { speed: 0x02, incline: 0x03, resistance: 0x04 }[field], raw & 255, (raw >> 8) & 255)
 }
 
 export async function stopFtms(control: ControlPoint, pause = false) {

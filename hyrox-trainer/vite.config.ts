@@ -19,7 +19,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     fs: {
-      allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../race-trainer-shared', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/platform/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/api/machineNavigationRules.ts', import.meta.url))],
+      allow: [fileURLToPath(new URL('../fit-best-trainer/src/components/TrainingStepButton.tsx', import.meta.url)), searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../race-trainer-shared', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/platform/ble', import.meta.url)), fileURLToPath(new URL('../fit-best-trainer/src/api/machineNavigationRules.ts', import.meta.url))],
     },
   },
   plugins: [

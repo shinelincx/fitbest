@@ -1,9 +1,10 @@
+import type { ControlField } from './DeviceContext'
 import { ThinkFitConsole } from '../../../fit-best-trainer/src/ble/thinkfit'
 import { parsePrivateTreadmillLimits, privateTreadmillSetTargets, TREADMILL_SPEED_RANGE_REQUEST, TREADMILL_INCLINE_RANGE_REQUEST, type TreadmillLimits, type TreadmillRange, parsePrivateTreadmillData, privateTreadmillControl, selectPrivateTreadmillCharacteristics, TREADMILL_TELEMETRY_REQUEST } from '../../../fit-best-trainer/src/ble/privateTreadmill'
 import { CARDIO_LIMIT_REQUEST, privateCardioResistance, CARDIO_STATUS_REQUEST, CARDIO_DATA_REQUEST, parsePrivateCardioPacket, privateCardioControl } from '../../../fit-best-trainer/src/ble/privateCardio'
 import type { DeviceMetrics } from '../../../race-trainer-shared/ftms'
 
-export async function connectPrivate(server: BluetoothRemoteGATTServer, treadmill: boolean, receive: (metrics: DeviceMetrics) => void, range?: (value: TreadmillRange) => void) {
+export async function connectPrivate(server: BluetoothRemoteGATTServer, treadmill: boolean, receive: (metrics: DeviceMetrics) => void, range?: (field: ControlField, value: TreadmillRange) => void) {
   const service = await server.getPrimaryService(0xfff0)
   const chars = await service.getCharacteristics()
   const pair = selectPrivateTreadmillCharacteristics(chars)
@@ -12,6 +13,7 @@ export async function connectPrivate(server: BluetoothRemoteGATTServer, treadmil
   if (!rx || !tx) throw new Error('器械缺少私有协议读写通道')
   const limits: TreadmillLimits = {}
   let speed: number | undefined
+  let incline: number | undefined
   let speedReportedAt = 0
   let resistanceMax = 0
   let confirm = () => {}
@@ -30,12 +32,16 @@ export async function connectPrivate(server: BluetoothRemoteGATTServer, treadmil
           Object.assign(limits, parsePrivateTreadmillLimits(bytes))
           if (metrics?.speed !== undefined) {
             speed = metrics.speed
+            incline = metrics.incline
             speedReportedAt = bytes[2] === 0x03 ? Date.now() : 0
           }
-          if (limits.incline && limits.speed && bytes[1] === 0x50) range?.({ ...limits.incline, step: 1 })
+          if (limits.incline && limits.speed && bytes[1] === 0x50) {
+            range?.('speed', { ...limits.speed, step: 0.1 })
+            range?.('incline', { ...limits.incline, step: 1 })
+          }
         } else if (packet?.maxResistance && resistanceMax !== packet.maxResistance) {
           resistanceMax = packet.maxResistance
-          range?.({ min: 0, max: resistanceMax, step: 1 })
+          range?.('resistance', { min: 0, max: resistanceMax, step: 1 })
         }
         if (packet) confirm()
         if (metrics) receive(metrics)
@@ -84,10 +90,10 @@ export async function connectPrivate(server: BluetoothRemoteGATTServer, treadmil
     finally { pending = false }
   }, 250)
   return {
-    adjust(value: number) {
+    adjust(field: ControlField, value: number) {
       if (!treadmill) return client.send(privateCardioResistance(value))
-      if (Date.now() - speedReportedAt > 2000 || speed === undefined || !limits.speed || speed < limits.speed.min || speed > limits.speed.max) throw new Error('请等待跑步机上报当前运行速度')
-      return client.send(privateTreadmillSetTargets(speed, value))
+      if (Date.now() - speedReportedAt > 2000 || speed === undefined || incline === undefined || !limits.incline || incline < limits.incline.min || incline > limits.incline.max || !limits.speed || speed < limits.speed.min || speed > limits.speed.max) throw new Error('请等待跑步机上报当前运行速度')
+      return client.send(privateTreadmillSetTargets(field === 'speed' ? value : speed, field === 'incline' ? value : incline!))
     },
     control(action: 'start' | 'resume' | 'stop' | 'pause') {
       return client.send(treadmill ? privateTreadmillControl(action) : privateCardioControl(action))

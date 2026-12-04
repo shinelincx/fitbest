@@ -1,3 +1,4 @@
+import { parseTreadmillData, parseIndoorBikeData, parseRowerData } from '../../../fit-best-trainer/src/ble/ftms'
 import { parseFtmsTreadmillRange } from '../../../fit-best-trainer/src/ble/ftmsControl'
 import type { TreadmillRange } from '../../../fit-best-trainer/src/ble/privateTreadmill'
 import { connectPrivate } from './privateBle'
@@ -12,13 +13,15 @@ export type { DeviceMetrics, DeviceType } from '../../../race-trainer-shared/ftm
 
 export type ConnectStatus = 'idle' | 'connecting' | 'connected' | 'failed'
 
+export type ControlField = 'speed' | 'incline' | 'resistance'
+
 export interface DeviceState {
   type: DeviceType
   name: string
   status: ConnectStatus
   connected: boolean
   metrics: DeviceMetrics
-  range?: TreadmillRange
+  ranges: Partial<Record<ControlField, TreadmillRange>>
   choosing?: boolean
   running: boolean
   error?: string
@@ -37,7 +40,7 @@ const names: Record<DeviceType, string> = {
 const types = Object.keys(names) as DeviceType[]
 
 function idle(type: DeviceType): DeviceState {
-  return { type, name: names[type], status: 'idle', connected: false, metrics: {}, running: false }
+  return { type, name: names[type], status: 'idle', connected: false, metrics: {}, ranges: {}, running: false }
 }
 
 interface Connection {
@@ -59,7 +62,7 @@ interface DeviceContextValue {
   disconnectDevice: (type: DeviceType) => void
   startDevice: (type: DeviceType, reset?: boolean) => Promise<boolean>
   stopDevice: (type: DeviceType, pause?: boolean) => Promise<boolean>
-  adjust: (type: DeviceType, value: number) => Promise<void>
+  adjust: (type: DeviceType, field: ControlField, value: number) => Promise<void>
   resetAllDevices: () => void
 }
 
@@ -163,8 +166,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         releaseData?.()
         connection.privateBle?.dispose()
       }
-      const reportRange = (range: TreadmillRange) => {
-        if (connections.current[type] === connection && cardio && (type === 'treadmill' || !isResistanceDisabled(rules.current, device.name ?? ''))) update(type, { range })
+      const reportRange = (field: ControlField, range: TreadmillRange) => {
+        if (connections.current[type] !== connection || !cardio) return
+        if (field === 'resistance' && isResistanceDisabled(rules.current, device.name ?? '')) return
+        setDevices(prev => ({ ...prev, [type]: { ...prev[type], ranges: { ...prev[type].ranges, [field]: range } } }))
       }
       async function standard() {
         const service = await server.getPrimaryService(serviceId)
@@ -173,8 +178,8 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         const notify = () => {
           if (!characteristic.value) return
           try {
-            const metrics = measurement.parse(characteristic.value)
-            if (measurement.uuid === 0x2ad1 && metrics.speed !== undefined) metrics.speed = Math.round(metrics.speed * 36) / 10
+            const parse = cardio ? ({ 0x2acd: parseTreadmillData, 0x2ad2: parseIndoorBikeData, 0x2ad1: parseRowerData } as const)[measurement.uuid as 0x2acd | 0x2ad2 | 0x2ad1] : undefined
+            const metrics = parse ? parse(characteristic.value) : measurement.parse(characteristic.value)
             receive(metrics)
           }
           catch (error) { if (!(error instanceof RangeError)) console.warn('读取器械数据失败', error) }
@@ -187,11 +192,15 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
             await control.startNotifications()
             connection.control = control
             if (cardio) {
-              const field = type === 'treadmill' ? 'incline' : 'resistance'
-              const characteristic = await service.getCharacteristic(field === 'incline' ? 0x2ad5 : 0x2ad6)
-              const raw = await characteristic.readValue()
-              const range = parseFtmsTreadmillRange(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength), field)
-              if (range) reportRange(range)
+              const fields: ControlField[] = type === 'treadmill' ? ['speed', 'incline'] : ['resistance']
+              for (const field of fields) {
+                try {
+                  const characteristic = await service.getCharacteristic({ speed: 0x2ad4, incline: 0x2ad5, resistance: 0x2ad6 }[field])
+                  const raw = await characteristic.readValue()
+                  const range = parseFtmsTreadmillRange(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength), field)
+                  if (range) reportRange(field, range)
+                } catch { /* Each range is optional. */ }
+              }
             }
           } catch { /* Some machines only broadcast measurements. */ }
         }
@@ -280,14 +289,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     return job
   }, [update])
 
-  async function adjust(type: DeviceType, value: number) {
+  async function adjust(type: DeviceType, field: ControlField, value: number) {
     const link = connections.current[type]
-    const range = devices[type].range
+    const range = devices[type].ranges[field]
     if (!link?.server?.connected || !link.collect || link.stopping || !range) throw new Error('请在器械训练中调节')
     const steps = (value - range.min) / (range.step || 1)
     if (!Number.isFinite(value) || value < range.min || value > range.max || Math.abs(steps - Math.round(steps)) > 0.00001) throw new Error('请输入范围内的有效档位')
-    if (link.privateBle) await link.privateBle.adjust(value)
-    else if (link.control) await adjustFtms(link.control, type === 'treadmill', value)
+    if (link.privateBle) await link.privateBle.adjust(field, value)
+    else if (link.control) await adjustFtms(link.control, field, value)
     else throw new Error('当前器械不支持远程调节')
   }
 
