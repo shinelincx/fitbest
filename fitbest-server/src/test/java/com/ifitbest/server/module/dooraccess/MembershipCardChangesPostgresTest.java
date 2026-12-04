@@ -10,6 +10,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import com.ifitbest.server.common.auth.JwtCodec;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,9 @@ import org.springframework.test.context.DynamicPropertySource;
 @EnabledIfEnvironmentVariable(named = "FITBEST_SYNC_PG_URL", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "FITBEST_FEEDBACK_REDIS_URL", matches = ".+")
 class MembershipCardChangesPostgresTest {
+    private final UUID org = UUID.randomUUID();
+    private final UUID gym = UUID.randomUUID();
+    private final UUID user = UUID.randomUUID();
     @Autowired JdbcTemplate db;
     @Autowired JwtCodec jwt;
     @Autowired TestRestTemplate http;
@@ -40,7 +44,7 @@ class MembershipCardChangesPostgresTest {
 
     @Test
     void permissionsIdempotencyWholeCardTransferAndRefund() {
-        UUID org = UUID.randomUUID(), gym = UUID.randomUUID(), original = UUID.randomUUID(), target = UUID.randomUUID();
+        UUID original = UUID.randomUUID(), target = UUID.randomUUID();
         UUID product = UUID.randomUUID(), card = UUID.randomUUID(), other = UUID.randomUUID();
         var end = LocalDate.now().plusMonths(1);
         db.update("INSERT INTO orgs(id,name,code) VALUES (?,'卡务验收',?)", org, org.toString());
@@ -65,7 +69,7 @@ class MembershipCardChangesPostgresTest {
             """, UUID.randomUUID(),card,original,gym,benefit,UUID.randomUUID());
         String clerk = admin(org,gym,"gym_admin"), manager = admin(org,null,"org_admin");
         String base = "/api/v1/admin/membership/gyms/" + gym, open = base + "/cards/" + card + "/changes";
-        UUID user = UUID.randomUUID(), device = UUID.randomUUID(), visits = UUID.randomUUID();
+        UUID device = UUID.randomUUID(), visits = UUID.randomUUID();
         db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'王怡',now())",user);
         db.update("UPDATE door_member_profiles SET user_id=? WHERE id=?",user,original);
         db.update("INSERT INTO door_access_devices(id,gym_id,org_id,auth_team_no,serial,name) VALUES (?,?,?,'team',?,'入口')",
@@ -122,6 +126,26 @@ class MembershipCardChangesPostgresTest {
         post(req+"/refund",clerk,Map.of("actualAmount",40,"receipt","other"),409);
         assertThat(db.queryForObject("SELECT actual_amount FROM membership_card_changes WHERE id=?",Integer.class,refund)).isEqualTo(50);
         assertThat(db.queryForObject("SELECT state FROM membership_cards WHERE id=?",String.class,card)).isEqualTo("refunded");
+    }
+
+    @AfterEach
+    void removeTestData() {
+        db.update("DELETE FROM door_access_grants WHERE gym_id=?", gym);
+        db.update("DELETE FROM store_reservations WHERE gym_id=?", gym);
+        db.update("DELETE FROM audit_logs WHERE org_id=?", org);
+        db.update("DELETE FROM notifications WHERE user_id=?", user);
+        db.update("DELETE FROM membership_card_changes WHERE card_id IN (SELECT id FROM membership_cards WHERE gym_id=?)", gym);
+        db.update("DELETE FROM membership_expiry_reminders WHERE card_id IN (SELECT id FROM membership_cards WHERE gym_id=?)", gym);
+        db.update("DELETE FROM membership_entries WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_benefits WHERE card_id IN (SELECT id FROM membership_cards WHERE gym_id=?)", gym);
+        db.update("DELETE FROM membership_cards WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_products WHERE org_id=?", org);
+        db.update("DELETE FROM door_member_profiles WHERE org_id=?", org);
+        db.update("DELETE FROM door_access_devices WHERE gym_id=?", gym);
+        db.update("DELETE FROM admin_users WHERE org_id=?", org);
+        db.update("DELETE FROM users WHERE id=?", user);
+        db.update("DELETE FROM gyms WHERE id=?", gym);
+        db.update("DELETE FROM orgs WHERE id=?", org);
     }
 
     private UUID booking(UUID user, UUID gym, UUID device, UUID card, UUID member, UUID benefit, OffsetDateTime start) {
