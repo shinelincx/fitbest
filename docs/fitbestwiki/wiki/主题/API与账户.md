@@ -204,6 +204,18 @@ Java Controller 使用 `/api/v1`，分享落地页由 `/s/{code}` 提供。发�
 - `PUT /me/identities/phone` 更换手机号，保留原账号和所属训练数据。找回流程在短信或邮箱登录请求传 `existingOnly: true`，验证码正确且联系方式已绑定账号时才登录。`PUT /me/password/recovery` 验证已有渠道并重设密码，撤销旧刷新会话。此前签发的访问令牌依自身有效期到期，当前浏览器会立即退出并要求重新登录。[[wiki/主题/用户端三模块评审与优化#实施后的业务口径]]
 - 注销后账号停用，访问凭证与刷新凭证失效。云端训练记录保留，账号无法继续读取。本机记录、备份和分享按原存储位置处理。会话自然失效时保留本机记录归属和待同步队列，重新登录后按账号补传。[[wiki/主题/用户端三模块评审与优化#实施记录]]
 
+### 注销后手机号重新注册
+
+**2026-12-03 · 已确认实施范围。** 用户反馈注销后原手机号无法重新注册，并确认重新注册的账号从零开始，旧账号历史沿用现有规则隔离。原有注销停用旧账号并撤销会话，手机号仍关联旧账号并受唯一索引约束。在注销事务中释放手机号，并用迁移释放此前已经注销的账号所占的手机号。沿用同一套验证码注册流程生成全新账号 ID。训练、体测等记录继续按账号 ID 隔离。 [注销实现基线](https://github.com/shinelincx/fitbest/blob/4f33a5f946f1f477a839b012d62e906c7aa3bd15/fitbest-server/src/main/java/com/ifitbest/server/module/user/UsersService.java) · [[raw/S08-Fitbest 用户端功能测试依据#2026-12-03 · 注销后手机号重新注册需求]]
+
+**验收计划。** 覆盖密码注册和验证码首次注册、原会话失效、新账号初始档案和记录、活跃账号手机号仍唯一，以及从既有数据库升级后已注销手机号可重新注册。
+
+**实现。** `DELETE /api/v1/me` 在原有身份验证成功后，同一事务内停用账号、撤销会话并解除手机身份绑定。Flyway V36 释放此前状态为 `deleted` 的账号占用的手机号。保留活跃账号的手机号和账号数据归属。新用户按正常短信验证码流程注册并获得新 ID，旧训练记录继续归属原账号。 [注销服务](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/user/UsersService.java) · [V36 迁移](../../../../fitbest-server/src/main/resources/db/migration/V36__release_deleted_account_phone_identities.sql)
+
+**本地验收通过。** PostgreSQL 16 和 Redis 7 上，短信和密码注册修复前均返回 401，修复后均返回全新账号 ID。新账号的身高和出生年为空，训练目标为默认值，训练列表为空。原账号 access token 和 refresh token 均被拒绝，旧训练仍归原账号。V35 升级至 V36 后，已注销账号的手机号释放，原邮箱、活跃账号的手机号及训练记录仍可在数据库核对。首次复验中的测试重复发码触发限频，调整用例后 `mvn -B -q verify` 通过 127 项，7 项按配套环境条件跳过。当前为本地实施结果，待发布。 [注册与数据隔离测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/TrainingSyncPostgresTest.java) · [V35 升级测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/config/FlywayBaselinePostgresTest.java)
+
+**2026-12-03 · 已授权生产发布。** 用户要求推送并部署手机号重新注册修复。发布前远端 `main` 为 `4f33a5f9`，V36 与主线迁移编号相容。公网健康为 `UP`，既有短信登录、密码注册和账号注销路由均存在。沿用主线 CI/CD，同一分支的前序器械资产部署完成后由流水线继续处理本次发布。发布后核对生产版本、迁移和接口可用性。 [前序主线流水线](https://github.com/shinelincx/fitbest/actions/runs/47281887102) · [[wiki/主题/构建发布与部署#CI 与发布]]
+
 ## 安卓 WebView 登录 H5 草案
 
 2026-11-30 提出先交付自有 HTTPS 登录 H5，再由安卓应用嵌入，样式后续调整。安全评估建议首版仅接自有账号入口，WebView 只加载明确允许的 HTTPS 来源，正常校验证书，禁用通用原生桥接。登录仅服务 H5 时，会话由服务端通过 Secure、HttpOnly Cookie 管理并配套 CSRF 防护。当前 Web 代码使用令牌与本地存储，需要单独核对新入口的会话方案。若宿主也需要登录态，待确认后设计一次性短时授权码交换。第三方 OAuth 使用系统浏览器或 Custom Tabs。草案尚未实现，待确认登录态是否需要回到原生及发布域名。[Android WebView 安全指引](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges) · [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html)

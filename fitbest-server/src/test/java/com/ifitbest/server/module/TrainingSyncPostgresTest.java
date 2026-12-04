@@ -139,6 +139,69 @@ class TrainingSyncPostgresTest {
         assertThat(jdbc.queryForObject("select status from users where id = ?", String.class, userId)).isEqualTo("deleted");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deletedAccountPhoneCanRegisterAgainWithAnEmptyProfileAndTrainingHistory(boolean withPassword) {
+        String phone = "135" + String.format("%08d", Math.floorMod(userId.hashCode(), 100_000_000));
+        jdbc.update("""
+            insert into user_identities (id, user_id, type, identifier, verified_at)
+            values (?, ?, 'phone', ?, now())
+            """, UUID.randomUUID(), userId, phone);
+        jdbc.update("update users set birth_year = 1995, height_cm = 170 where id = ?", userId);
+        jdbc.update("insert into user_goals (user_id, weekly_sessions, updated_at) values (?, 5, now())", userId);
+        jdbc.update("""
+            insert into sessions (id, user_id, machine_type, started_at)
+            values (?, ?, 'treadmill', now())
+            """, UUID.randomUUID(), userId);
+        String historyPath = "/api/v1/sessions?range=all";
+        assertThat((List<?>) exchange(historyPath, HttpMethod.GET, null).getBody().get("items")).hasSize(1);
+
+        var oldSession = tokenService.issue(userId, "test", "127.0.0.1");
+        token = oldSession.accessToken();
+        String deletionProof;
+        if (withPassword) {
+            jdbc.update("insert into user_credentials (user_id, password_hash, updated_at) values (?, ?, now())",
+                userId, new BCryptPasswordEncoder().encode("old-test-password"));
+            deletionProof = "{\"password\":\"old-test-password\"}";
+        } else {
+            String proof = codes.issue(RedisCodeService.Channel.sms, RedisCodeService.Scene.security, phone);
+            deletionProof = """
+                {"verification":{"channel":"phone","code":"%s"}}
+                """.formatted(proof);
+        }
+        assertThat(exchange("/api/v1/me", HttpMethod.DELETE, deletionProof).getStatusCode().value()).isEqualTo(200);
+        assertThat(exchange(historyPath, HttpMethod.GET, null).getStatusCode().value()).isEqualTo(401);
+        assertThat(http.postForEntity("/api/v1/auth/refresh", Map.of("refreshToken", oldSession.refreshToken()), Map.class)
+            .getStatusCode().value()).isEqualTo(401);
+
+        String code = codes.issue(RedisCodeService.Channel.sms, RedisCodeService.Scene.login, phone);
+        var registration = withPassword
+            ? http.postForEntity("/api/v1/auth/password/register",
+                Map.of("phone", phone, "code", code, "password", "new-test-password"), Map.class)
+            : http.postForEntity("/api/v1/auth/sms/login", Map.of("phone", phone, "code", code), Map.class);
+        assertThat(registration.getStatusCode().value()).as("registration result: %s", registration.getStatusCode().isError()
+            ? registration.getBody() : registration.getStatusCode()).isEqualTo(200);
+
+        Map<?, ?> account = (Map<?, ?>) registration.getBody().get("user");
+        UUID newId = UUID.fromString((String) account.get("id"));
+        try {
+            assertThat(newId).isNotEqualTo(userId);
+            assertThat(account.get("heightCm")).isNull();
+            assertThat(account.get("birthYear")).isNull();
+            assertThat(account.get("goals")).isEqualTo(Map.of("weeklySessions", 0, "weeklyMinutes", 0));
+            assertThat(account.get("hasPassword")).isEqualTo(withPassword);
+            token = (String) registration.getBody().get("accessToken");
+            var history = exchange(historyPath, HttpMethod.GET, null);
+            assertThat(history.getStatusCode().value()).isEqualTo(200);
+            assertThat(history.getBody().get("items")).isEqualTo(List.of());
+            assertThat(jdbc.queryForObject("select count(*) from sessions where user_id = ?", Integer.class, userId)).isOne();
+            assertThat(jdbc.queryForObject("select user_id from user_identities where type = 'phone' and identifier = ?",
+                UUID.class, phone)).isEqualTo(newId);
+        } finally {
+            if (!newId.equals(userId)) jdbc.update("delete from users where id = ?", newId);
+        }
+    }
+
     @Test
     void bindingNeedsBothCodesAndARejectedCodeDoesNotConsumeTheOther() {
         String email = seedVerifiedEmail();

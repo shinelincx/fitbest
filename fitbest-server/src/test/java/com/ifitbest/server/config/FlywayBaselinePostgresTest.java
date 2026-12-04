@@ -227,6 +227,54 @@ class FlywayBaselinePostgresTest {
         }
     }
 
+    @Test
+    void releasesOnlyPreviouslyDeletedAccountsPhoneIdentities() throws Exception {
+        String schema = testSchema();
+        try {
+            prepareLegacy(schema, "35");
+            try (var connection = DriverManager.getConnection(url, user, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("set search_path to " + schema);
+                statement.executeUpdate("""
+                    insert into users(id, nickname, status, updated_at)
+                    values ('10000000-0000-0000-0000-000000000001', '已注销用户', 'deleted', now()),
+                           ('10000000-0000-0000-0000-000000000002', '有效用户', 'active', now())
+                    """);
+                statement.executeUpdate("""
+                    insert into user_identities(id, user_id, type, identifier)
+                    values ('20000000-0000-0000-0000-000000000001',
+                            '10000000-0000-0000-0000-000000000001', 'phone', '13500000001'),
+                           ('20000000-0000-0000-0000-000000000002',
+                            '10000000-0000-0000-0000-000000000001', 'email', 'deleted@example.test'),
+                           ('20000000-0000-0000-0000-000000000003',
+                            '10000000-0000-0000-0000-000000000002', 'phone', '13500000002')
+                    """);
+                statement.executeUpdate("""
+                    insert into sessions(id, user_id, machine_type, started_at)
+                    values ('30000000-0000-0000-0000-000000000001',
+                            '10000000-0000-0000-0000-000000000001', 'treadmill', now())
+                    """);
+                prepareLegacy(schema, "36");
+                try (var rows = statement.executeQuery("select identifier from user_identities order by identifier")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("13500000002");
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("deleted@example.test");
+                    assertThat(rows.next()).isFalse();
+                }
+                try (var rows = statement.executeQuery("""
+                    select status from users u join sessions s on s.user_id = u.id
+                    where s.id = '30000000-0000-0000-0000-000000000001'
+                    """)) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("deleted");
+                }
+            }
+        } finally {
+            dropFixture(schema);
+        }
+    }
+
     private void prepareLegacy(String schema, String version) {
         Flyway.configure().dataSource(url, user, password).defaultSchema(schema)
             .table("fixture_migrations").target(version).load().migrate();

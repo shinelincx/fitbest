@@ -353,6 +353,7 @@ public class UsersService {
         users.save(user);
         doorAccess.accountDeleted(userId);
         tokens.revokeAll(userId);
+        identities.deleteByUserIdAndType(userId, IdentityType.phone);
         return Map.of("ok", true);
     }
 
