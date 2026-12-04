@@ -446,6 +446,14 @@ class AssetLifecyclePostgresTest {
                                 String.class,
                                 job))
                 .isEqualTo(replacement);
+        var forward = (List<?>) ops.detail(store, sn).get("exchanges");
+        var reverse = (List<?>) ops.detail(store, replacement).get("exchanges");
+        assertThat(forward).hasSize(1);
+        assertThat(reverse).hasSize(1);
+        assertThat(((JsonNode) forward.get(0)).path("related_sn").asText()).isEqualTo(replacement);
+        assertThat(((JsonNode) reverse.get(0)).path("related_sn").asText()).isEqualTo(sn);
+        assertThat(((JsonNode) reverse.get(0)).path("original").asBoolean()).isFalse();
+        assertThatThrownBy(() -> ops.detail(other, replacement)).isInstanceOf(BizException.class);
     }
 
     @Test

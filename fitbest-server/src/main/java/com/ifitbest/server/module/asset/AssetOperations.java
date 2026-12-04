@@ -294,6 +294,20 @@ w.name AS warehouse_name, """
                         "SELECT mv.*,p.name,p.sku FROM asset_part_moves mv JOIN asset_parts p ON"
                                 + " p.id=mv.part_id JOIN asset_work w ON w.id=mv.work_id WHERE"
                                 + " w.machine_id=:machine ORDER BY mv.id DESC",
+                        p),
+                "exchanges",
+                db.rows(
+                        """
+                        SELECT w.id,w.closed_date,m.serial_no AS related_sn,w.machine_id=:machine AS original
+                        FROM asset_work w
+                        JOIN asset_units u ON u.machine_id=CASE WHEN w.machine_id=:machine
+                          THEN w.replacement_id ELSE w.machine_id END
+                        JOIN machines m ON m.id=u.machine_id
+                        WHERE w.kind='return' AND w.status='closed' AND w.replacement_id IS NOT NULL
+                          AND :machine IN (w.machine_id,w.replacement_id) AND
+                        """
+                                + VISIBLE
+                                + " ORDER BY w.closed_date DESC,w.id",
                         p));
     }
 }

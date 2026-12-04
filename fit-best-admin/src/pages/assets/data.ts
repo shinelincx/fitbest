@@ -108,6 +108,7 @@ export interface Detail {
   work: Row[]
   events: Row[]
   parts: Row[]
+  exchanges?: { id: string; closed_date: string; related_sn: string; original: boolean }[]
 }
 export const api = {
   context: () => http.get<Catalog>('/admin/assets/context'),

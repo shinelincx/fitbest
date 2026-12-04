@@ -499,6 +499,12 @@ export default function Assets() {
               </div>
             ))}
           </dl>
+          {d.exchanges?.map((exchange) => (
+            <p key={exchange.id}>
+              {exchange.closed_date} · {exchange.original ? '替换器械' : '原交付器械'}{' '}
+              <button onClick={() => void lookup(exchange.related_sn)}>{exchange.related_sn}</button>
+            </p>
+          ))}
           <div className="asset-tools">
             {(stageActions[d.unit.stage] || [])
               .filter((a) =>

@@ -154,3 +154,39 @@ test('技师预取后可离线扫码填写必填项，复网后上传一次', as
   await expect.poll(() => completed).toBe(1)
   expect(uploaded).toBe(1)
 })
+
+test('替换机台账能打开原交付器械', async ({ page }) => {
+  const actor = '50ab62e7-0877-473e-8af9-5f68656dce06'
+  const original = 'TM-RETURNED'
+  const replacement = 'TM-REPLACEMENT'
+  await page.addInitScript((id) => {
+    localStorage.setItem('fitbest_admin_token', 'fixture')
+    localStorage.setItem('fitbest_admin_info', JSON.stringify({ id, role: 'gym_admin', name: '门店' }))
+  }, actor)
+  await page.route('**/api/v1/admin/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/lookup')) {
+      const sn = url.searchParams.get('code')
+      const isOriginal = sn === original
+      await route.fulfill({
+        json: {
+          unit: { serial_no: sn, stage: isOriginal ? 'returned' : 'enabled', status: 'maintenance' },
+          access: { store: true, channel: false },
+          work: [],
+          events: [],
+          parts: [],
+          warranty: '在保',
+          exchanges: [{ id: actor, related_sn: isOriginal ? replacement : original, original: isOriginal }],
+        },
+      })
+    } else {
+      await route.fulfill({ json: url.pathname.endsWith('/context') ? { actor, dealers: [], warehouses: [] } : [] })
+    }
+  })
+  await page.goto('/fit-best/equipment-assets')
+  await page.getByPlaceholder('扫码或输入完整 SN').fill(replacement)
+  await page.getByRole('button', { name: '查看', exact: true }).click()
+  await page.locator('.asset-detail').getByRole('button', { name: original, exact: true }).click()
+  await expect(page.locator('.asset-detail h2')).toHaveText(original)
+  await expect(page.locator('.asset-detail').getByRole('button', { name: replacement, exact: true })).toBeVisible()
+})
