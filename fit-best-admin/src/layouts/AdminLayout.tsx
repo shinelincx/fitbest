@@ -24,7 +24,7 @@ import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router
 import { useAdminStore } from '@/store/admin'
 import { stripBase } from '@/router/base'
 import { BRAND_META, type BrandFilter } from '@/utils/brand'
-import { canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform, roleLabels } from '@/utils/adminPermissions'
+import { canViewBodySummary, canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform, roleLabels } from '@/utils/adminPermissions'
 
 const { Sider, Header, Content } = Layout
 const menuItems = [
@@ -40,6 +40,7 @@ const menuItems = [
     ],
   },
   { key: '/sessions', icon: <AppstoreOutlined aria-hidden="true" />, label: '训练记录' },
+  { key: '/member-body-summaries', icon: <HeartOutlined aria-hidden="true" />, label: '会员身体摘要' },
   { key: '/body-measurements', icon: <HeartOutlined aria-hidden="true" />, label: '体测记录' },
   { key: '/machines', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械' },
   { key: '/equipment-assets', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械资产' },
@@ -48,6 +49,7 @@ const menuItems = [
   { key: '/store-reservations', icon: <CalendarOutlined aria-hidden="true" />, label: '门店预约' },
   { key: '/store-lockers', icon: <LockOutlined aria-hidden="true" />, label: '储物柜管理' },
   { key: '/door-members', icon: <TeamOutlined aria-hidden="true" />, label: '会员信息' },
+  { key: '/membership', icon: <FileTextOutlined aria-hidden="true" />, label: '会员卡务' },
   { key: '/door-access', icon: <LockOutlined aria-hidden="true" />, label: '门禁管理' },
   { key: '/events', icon: <CalendarOutlined aria-hidden="true" />, label: '赛事' },
   { key: '/feedback', icon: <FileTextOutlined aria-hidden="true" />, label: '意见反馈' },
@@ -159,7 +161,7 @@ export default function AdminLayout() {
       defaultOpenKeys={pathname === '/training-records' || pathname === '/device-sessions' ? ['train'] : undefined}
       selectedKeys={[userDetail ? '/users' : pathname]}
       items={[...menuItems.filter(({ key }) =>
-        (key !== '/feedback' || canAccessFeedback(admin)) && (!['/door-access', '/door-members', '/store-reservations', '/store-lockers'].includes(key) || canManageDoorAccess(admin))
+        (key !== '/member-body-summaries' || canViewBodySummary(admin)) && (key !== '/feedback' || canAccessFeedback(admin)) && (!['/door-access', '/door-members', '/membership', '/store-reservations', '/store-lockers'].includes(key) || canManageDoorAccess(admin))
         && (!['/body-measurements', '/message-records'].includes(key) || isPlatform(admin))
       ), ...maintenanceItems]}
       onClick={({ key }) => {

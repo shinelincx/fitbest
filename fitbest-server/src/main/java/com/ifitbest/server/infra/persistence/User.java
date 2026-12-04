@@ -41,6 +41,16 @@ public class User {
     @Column(name = "weight_kg", precision = 5, scale = 1)
     private BigDecimal weightKg;
 
+    private java.time.OffsetDateTime weightEnteredAt;
+
+    private String fitnessSetup = "pending";
+
+    @Column(columnDefinition = "text[]", nullable = false)
+    private String[] sportPreferences = {};
+
+    private Integer habitSessions;
+    private Integer habitMinutes;
+
     @Column(nullable = false)
     private String status = "active";
 

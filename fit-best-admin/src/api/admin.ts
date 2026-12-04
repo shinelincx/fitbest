@@ -13,6 +13,7 @@ export interface AdminInfo {
   siteEditor?: boolean
   sitePublisher?: boolean
   feedbackManager?: boolean
+  bodySummaryViewer?: boolean
   createdAt?: string
 }
 

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ClipboardList,
   CalendarDays,
+  CreditCard,
   Flame,
   HeartPulse,
   KeyRound,
@@ -17,6 +18,7 @@ import {
   Target,
   Trophy,
 } from 'lucide-react'
+import { CurrentBodySummary } from './profile/FitnessProfile'
 import Avatar from '../components/Avatar'
 import WeeklyShareSheet from '../components/WeeklyShareSheet'
 import { useAuth } from '../context/AuthContext'
@@ -140,6 +142,8 @@ export default function Profile() {
             </>
           )}
 
+          {user && isCloudAccount() && !sessionExpired && <CurrentBodySummary key={user.id} userId={user.id} />}
+
           {/* 本周目标 */}
           {user && (
             <section className="reveal reveal-3 rounded-md border border-border bg-surface p-4 hd:lg:p-5">
@@ -253,6 +257,7 @@ export default function Profile() {
             {supportsDoorAccess && <Row to="/profile/store-lockers" icon={<Package size={16} aria-hidden="true" />} label={t('门店储物柜')} desc={t('查看空闲箱格、存物和取物')} />}
           </section>)}
           <section className="overflow-hidden rounded-md border border-border bg-surface">
+            <Row to="/profile/membership" icon={<CreditCard size={16} />} label={t('我的会员卡')} desc={t('查看权益和消费明细')} />
             <Row to="/profile/settings" icon={<Settings size={16} />} label={t('设置')} desc={t('首页提醒 · 安全 · 数据 · 偏好')} />
           </section>
         </div>

@@ -141,6 +141,8 @@ public class SystemAdminService {
         if (feedbackManager && !platform(actor)) {
             throw BizException.forbidden("仅平台管理员可以授予意见反馈菜单权限");
         }
+        boolean bodySummaryViewer = input.bodySummaryViewer() == null ? target.isBodySummaryViewer() : input.bodySummaryViewer();
+        if (bodySummaryViewer && !platform(actor)) throw BizException.forbidden("仅平台管理员可以授予跨店身体摘要查看权限");
         requireActiveOrg(orgId);
         UUID gymId = input.gymId();
         if (ORG_ROLES.contains(input.role())) {
@@ -164,7 +166,7 @@ public class SystemAdminService {
         }
         var before = scope(target);
         boolean accessChanged = !scopeMatches(target, orgId, gymId, input)
-            || target.isFeedbackManager() != feedbackManager;
+            || target.isFeedbackManager() != feedbackManager || target.isBodySummaryViewer() != bodySummaryViewer;
         target.setOrgId(orgId);
         target.setGymId(gymId);
         target.setName(input.name().trim());
@@ -173,6 +175,7 @@ public class SystemAdminService {
         target.setSiteEditor(input.siteEditor());
         target.setSitePublisher(input.sitePublisher());
         target.setFeedbackManager(feedbackManager);
+        target.setBodySummaryViewer(bodySummaryViewer);
         if (id == null) {
             return issueSetup(actor, target, "account.create");
         }
@@ -281,7 +284,7 @@ public class SystemAdminService {
 
     private static boolean mayManage(AdminUser actor, AdminUser target) {
         return platform(actor) || actor.getOrgId().equals(target.getOrgId()) && ORG_ROLES.contains(target.getRole())
-            && !target.isSiteEditor() && !target.isSitePublisher() && !target.isFeedbackManager();
+            && !target.isSiteEditor() && !target.isSitePublisher() && !target.isFeedbackManager() && !target.isBodySummaryViewer();
     }
 
     private static BizException expiredSetup() {
@@ -346,6 +349,7 @@ public class SystemAdminService {
         fields.put("siteEditor", target.isSiteEditor());
         fields.put("sitePublisher", target.isSitePublisher());
         fields.put("feedbackManager", target.isFeedbackManager());
+        fields.put("bodySummaryViewer", target.isBodySummaryViewer());
         return fields;
     }
 

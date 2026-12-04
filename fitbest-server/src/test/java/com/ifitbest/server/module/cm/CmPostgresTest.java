@@ -437,6 +437,84 @@ class CmPostgresTest {
         assertThat(ok(fill(session, key, Map.of("heightCm", 176.5, "sex", 0))).path("fillableFields").isEmpty()).isTrue();
     }
 
+    @Test
+    void latestBodyMetricsFollowEachMeasurementDateAndSurvivePartialReportsAndDeletion() {
+        String mobile = jwt.signAccess(alice.toString());
+        String key = provisionRegistered(serial);
+        Session session = signIn(serial, key, mobile);
+        String uid = ok(bind(serial, key, session.scanId(), session.access())).path("cmUid").asText();
+        var monday = measurement(serial, uid, "monday", 70);
+        monday.putAll(Map.of("timestamp", 1733097600000L, "fat", 20, "height", 180));
+        var wednesday = measurement(serial, uid, "wednesday", 69);
+        wednesday.put("timestamp", 1733270400000L);
+        var tuesday = measurement(serial, uid, "tuesday", 71);
+        tuesday.putAll(Map.of("timestamp", 1733184000000L, "muscleKg", 30));
+        for (var report : List.of(monday, wednesday, tuesday, tuesday)) {
+            code(cm(HttpMethod.POST, "/cm/bodyData", report, serial, key), 200);
+        }
+        String url = "/api/v1/me/body-summary";
+        JsonNode current = ok(get(url, mobile));
+        assertThat(current.path("heightCm").asDouble()).isEqualTo(174.5);
+        assertThat(current.path("weightKg").asDouble()).isEqualTo(69);
+        assertThat(current.path("fatPercentage").asDouble()).isEqualTo(20);
+        assertThat(current.path("muscleKg").asDouble()).isEqualTo(30);
+        code(cm(HttpMethod.DELETE, "/cm/bodyData/wednesday", null, serial, key), 200);
+        code(cm(HttpMethod.POST, "/cm/bodyData", wednesday, serial, key), 200);
+        assertThat(ok(get(url, mobile)).path("weightKg").asDouble()).isEqualTo(71);
+        assertThat(ok(get(url, jwt.signAccess(bob.toString()))).path("weightKg").isNull()).isTrue();
+    }
+
+    @Test
+    void registrationPreferencesPersistAcrossSessionsAndRemainEditableAfterSkipping() {
+        String first = jwt.signAccess(alice.toString());
+        String next = tokens.issue(alice, "phone", "127.0.0.1").accessToken();
+        assertThat(ok(get("/api/v1/me", first)).path("fitnessSetup").asText()).isEqualTo("pending");
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("fitnessSetup", "skipped"), first, null, null));
+        assertThat(ok(get("/api/v1/me", next)).path("fitnessSetup").asText()).isEqualTo("skipped");
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("sportPreferences", List.of("跑步", "游泳"),
+            "habitSessions", 3, "habitMinutes", 45, "weightKg", 68.5), next, null, null));
+        var edited = ok(get("/api/v1/me", first));
+        assertThat(edited.path("sportPreferences").toString()).isEqualTo("[\"跑步\",\"游泳\"]");
+        assertThat(edited.path("habitMinutes").asInt()).isEqualTo(45);
+        assertThat(edited.path("habitSessions").asInt()).isEqualTo(3);
+        assertThat(edited.path("fitnessSetup").asText()).isEqualTo("skipped");
+        String other = jwt.signAccess(bob.toString());
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("heightCm", 178, "fitnessSetup", "saved"), other, null, null));
+        assertThat(ok(get("/api/v1/me", other)).path("fitnessSetup").asText()).isEqualTo("saved");
+        assertThat(ok(get("/api/v1/me", other)).path("habitSessions").isNull()).isTrue();
+    }
+
+    @Test
+    void summaryPermissionReachesOtherGymsWithoutOpeningFullReports() {
+        UUID firstGym = UUID.randomUUID(), secondGym = UUID.randomUUID(), member = UUID.randomUUID();
+        db.update("INSERT INTO gyms(id,org_id,name,code) VALUES(?,?,'甲店',?),(?,?,'乙店',?)",
+            firstGym, org, firstGym.toString(), secondGym, org, secondGym.toString());
+        db.update("INSERT INTO door_member_profiles(id,org_id,gym_id,user_id,name) VALUES(?,?,?,?,'体测会员')",
+            member, org, secondGym, alice);
+        String endpoint = "/api/v1/admin/member-body-summaries?keyword=" + member;
+        try {
+            assertThat(get(endpoint, viewer).getStatusCode().value()).isEqualTo(403);
+            var actorId = db.queryForObject("SELECT id FROM admin_users WHERE org_id=? AND role='viewer'", UUID.class, org);
+            var settings = Map.of("name","分析员","phone","139" + String.format("%08d", Math.floorMod(actorId.hashCode(), 100000000)),
+                "role","viewer","orgId",org,"gymId",firstGym,"bodySummaryViewer",true);
+            ok(call(HttpMethod.PUT,"/api/v1/admin/system/accounts/" + actorId,settings,platform,null,null));
+            var version = db.queryForObject("SELECT session_version FROM admin_users WHERE id=?", Long.class, actorId);
+            var reader = jwt.signAdmin(new JwtCodec.AdminPayload(actorId.toString(),"viewer",org.toString(),firstGym.toString(),version));
+            var summary = ok(get(endpoint, reader)).get(0);
+            assertThat(summary.path("name").asText()).isEqualTo("体测会员");
+            assertThat(summary.path("heightCm").asDouble()).isEqualTo(174.5);
+            assertThat(get(ADMIN_REPORTS, reader).getStatusCode().value()).isEqualTo(403);
+            var revoked = new LinkedHashMap<String,Object>(settings);
+            revoked.put("bodySummaryViewer",false);
+            ok(call(HttpMethod.PUT,"/api/v1/admin/system/accounts/" + actorId,revoked,platform,null,null));
+            assertThat(get(endpoint, reader).getStatusCode().is4xxClientError()).isTrue();
+        } finally {
+            db.update("UPDATE admin_users SET gym_id=NULL WHERE org_id=?", org);
+            db.update("DELETE FROM door_member_profiles WHERE id=?", member);
+            db.update("DELETE FROM gyms WHERE id IN (?,?)", firstGym, secondGym);
+        }
+    }
+
     private record Session(String scanId, String access, String refresh) {}
 
     private Session signIn(String device, String key, String phoneAccess) {

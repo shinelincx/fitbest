@@ -52,6 +52,7 @@ public class AdminAuthService {
         out.put("siteEditor", admin.isSiteEditor());
         out.put("sitePublisher", admin.isSitePublisher());
         out.put("feedbackManager", admin.isFeedbackManager());
+        out.put("bodySummaryViewer", admin.isBodySummaryViewer());
         out.put("createdAt", admin.getCreatedAt());
         return out;
     }

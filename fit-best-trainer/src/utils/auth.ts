@@ -21,16 +21,20 @@ export interface Account {
   birthDate?: string
   heightCm?: number
   weightKg?: number
+  fitnessSetup?: 'legacy' | 'pending' | 'saved' | 'skipped'
+  sportPreferences?: string[]
+  habitSessions?: number
+  habitMinutes?: number
   goalSessions?: number
   goalMinutes?: number
 }
 
-export type ClearableProfileField = 'avatar' | 'gender' | 'birthYear' | 'birthDate' | 'heightCm' | 'weightKg'
+export type ClearableProfileField = 'avatar' | 'gender' | 'birthYear' | 'birthDate' | 'heightCm' | 'weightKg' | 'habitSessions' | 'habitMinutes'
 
 export type ProfilePatch = Partial<
   Pick<
     Account,
-    'nickname' | 'avatar' | 'gender' | 'birthYear' | 'birthDate' | 'heightCm' | 'weightKg' | 'goalSessions' | 'goalMinutes'
+    'nickname' | 'avatar' | 'gender' | 'birthYear' | 'birthDate' | 'heightCm' | 'weightKg' | 'goalSessions' | 'goalMinutes' | 'fitnessSetup' | 'sportPreferences' | 'habitSessions' | 'habitMinutes'
   >
 > & { clear?: ClearableProfileField[] }
 
@@ -182,6 +186,10 @@ interface CloudProfile {
   birthDate?: string | null
   heightCm?: number | null
   weightKg?: number | null
+  fitnessSetup?: Account['fitnessSetup']
+  sportPreferences?: string[]
+  habitSessions?: number | null
+  habitMinutes?: number | null
   identities: { phone?: string | null; email?: string | null; wechat?: string | null }
   hasPassword: boolean
   goals: { weeklySessions: number; weeklyMinutes: number }
@@ -202,6 +210,10 @@ function toAccount(p: CloudProfile): Account {
     birthDate: p.birthDate ?? undefined,
     heightCm: p.heightCm ?? undefined,
     weightKg: p.weightKg ?? undefined,
+    fitnessSetup: p.fitnessSetup,
+    sportPreferences: p.sportPreferences,
+    habitSessions: p.habitSessions ?? undefined,
+    habitMinutes: p.habitMinutes ?? undefined,
     goalSessions: p.goals?.weeklySessions ?? 0,
     goalMinutes: p.goals?.weeklyMinutes ?? 0,
   }
@@ -496,6 +508,9 @@ export async function updateAccount(id: string, patch: ProfilePatch): Promise<Ac
   if (patch.birthDate !== undefined) profileBody.birthDate = patch.birthDate
   if (patch.heightCm !== undefined) profileBody.heightCm = patch.heightCm
   if (patch.weightKg !== undefined) profileBody.weightKg = patch.weightKg
+  for (const key of ['fitnessSetup', 'sportPreferences', 'habitSessions', 'habitMinutes'] as const) {
+    if (patch[key] !== undefined) profileBody[key] = patch[key]
+  }
   let saved: Account | undefined
   if (Object.keys(profileBody).length > 0) {
     const profile = await request<CloudProfile>('/me', { method: 'PATCH', body: profileBody, userId: id })

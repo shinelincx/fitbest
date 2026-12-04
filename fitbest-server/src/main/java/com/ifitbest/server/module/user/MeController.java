@@ -50,7 +50,7 @@ public class MeController {
 
     // ---------- 请求体 ----------
 
-    public enum ProfileField { avatar, gender, birthYear, birthDate, heightCm, weightKg }
+    public enum ProfileField { avatar, gender, birthYear, birthDate, heightCm, weightKg, habitSessions, habitMinutes }
 
     public record UpdateMeBody(
         @Size(min = 1, max = 20, message = "昵称不能为空") String nickname,
@@ -60,6 +60,10 @@ public class MeController {
         @Pattern(regexp = "[0-9]{4}-[0-9]{2}-[0-9]{2}", message = "完整生日请使用 YYYY-MM-DD 格式") String birthDate,
         @DecimalMin("50") @DecimalMax("250") BigDecimal heightCm,
         @DecimalMin("20") @DecimalMax("300") BigDecimal weightKg,
+        @Pattern(regexp = "saved|skipped") String fitnessSetup,
+        @Size(max = 20) List<@NotBlank @Size(max = 40) String> sportPreferences,
+        @Min(0) @Max(100) BigDecimal habitSessions,
+        @Min(0) @Max(1440) BigDecimal habitMinutes,
         Set<@NotNull ProfileField> clear) {
     }
 
@@ -116,7 +120,9 @@ public class MeController {
     public Map<String, Object> updateMe(@CurrentUser UUID userId, @Valid @RequestBody UpdateMeBody body) {
         return users.updateMe(userId, body.nickname(), body.avatar(), body.gender(),
             wholeNumber(body.birthYear()), parseBirthDate(body.birthDate()), oneDecimal(body.heightCm()), oneDecimal(body.weightKg()),
-            body.clear() == null ? Set.of() : body.clear());
+            body.clear() == null ? Set.of() : body.clear(),
+            new UsersService.FitnessPatch(body.fitnessSetup(), body.sportPreferences(), wholeNumber(body.habitSessions()),
+                wholeNumber(body.habitMinutes())));
     }
 
     @PatchMapping("goals")

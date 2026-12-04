@@ -11,15 +11,17 @@ type Member = {
   card_no: string | null
   user_id: string | null
   nickname: string | null
+  contact_phone: string | null
   phone_hint: string | null
   face_id: string | null
 }
-type MemberInput = { name: string; cardNo?: string }
+type MemberInput = { name: string; cardNo?: string; contactPhone?: string }
 type AccountPreview = { userId: string; nickname: string; phoneHint: string }
 
 export default function DoorMembers() {
   const role = useAdminStore(state => state.admin?.role)
-  const writable = role === 'super' || role === 'org_admin'
+  const canEnrollFace = role === 'super' || role === 'org_admin'
+  const writable = canEnrollFace || role === 'gym_admin'
   const [gyms, setGyms] = useState<Gym[]>([])
   const [gym, setGym] = useState('')
   const [members, setMembers] = useState<Member[]>([])
@@ -92,7 +94,7 @@ export default function DoorMembers() {
 
   async function save(input: MemberInput) {
     if (!edit || (phone && !account)) return
-    const payload = { ...input, cardNo: input.cardNo?.trim() ?? '', phone: account ? phone : undefined, accountId: account?.userId }
+    const payload = { ...input, contactPhone: input.contactPhone?.trim() ?? '', cardNo: input.cardNo?.trim() ?? '', phone: account ? phone : undefined, accountId: account?.userId }
     setBusy(true)
     try {
       if (edit === 'new') await http.post(path, payload)
@@ -147,8 +149,9 @@ export default function DoorMembers() {
     <Table<Member> rowKey="id" loading={loading} dataSource={members} pagination={false} scroll={{ x: 610 }}
       locale={{ emptyText: '暂无会员资料' }} columns={[
         { title: '姓名', dataIndex: 'name' },
+        { title: '联系电话', dataIndex: 'contact_phone', render: value => value || '未录入' },
         { title: '卡号', render: (_, row) => row.card_no || '未录入' },
-        { title: '人脸照片', render: (_, row) => row.face_id || (writable && row.user_id)
+        { title: '人脸照片', render: (_, row) => row.face_id || (canEnrollFace && row.user_id)
           ? <Button onClick={() => openPhoto(row)}>{row.face_id ? '查看照片' : '代录人脸'}</Button>
           : '未录入' },
         { title: '关联账号', render: (_, row) => row.user_id ? [row.nickname, row.phone_hint].filter(Boolean).join(' · ') : '未关联' },
@@ -161,10 +164,13 @@ export default function DoorMembers() {
     <Modal title={editing ? '编辑会员' : '新建会员'} open={Boolean(edit)} footer={null} destroyOnHidden
       closable={!busy} maskClosable={!busy} onCancel={() => { if (!busy) setEdit(undefined) }}>
       {edit && <Form<MemberInput> layout="vertical" onFinish={save} initialValues={{
-        name: editing?.name ?? '', cardNo: editing?.card_no ?? '',
+        name: editing?.name ?? '', contactPhone: editing?.contact_phone ?? '', cardNo: editing?.card_no ?? '',
       }}>
         <Form.Item name="name" label="会员姓名" rules={[{ required: true, whitespace: true, message: '请输入会员姓名' }]}>
           <Input maxLength={120} disabled={busy} />
+        </Form.Item>
+        <Form.Item name="contactPhone" label="联系电话" rules={[{ pattern: /^[+0-9][0-9 ()-]{2,31}$/, message: '请输入有效的联系电话' }]}>
+          <Input type="tel" maxLength={32} disabled={busy} />
         </Form.Item>
         <Form.Item name="cardNo" label="门禁卡号">
           <Input maxLength={20} autoComplete="off" disabled={busy} />
@@ -187,7 +193,7 @@ export default function DoorMembers() {
       <Space orientation="vertical" size="middle">
         {photoUrl && <img src={photoUrl} alt="当前人脸认证照片" style={{ maxWidth: '100%', maxHeight: 320 }} />}
         {!photoMember?.face_id && <p>尚未录入人脸照片</p>}
-        {writable && <>
+        {canEnrollFace && <>
           <input type="file" accept="image/*" aria-label="上传人脸照片" disabled={busy}
             onChange={event => setFile(event.target.files?.[0])} />
           <Checkbox checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)}>会员已同意人脸用于门禁</Checkbox>

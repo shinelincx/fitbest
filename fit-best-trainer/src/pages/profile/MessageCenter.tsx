@@ -107,11 +107,14 @@ function MessageDetail({ id, userId }: { id: string; userId: string }) {
   }, [attempt, id, unread, userId])
 
   if (!data) return <Loading error={error} retry={reload} />
-  const link = data.type === 'store_reservation' && data.link && reservationLink.test(data.link) ? data.link : undefined
+  const link = ['store_reservation', 'membership'].includes(data.type) && data.link && reservationLink.test(data.link) ? data.link : undefined
   return <article className={panel}>
     <h2 className="break-words text-lg font-semibold">{data.title}</h2>
     <p className="mt-1 text-xs text-text-sub"><MessageTime value={data.createdAt} /></p>
     {data.body && <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-relaxed">{data.body}</p>}
+    {data.type === 'membership' && data.link === '/profile/membership' && <div className="mt-4">
+      <Link className={button} to="/profile/membership">{t('查看会员卡')}</Link>
+    </div>}
     {link && <div className="mt-4">
       {supportsDoorAccess ? <Link className={button} to={link}>{t('查看预约')}</Link>
         : <p className="text-sm text-text-sub">{t('请在手机网页版查看预约')}</p>}

@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Eye, EyeOff, Loader2, MessageCircle } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../components/Toast'
-import { EMAIL_RE, PHONE_RE, maskEmail, maskPhone, normalizeEmail, sendEmailCode, sendSmsCode } from '../utils/auth'
+import { EMAIL_RE, PHONE_RE, getSessionUser, maskEmail, maskPhone, normalizeEmail, sendEmailCode, sendSmsCode } from '../utils/auth'
 import { loginReturn } from '../utils/loginReturn'
 
 type Tab = 'phone' | 'email' | 'wechat'
@@ -121,6 +121,16 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     }
   }
 
+  function finishLogin() {
+    if (recovery) {
+      navigate('/profile/security', { replace: true, state: { recovery: true } })
+    } else if (getSessionUser()?.fitnessSetup === 'pending') {
+      navigate('/profile/fitness-setup', { replace: true, state: { returnTo, ...returnState } })
+    } else {
+      navigate(returnTo, { replace: true, state: returnState })
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (busy || sending || !online) return
@@ -159,7 +169,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         await loginWithWechatPhone(wxPhone, wxCode)
         toast(t('微信登录成功'))
       }
-      navigate(recovery ? '/profile/security' : returnTo, { replace: true, state: recovery ? { recovery: true } : returnState })
+      finishLogin()
     } catch (err) {
       showError(err instanceof Error ? err.message : t('操作失败，请重试'), field)
     } finally {
@@ -174,7 +184,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       const account = await loginWithWechat()
       if (account) {
         toast(t('微信登录成功'))
-        navigate(returnTo, { replace: true, state: returnState })
+        finishLogin()
       } else {
         setWechatStep('new')
       }

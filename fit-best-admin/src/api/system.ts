@@ -16,6 +16,7 @@ export type AccountInput = Pick<AdminInfo, 'name' | 'phone' | 'role' | 'orgId' |
   siteEditor: boolean
   sitePublisher: boolean
   feedbackManager?: boolean
+  bodySummaryViewer?: boolean
 }
 
 export interface SetupLink {

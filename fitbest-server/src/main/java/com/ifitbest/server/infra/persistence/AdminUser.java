@@ -55,6 +55,7 @@ public class AdminUser {
 
     private boolean sitePublisher;
     private boolean feedbackManager;
+    private boolean bodySummaryViewer;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;

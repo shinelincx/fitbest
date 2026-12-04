@@ -6,7 +6,7 @@ import AdminLayout from '@/layouts/AdminLayout'
 import { Result } from 'antd'
 import { useAdminStore } from '@/store/admin'
 import type { AdminInfo } from '@/api/admin'
-import { canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform } from '@/utils/adminPermissions'
+import { canViewBodySummary, canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform } from '@/utils/adminPermissions'
 
 const Login = lazy(() => import('@/pages/login'))
 const Dashboard = lazy(() => import('@/pages/dashboard'))
@@ -24,7 +24,9 @@ const Events = lazy(() => import('@/pages/events'))
 const Feedback = lazy(() => import('@/pages/feedback'))
 const MessageRecords = lazy(() => import('@/pages/message-records'))
 const DoorAccess = lazy(() => import('@/pages/door-access'))
+const BodySummaries = lazy(() => import('@/pages/body-measurements/BodySummaries'))
 const DoorMembers = lazy(() => import('@/pages/door-access/Members'))
+const Membership = lazy(() => import('@/pages/membership'))
 const StoreReservations = lazy(() => import('@/pages/StoreReservations'))
 const StoreLockers = lazy(() => import('@/pages/StoreLockers'))
 const Audit = lazy(() => import('@/pages/audit'))
@@ -81,6 +83,7 @@ export const router = createBrowserRouter(
           { path: 'users/:id', handle: '用户详情', element: withSuspense(<UserDetail />) },
           { path: 'sessions', handle: '训练记录', element: withSuspense(<Sessions />) },
           { path: 'training-records', handle: '品牌训练记录', element: withSuspense(<TrainingRecords />) },
+          { path: 'member-body-summaries', handle: '会员身体摘要', element: <Restricted allowed={canViewBodySummary}><BodySummaries /></Restricted> },
           { path: 'body-measurements', handle: '体测记录', element: <Restricted allowed={isPlatform}><BodyMeasurements /></Restricted> },
           { path: 'device-sessions', handle: '手环 / 器械会话', element: withSuspense(<DeviceSessions />) },
           { path: 'machines', handle: '器械管理', element: withSuspense(<Machines />) },
@@ -96,6 +99,7 @@ export const router = createBrowserRouter(
           { path: 'store-reservations', handle: '门店预约', element: <Restricted allowed={canManageDoorAccess}><StoreReservations /></Restricted> },
           { path: 'store-lockers', handle: '储物柜管理', element: <Restricted allowed={canManageDoorAccess}><StoreLockers /></Restricted> },
           { path: 'door-members', handle: '会员信息', element: <Restricted allowed={canManageDoorAccess}><DoorMembers /></Restricted> },
+          { path: 'membership', handle: '会员卡务', element: <Restricted allowed={canManageDoorAccess}><Membership /></Restricted> },
           { path: 'door-access', handle: '门禁管理', element: <Restricted allowed={canManageDoorAccess}><DoorAccess /></Restricted> },
           { path: 'audit', handle: '审计日志', element: withSuspense(<Audit />) },
           { path: 'my-password', handle: '修改密码', element: withSuspense(<Password />) },

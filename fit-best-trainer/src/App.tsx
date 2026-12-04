@@ -20,7 +20,9 @@ import Warehouse from './pages/Warehouse'
 import Install from './pages/profile/Install'
 import Identities from './pages/profile/Identities'
 import DoorAccess from './pages/profile/DoorAccess'
+import FitnessProfile from './pages/profile/FitnessProfile'
 import BodyMeasurements from './pages/profile/BodyMeasurements'
+import Membership from './pages/profile/Membership'
 import StoreReservations from './pages/profile/StoreReservations'
 import StoreLockers from './pages/profile/StoreLockers'
 import Data from './pages/profile/Data'
@@ -62,8 +64,11 @@ export default function App() {
             <Route path="/pins" element={<Pins />} />
             <Route path="/records" element={<Records />} />
             <Route path="/profile" element={<Profile />} />
+            <Route path="/profile/fitness-setup" element={<AccountPage cloudOnly><FitnessProfile onboarding /></AccountPage>} />
+            <Route path="/profile/fitness" element={<AccountPage cloudOnly><FitnessProfile /></AccountPage>} />
             <Route path="/profile/edit" element={<AccountPage><EditProfile /></AccountPage>} />
             <Route path="/profile/body-measurements/:id?" element={<AccountPage><BodyMeasurements /></AccountPage>} />
+            <Route path="/profile/membership" element={<AccountPage requireLogin><Membership /></AccountPage>} />
             <Route path="/profile/door-access/:section?" element={supportsDoorAccess ? <AccountPage><DoorAccess /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/store-reservations" element={supportsDoorAccess ? <AccountPage requireLogin><StoreReservations /></AccountPage> : <Navigate to="/profile" replace />} />
             <Route path="/profile/store-lockers" element={supportsDoorAccess ? <AccountPage requireLogin><StoreLockers /></AccountPage> : <Navigate to="/profile" replace />} />

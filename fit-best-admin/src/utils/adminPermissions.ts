@@ -15,6 +15,7 @@ export const canManageAccounts = (admin: AdminInfo | null) => isPlatform(admin) 
 export const canEditWebsite = (admin: AdminInfo | null) => isPlatform(admin) || admin?.siteEditor === true
 export const canPublishWebsite = (admin: AdminInfo | null) => isPlatform(admin) || admin?.sitePublisher === true
 export const canAccessWebsite = (admin: AdminInfo | null) => canEditWebsite(admin) || canPublishWebsite(admin)
+export const canViewBodySummary = (admin: AdminInfo | null) => isPlatform(admin) || admin?.bodySummaryViewer === true
 export const canAccessFeedback = (admin: AdminInfo | null) => isPlatform(admin) || admin?.feedbackManager === true
 export const canManageDoorAccess = (admin: AdminInfo | null) =>
   admin !== null && ['super', 'org_admin', 'gym_admin'].includes(admin.role)
@@ -22,6 +23,6 @@ export const canManageDoorAccess = (admin: AdminInfo | null) =>
 export function canManageAccount(actor: AdminInfo | null, target: AdminInfo) {
   return actor?.id !== target.id && (isPlatform(actor) || (
     actor?.role === 'org_admin' && actor.orgId === target.orgId && gymRoles.has(target.role)
-      && !target.siteEditor && !target.sitePublisher && !target.feedbackManager
+      && !target.siteEditor && !target.sitePublisher && !target.feedbackManager && !target.bodySummaryViewer
   ))
 }

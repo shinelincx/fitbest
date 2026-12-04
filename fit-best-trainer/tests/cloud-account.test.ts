@@ -32,6 +32,17 @@ async function signIn(id = profile.id) {
   return loginWithSms('13900000001', '135790')
 }
 
+it('按账号保存选填的注册引导并从服务端恢复', async () => {
+  await signIn()
+  const fields = { fitnessSetup: 'saved' as const, sportPreferences: ['跑步', '力量训练'], habitSessions: 3, habitMinutes: 45 }
+  transport.mockResolvedValueOnce(json({ ...profile, ...fields }))
+  const saved = await updateAccount(profile.id, fields)
+  expectRequest('/me', 'PATCH', fields)
+  expect(saved.habitMinutes).toBe(45)
+  transport.mockResolvedValueOnce(json({ ...profile, ...fields }))
+  expect((await restoreSharedSession())?.fitnessSetup).toBe('saved')
+})
+
 function expectRequest(path: string, method: string, body?: object) {
   expect(transport).toHaveBeenLastCalledWith(expect.stringMatching(`/api/v1${path}$`),
     expect.objectContaining({ method, body: body ? JSON.stringify(body) : undefined }))

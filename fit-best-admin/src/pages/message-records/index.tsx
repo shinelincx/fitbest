@@ -17,7 +17,7 @@ type Detail = { record: Row; body: string | null; contacts: string[] }
 type Filters = { keyword?: string; recipient?: string; type?: string; read?: string; from?: string; to?: string }
 
 const api = '/admin/notifications'
-const types: Record<string, string> = { store_reservation: '门店预约' }
+const types: Record<string, string> = { store_reservation: '门店预约', membership: '会员卡' }
 const utc = (value: string) => value.slice(0, 19).replace('T', ' ')
 
 function RecordDetail({ id }: { id: string }) {

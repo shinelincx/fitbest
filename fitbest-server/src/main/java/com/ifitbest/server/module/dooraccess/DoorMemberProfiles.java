@@ -17,10 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class DoorMemberProfiles {
-    record Input(String name, String cardNo, String phone, UUID accountId) {}
+    record Input(String name, String cardNo, String phone, UUID accountId, String contactPhone) {}
 
     private static final String PROFILE = """
-        SELECT p.id,p.name,p.card_no,p.user_id,u.nickname,
+        SELECT p.id,p.name,p.contact_phone,p.card_no,p.user_id,u.nickname,
           (SELECT r.id FROM door_access_requests r WHERE r.user_id=u.id AND u.status='active'
               AND r.kind='face' AND r.state='approved' AND r.oss_key IS NOT NULL AND r.consent_at IS NOT NULL) AS face_id,
           CASE WHEN u.status='active' THEN (
@@ -56,13 +56,21 @@ class DoorMemberProfiles {
     @Transactional
     public Map<String, Object> save(AdminPayload actor, UUID gym, UUID id, Input input) {
         UUID org = (UUID) access.gym(actor, gym).get("org_id");
-        DoorAccessService.requireOrgOperator(actor, org);
+        boolean gymOperator = "gym_admin".equals(actor.role());
         String name = input.name() == null ? "" : input.name().strip();
         if (name.isEmpty() || name.length() > 120) throw badRequest("请输入 1 至 120 个字符的会员姓名");
         String card = input.cardNo() == null || input.cardNo().isBlank() ? null : DoorAccessService.cardNumber(input.cardNo());
         var current = id == null ? null : access.first(
-            "SELECT name,user_id,card_no FROM door_member_profiles WHERE id=? AND org_id=?", id, org);
+            "SELECT name,user_id,card_no,contact_phone FROM door_member_profiles WHERE id=? AND org_id=? AND (? OR gym_id=?)",
+            id, org, !gymOperator, gym);
         if (id != null && current == null) throw notFound("会员不存在或不在管理范围");
+        String contact = input.contactPhone() == null && current != null
+            ? (String) current.get("contact_phone") : input.contactPhone();
+        if (contact != null) {
+            contact = contact.strip();
+            if (contact.isEmpty()) contact = null;
+            else if (!contact.matches("[+0-9][0-9 ()-]{2,31}")) throw badRequest("请输入有效的联系电话");
+        }
         UUID oldUser = current == null ? null : (UUID) current.get("user_id");
         String oldCard = current == null ? null : (String) current.get("card_no");
         UUID user = input.phone() == null || input.phone().isBlank() ? oldUser : access.findUser(input.phone().strip());
@@ -74,17 +82,17 @@ class DoorMemberProfiles {
         }
         access.lockCard(org, card);
         if (current != null && !Objects.equals(current, access.first(
-                "SELECT name,user_id,card_no FROM door_member_profiles WHERE id=? AND org_id=? FOR UPDATE", id, org))) {
+                "SELECT name,user_id,card_no,contact_phone FROM door_member_profiles WHERE id=? AND org_id=? FOR UPDATE", id, org))) {
             throw conflict("会员资料已更新，请刷新后再保存");
         }
         UUID profileId = id == null ? UUID.randomUUID() : id;
         try {
             if (current == null) {
-                db.update("INSERT INTO door_member_profiles(id,org_id,gym_id,name,user_id,card_no) VALUES (?,?,?,?,?,?)",
-                    profileId, org, gym, name, user, card);
+                db.update("INSERT INTO door_member_profiles(id,org_id,gym_id,name,user_id,card_no,contact_phone) VALUES (?,?,?,?,?,?,?)",
+                    profileId, org, gym, name, user, card, contact);
             } else {
-                db.update("UPDATE door_member_profiles SET name=?,user_id=?,card_no=? WHERE id=?",
-                    name, user, card, profileId);
+                db.update("UPDATE door_member_profiles SET name=?,user_id=?,card_no=?,contact_phone=? WHERE id=?",
+                    name, user, card, contact, profileId);
             }
         } catch (DuplicateKeyException ex) {
             throw conflict("该账号或卡号已关联本组织的其他会员");
@@ -94,6 +102,12 @@ class DoorMemberProfiles {
             throw conflict("该卡已关联训练账号，请先确认会员关联");
         }
         if (user != null && (!Objects.equals(user, oldUser) || !Objects.equals(card, oldCard))) {
+            if (gymOperator && access.first("""
+                SELECT 1 FROM door_access_members m JOIN door_access_requests r ON r.id=m.card_id
+                WHERE m.org_id=? AND m.user_id=? AND r.card_no IS DISTINCT FROM ?
+                """, org, user, card) != null) {
+                DoorAccessService.requireOrgOperator(actor, org);
+            }
             access.assignMemberCard(org, user, oldCard, card);
         }
         access.record(actor, org, gym, "door.member.save", profileId,

@@ -121,7 +121,27 @@ public class UsersService {
                                         Integer birthYear, java.time.LocalDate birthDate,
                                         java.math.BigDecimal heightCm, java.math.BigDecimal weightKg,
                                         java.util.Set<MeController.ProfileField> clear) {
+        return updateMe(userId, nickname, avatar, gender, birthYear, birthDate, heightCm, weightKg, clear, null);
+    }
+
+    record FitnessPatch(String setup, List<String> preferences, Integer sessions, Integer minutes) {}
+
+    @Transactional
+    public Map<String, Object> updateMe(UUID userId, String nickname, String avatar, String gender,
+                                        Integer birthYear, java.time.LocalDate birthDate,
+                                        java.math.BigDecimal heightCm, java.math.BigDecimal weightKg,
+                                        java.util.Set<MeController.ProfileField> clear, FitnessPatch fitness) {
         User user = lockActiveUser(userId);
+        if (fitness != null) {
+            if ("pending".equals(user.getFitnessSetup()) && fitness.setup() != null) user.setFitnessSetup(fitness.setup());
+            if (fitness.preferences() != null) {
+                user.setSportPreferences(fitness.preferences().stream().map(String::strip).distinct().toArray(String[]::new));
+            }
+            if (clear.contains(MeController.ProfileField.habitSessions)) user.setHabitSessions(null);
+            else if (fitness.sessions() != null) user.setHabitSessions(fitness.sessions());
+            if (clear.contains(MeController.ProfileField.habitMinutes)) user.setHabitMinutes(null);
+            else if (fitness.minutes() != null) user.setHabitMinutes(fitness.minutes());
+        }
         if (nickname != null) {
             user.setNickname(nickname);
         }
@@ -148,6 +168,7 @@ public class UsersService {
         }
         if (weightKg != null || clear.contains(MeController.ProfileField.weightKg)) {
             user.setWeightKg(clear.contains(MeController.ProfileField.weightKg) ? null : weightKg);
+            user.setWeightEnteredAt(user.getWeightKg() == null ? null : java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
         }
         user.setUpdatedAt(Times.nowUtc());
         users.save(user);
