@@ -1,6 +1,7 @@
 import { Info } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { version } from '../../../package.json'
 import AppUpdateDialog from '../../components/AppUpdateDialog'
 import PageHeader from '../../components/PageHeader'
 import { checkForAppUpdate, dismissAppUpdate, useAppUpdates, type AppUpdate } from '../../platform/appUpdates'
@@ -64,7 +65,7 @@ export default function About() {
               {status === 'latest' && <p role="status" className="mt-2 text-sm text-text-sub">{t('当前已是最新版本。')}</p>}
               {status === 'error' && <p role="alert" className="mt-2 text-sm text-danger">{t('暂时无法检查更新，请稍后重试。')}</p>}
             </>
-          ) : <p className="mt-1 font-mono text-[12px] text-text-sub">{t('版本 1.0.3')}</p>}
+          ) : <p className="mt-1 font-mono text-[12px] text-text-sub">{t('版本 {{version}}', { version })}</p>}
         </div>
       </section>
 

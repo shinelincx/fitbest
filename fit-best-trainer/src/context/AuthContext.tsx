@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { flushMachineSessions } from '../api'
 import { getAccessUserId, hasAccessFor, SESSION_TOKEN_EVENT } from '../api/client'
 import {
@@ -9,6 +9,7 @@ import {
   deleteAccount as deleteAccountApi,
   getLocalGuestAccount,
   getSessionUser,
+  fetchAccountProfile,
   isCloudAccount,
   loginAccount,
   loginWithEmail as loginWithEmailApi,
@@ -45,7 +46,8 @@ interface AuthValue {
   unbindEmail: (verification?: Verification) => Promise<void>
   unbindWechat: () => Promise<void>
   logout: () => Promise<void>
-  updateProfile: (patch: ProfilePatch) => Promise<void>
+  refreshProfile: (id: string, signal: AbortSignal) => Promise<Account>
+  updateProfile: (patch: ProfilePatch) => Promise<Account>
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>
   setPassword: (newPassword: string) => Promise<void>
   recoverPassword: (password: string, verification: Verification) => Promise<void>
@@ -158,8 +160,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function updateProfile(patch: ProfilePatch) {
     if (!user) throw new Error('请先登录')
-    setUser(await updateAccountApi(user.id, patch))
+    const saved = await updateAccountApi(user.id, patch)
+    setUser(saved)
+    return saved
   }
+
+  const refreshProfile = useCallback(async (id: string, signal: AbortSignal) => {
+    const account = await fetchAccountProfile(id, signal)
+    if (!signal.aborted) setUser(current => current?.id === id ? account : current)
+    return account
+  }, [])
 
   async function changePassword(oldPassword: string, newPassword: string) {
     if (!user) throw new Error('请先登录')
@@ -200,6 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unbindEmail,
         unbindWechat,
         logout,
+        refreshProfile,
         updateProfile,
         changePassword,
         setPassword,

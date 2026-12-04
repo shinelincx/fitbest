@@ -1,9 +1,9 @@
+import MessageCenterLink from '../components/MessageCenterLink'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
-  Bell,
   BookOpen,
   ChevronRight,
   ClipboardList,
@@ -47,19 +47,22 @@ function GoalBar({ label, current, target, unit }: { label: string; current: num
   )
 }
 
-function Row(props: { to: string; icon: ReactNode; label: string; desc: string }) {
-  return (
-    <Link to={props.to} className="flex items-center gap-3 px-4 py-3.5">
+function Row({ to, href, icon, label, desc }: { icon: ReactNode; label: string; desc: string } &
+  ({ to: string; href?: never } | { href: string; to?: never })) {
+  const className = 'flex items-center gap-3 px-4 py-3.5 active:bg-surface-2'
+  const content = <>
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-primary">
-        {props.icon}
+        {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium">{props.label}</span>
-        <span className="mt-0.5 block truncate text-[13px] text-text-sub">{props.desc}</span>
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="mt-0.5 block truncate text-[13px] text-text-sub">{desc}</span>
       </span>
-      <ChevronRight size={16} className="shrink-0 text-text-sub" />
-    </Link>
-  )
+      <ChevronRight size={16} className="shrink-0 text-text-sub" aria-hidden="true" />
+  </>
+  return href !== undefined
+    ? <a href={href} className={className}>{content}</a>
+    : <Link to={to} className={className}>{content}</Link>
 }
 
 function ProfileShortcuts() {
@@ -92,6 +95,7 @@ export default function Profile() {
           <h1 className="font-display text-[20px] font-bold leading-tight hd:lg:text-[26px]">{t('我的')}</h1>
           <p className="mt-1 text-xs text-text-sub hd:lg:text-[13px]">{t('资料 · 目标 · 训练数据')}</p>
         </div>
+        <MessageCenterLink entry="profile" />
       </header>
 
       <div className="grid grid-cols-1 gap-4 hd:lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] hd:lg:items-start hd:lg:gap-6">
@@ -142,18 +146,13 @@ export default function Profile() {
 
           {/* 本周目标 */}
           {user && (
-            <section className="reveal reveal-3 rounded-md border border-border bg-surface p-4 hd:lg:p-5">
-              <div className="flex items-center justify-between">
-                <p className="flex items-center gap-1.5 text-sm font-semibold">
-                  <Target size={15} className="text-primary" /> {t('本周目标')}
-                </p>
-                <Link to="/profile/goals" className="py-2 text-[13px] text-text-sub">
-                  {t('调整目标')}
-                </Link>
-              </div>
-              {goalSessions > 0 && <GoalBar label={t('训练次数')} current={weekly.count} target={goalSessions} unit={t('次')} />}
-              {goalMinutes > 0 && <GoalBar label={t('训练时长')} current={weekMinutes} target={goalMinutes} unit={t('分钟')} />}
-              {!goalSessions && !goalMinutes && <p className="text-[13px] text-text-sub">{t('尚未设置训练目标')}</p>}
+            <section className="reveal reveal-3 overflow-hidden rounded-md border border-border bg-surface">
+              <Row to="/profile/goals" icon={<Target size={16} aria-hidden="true" />} label={t('本周目标')}
+                desc={t(goalSessions > 0 || goalMinutes > 0 ? '调整目标' : '尚未设置训练目标')} />
+              {(goalSessions > 0 || goalMinutes > 0) && <div className="mx-4 border-t border-border pb-4">
+                {goalSessions > 0 && <GoalBar label={t('训练次数')} current={weekly.count} target={goalSessions} unit={t('次')} />}
+                {goalMinutes > 0 && <GoalBar label={t('训练时长')} current={weekMinutes} target={goalMinutes} unit={t('分钟')} />}
+              </div>}
             </section>
           )}
 
@@ -228,27 +227,13 @@ export default function Profile() {
           </section>
 
           {/* 快捷入口 */}
-          <section className="reveal reveal-6 space-y-2">
-            <a href="./openfit.html#/library" className="flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-3.5 transition-colors active:bg-surface-2 hd:lg:px-4 hd:lg:py-4">
-              <BookOpen size={18} aria-hidden="true" className="shrink-0 text-primary hd:lg:h-5 hd:lg:w-5" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{t('动作库')}</p>
-                <p className="mt-0.5 text-[13px] text-text-sub">{t('搜索、筛选和收藏训练动作')}</p>
-              </div>
-              <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-text-sub" />
-            </a>
-            <Link to="/records" className="flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-3.5 hd:lg:px-4 hd:lg:py-4">
-              <ClipboardList size={18} className="shrink-0 text-primary hd:lg:h-5 hd:lg:w-5" />
-              <div className="min-w-0">
-                <p className="text-sm font-medium">{t('训练记录')}</p>
-                <p className="mt-0.5 text-[13px] text-text-sub">{t('单机、力量和赛事训练')}</p>
-              </div>
-            </Link>
+          <section className="reveal reveal-6 divide-y divide-border overflow-hidden rounded-md border border-border bg-surface">
+            <Row href="./openfit.html#/library" icon={<BookOpen size={16} aria-hidden="true" />} label={t('动作库')} desc={t('搜索、筛选和收藏训练动作')} />
+            <Row to="/records" icon={<ClipboardList size={16} aria-hidden="true" />} label={t('训练记录')} desc={t('单机、力量和赛事训练')} />
           </section>
 
           {supportsDoorAccess && (
           <section className="reveal reveal-7 overflow-hidden rounded-md border border-border bg-surface">
-            <Row to="/profile/messages" icon={<Bell size={16} aria-hidden="true" />} label={t('消息中心')} desc={t('查看系统消息')} />
             {supportsDoorAccess && <Row to="/profile/store-reservations" icon={<CalendarDays size={16} />} label={t('门店预约')} desc={t('选择门店和时段，查看预约与通行状态')} />}
             {supportsDoorAccess && <Row to="/profile/store-lockers" icon={<Package size={16} aria-hidden="true" />} label={t('门店储物柜')} desc={t('查看空闲箱格、存物和取物')} />}
           </section>)}

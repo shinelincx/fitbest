@@ -214,6 +214,12 @@ function saveCloudProfile(id: string, profile: CloudProfile): Account {
   return account
 }
 
+export async function fetchAccountProfile(id: string, signal: AbortSignal): Promise<Account> {
+  const profile = await request<CloudProfile>('/me', { userId: id, signal })
+  signal.throwIfAborted?.()
+  return saveCloudProfile(id, profile)
+}
+
 interface LoginResult {
   accessToken: string
   refreshToken: string

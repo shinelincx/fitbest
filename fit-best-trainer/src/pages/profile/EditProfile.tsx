@@ -1,42 +1,117 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { Camera, ChevronRight } from 'lucide-react'
+import { Camera, Check, ChevronRight } from 'lucide-react'
 import Avatar from '../../components/Avatar'
 import PageHeader from '../../components/PageHeader'
 import { useToast } from '../../components/Toast'
 import { useAuth } from '../../context/AuthContext'
-import { type Account, type ProfilePatch } from '../../utils/auth'
+import { isCloudAccount, type Account, type ProfilePatch } from '../../utils/auth'
 import { fileToAvatar } from '../../utils/image'
-import { isNative } from '../../platform/runtime'
 
 const inputClass =
   'mt-1.5 min-h-11 w-full rounded-md border border-border bg-surface px-4 py-3 text-base outline-none placeholder:text-text-sub/70 focus:border-text'
 
-const profileRow = 'flex min-h-12 w-full items-center justify-between gap-3 text-start'
-const profileInputClass = 'min-h-11 min-w-0 flex-1 rounded-sm bg-transparent px-1 text-end text-base font-medium tabular-nums outline-none placeholder:font-normal placeholder:text-text-sub focus-visible:ring-2 focus-visible:ring-primary aria-invalid:ring-2 aria-invalid:ring-danger'
+const profileRow = 'flex min-h-16 w-full items-center justify-between gap-4 py-2 text-start'
+const profileInputClass = 'w-full min-h-12 rounded-lg bg-surface-2 px-4 text-base font-medium text-text outline-none'
 
-function ProfileField({ label, value, children, invalid }: { label: string; value: string; children: ReactNode; invalid?: boolean }) {
-  const [editing, setEditing] = useState(false)
-  const editor = useRef<HTMLLabelElement>(null)
-  useEffect(() => { if (invalid) setEditing(true) }, [invalid])
-  useEffect(() => { if (editing) editor.current?.querySelector<HTMLElement>('input, select')?.focus() }, [editing])
+function ProfileField({ label, value, display = value, onApply, render, error }: {
+  label: string; value: string; display?: string; onApply: (next: string) => void
+  render: (draft: string, change: (next: string) => void) => ReactNode
+  error?: string
+}) {
+  const { t } = useTranslation()
+  const title = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [draft, setDraft] = useState(value)
+  const [opened, setOpened] = useState(false)
+  function open() {
+    setDraft(value)
+    setOpened(true)
+    dialog.current?.showModal()
+  }
+  function apply() {
+    onApply(draft)
+    dialog.current?.close()
+  }
+  useEffect(() => {
+    if (error && !dialog.current?.open) {
+      setDraft(value)
+      setOpened(true)
+    dialog.current?.showModal()
+    }
+  }, [error, value])
   return <div className="border-b border-border last:border-0">
-    {editing ? <label ref={editor} className={profileRow} onBlur={() => setEditing(false)}>
-      <span className="text-sm font-medium">{label}</span>{children}
-    </label> : <button type="button" className={profileRow} onClick={() => setEditing(true)}>
+    <button type="button" aria-haspopup="dialog" className={profileRow} onClick={open}>
       <span className="text-sm font-medium">{label}</span>
-      <span className="flex min-w-0 items-center gap-1.5 text-text-sub"><span className="truncate">{value || '—'}</span><ChevronRight size={15} aria-hidden="true" /></span>
-    </button>}
+      <span className="flex min-w-0 items-center gap-1.5 text-text-sub"><span className="truncate">{display || '—'}</span><ChevronRight size={15} aria-hidden="true" /></span>
+    </button>
+    <dialog ref={dialog} onClose={() => setOpened(false)} aria-labelledby={title} className="fixed inset-0 m-auto max-h-[85dvh] w-[90%] max-w-sm overflow-y-auto rounded-2xl border border-border bg-surface p-5 text-text backdrop:bg-black/45"
+      onKeyDown={e => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && e.target.type === 'text') {
+          e.preventDefault()
+          apply()
+        }
+      }}>
+      <h2 id={title} className="mb-4 font-display text-lg font-bold">{label}</h2>
+      {opened && render(draft, setDraft)}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+      <div className="mt-5 grid grid-cols-2 gap-3">
+        <button type="button" className="min-h-11 rounded-lg border border-border font-medium" onClick={() => dialog.current?.close()}>{t('取消')}</button>
+        <button type="button" className="min-h-11 rounded-lg bg-text font-semibold text-surface" onClick={apply}>{t('确定')}</button>
+      </div>
+    </dialog>
+  </div>
+}
+
+function BirthdayPicker({ value, today, onChange }: { value: string; today: string; onChange: (value: string) => void }) {
+  const { t, i18n } = useTranslation()
+  const [year, setYear] = useState(Number((value || today).slice(0, 4)))
+  const [month, setMonth] = useState(Number((value || today).slice(5, 7)))
+  const [view, setView] = useState<'year' | 'month' | 'day'>('day')
+  const currentYear = Number(today.slice(0, 4))
+  const months = new Intl.DateTimeFormat(i18n.language, { month: 'long' })
+  const days = new Date(year, month, 0).getDate()
+  return <div>
+    <div className="mb-3 grid grid-cols-2 gap-2">
+      <button type="button" aria-label={t('年')} aria-expanded={view === 'year'} className={profileInputClass + ' inline-flex items-center justify-center gap-2'} onClick={() => setView(view === 'year' ? 'day' : 'year')}>{year} <span aria-hidden="true" className="text-xs text-text-sub">{view === 'year' ? '▴' : '▾'}</span></button>
+      <button type="button" aria-label={t('月')} aria-expanded={view === 'month'} className={profileInputClass + ' inline-flex items-center justify-center gap-2'} onClick={() => setView(view === 'month' ? 'day' : 'month')}>{months.format(new Date(year, month - 1, 1))} <span aria-hidden="true" className="text-xs text-text-sub">{view === 'month' ? '▴' : '▾'}</span></button>
+    </div>
+    {view !== 'day' ? <div className="grid max-h-60 grid-cols-4 gap-1 overflow-y-auto">
+      {Array.from({ length: view === 'year' ? currentYear - 1899 : 12 }, (_, i) => view === 'year' ? currentYear - i : i + 1).map(n =>
+        <button key={n} type="button" aria-pressed={n === (view === 'year' ? year : month)}
+          disabled={view === 'month' && year === currentYear && n > Number(today.slice(5, 7))}
+          className="min-h-10 rounded-lg tabular-nums aria-pressed:bg-text aria-pressed:text-surface disabled:opacity-30"
+          onClick={() => {
+            const y = view === 'year' ? n : year
+            const m = Math.min(view === 'month' ? n : month, y === currentYear ? Number(today.slice(5, 7)) : 12)
+            setYear(y)
+            setMonth(m)
+            if (value) {
+              const d = Math.min(Number(value.slice(8)), new Date(y, m, 0).getDate(),
+                y === currentYear && m === Number(today.slice(5, 7)) ? Number(today.slice(8)) : 31)
+              onChange([y, String(m).padStart(2, '0'), String(d).padStart(2, '0')].join('-'))
+            }
+            setView(view === 'year' ? 'month' : 'day')
+          }}>{view === 'year' ? n : months.format(new Date(year, n - 1, 1))}</button>)}
+    </div> :     <div className="grid grid-cols-7 gap-1">
+      {Array.from({ length: days }, (_, i) => {
+        const date = [year, String(month).padStart(2, '0'), String(i + 1).padStart(2, '0')].join('-')
+        return <button key={date} type="button" aria-label={date} disabled={date > today} aria-pressed={date === value}
+          onClick={() => onChange(date)} className="min-h-10 rounded-lg tabular-nums aria-pressed:bg-text aria-pressed:text-surface disabled:opacity-30">{i + 1}</button>
+      })}
+    </div>}
+    {value && <button type="button" className="mt-2 min-h-10 text-sm text-text-sub" onClick={() => onChange('')}>{t('清除')}</button>}
   </div>
 }
 
 type FieldError = { message: string; field?: string }
 
-function ProfileForm({ title, description, label, dirty, busy, error, onSubmit, children }: {
+function ProfileForm({ title, description, label, dirty, allowUnchanged = false, busy, error, onSubmit, children }: {
   title: string
   description: string
   label: string
+  allowUnchanged?: boolean
   dirty: boolean
   busy: boolean
   error: FieldError | null
@@ -72,7 +147,7 @@ function ProfileForm({ title, description, label, dirty, busy, error, onSubmit, 
         </fieldset>
         <div role="alert" id="profile-form-error" className="text-[13px] text-danger">{error?.message}</div>
         <footer className="sticky bottom-0 bg-bg pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <button type="submit" disabled={busy || !dirty} className="w-full rounded-md bg-text py-3.5 text-sm font-semibold text-bg disabled:opacity-60">
+          <button type="submit" disabled={busy || (!allowUnchanged && !dirty)} className="w-full rounded-md bg-text py-3.5 text-sm font-semibold text-bg disabled:opacity-60">
             {busy ? t('保存中…') : label}
           </button>
         </footer>
@@ -89,7 +164,6 @@ const genderOptions = [
 ] as const
 
 const bodyFields = [
-  { id: 'birthYear', label: '出生年份', min: 1900, max: 2100, integer: true, example: 1995 },
   { id: 'heightCm', label: '身高（cm）', min: 50, max: 250, integer: false, example: 175.5 },
   { id: 'weightKg', label: '体重（kg）', min: 20, max: 300, integer: false, example: 68.5 },
 ] as const
@@ -99,10 +173,10 @@ const goalFields = [
   { id: 'goalMinutes', label: '训练时长（分钟）', max: 10000 },
 ] as const
 
-function EditDetails({ user }: { user: Account }) {
+function EditDetails({ user: initial }: { user: Account }) {
+  const [user, setUser] = useState(initial)
   const { t, i18n } = useTranslation()
   const { updateProfile } = useAuth()
-  const navigate = useNavigate()
   const toast = useToast()
   const fileRef = useRef<HTMLInputElement>(null)
   const [avatar, setAvatar] = useState(user.avatar ?? '')
@@ -110,20 +184,19 @@ function EditDetails({ user }: { user: Account }) {
   const [gender, setGender] = useState<NonNullable<Account['gender']> | ''>(user.gender ?? '')
   const [birthDate, setBirthDate] = useState(user.birthDate ?? '')
   const [body, setBody] = useState({
-    birthYear: String(user.birthYear ?? ''),
     heightCm: String(user.heightCm ?? ''),
     weightKg: String(user.weightKg ?? ''),
   })
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<FieldError | null>(null)
-  const touchInput = isNative || window.matchMedia('(any-pointer: coarse)').matches
   const today = new Intl.DateTimeFormat('sv-SE').format(new Date())
   const dirty = nickname !== user.nickname || avatar !== (user.avatar ?? '') || gender !== (user.gender ?? '')
     || birthDate !== (user.birthDate ?? '') || bodyFields.some(({ id }) => body[id] !== String(user[id] ?? ''))
 
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
+    const picker = event.currentTarget
+    const file = picker.files?.[0]
     if (!file) return
     setReading(true)
     try {
@@ -132,14 +205,15 @@ function EditDetails({ user }: { user: Account }) {
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : t('图片处理失败') })
     } finally {
-      event.target.value = ''
+      picker.value = ''
       setReading(false)
     }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || reading || !dirty) return
+    if (busy || reading) return
+    if (!dirty) { toast(t('资料没有修改')); return }
     const clear: NonNullable<ProfilePatch['clear']> = []
     const patch: ProfilePatch = { clear }
     const name = nickname.trim()
@@ -163,16 +237,14 @@ function EditDetails({ user }: { user: Account }) {
     }
     for (const { id, label, min, max, integer } of bodyFields) {
       const raw = body[id].trim().normalize('NFKC').replace(',', '.')
-      const input = event.currentTarget.elements.namedItem(id) as HTMLInputElement
-      const badInput = input.validity.badInput
-      if (!badInput && raw === String(user[id] ?? '')) continue
-      if (!badInput && !raw) {
+      if (raw === String(user[id] ?? '')) continue
+      if (!raw) {
         clear.push(id)
         continue
       }
       const value = Number(raw)
       const exact = integer ? Number.isInteger(value) : Number(value.toFixed(1)) === value
-      if (badInput || !/^\d+(?:\.\d+)?$/.test(raw) || value < min || value > max || !exact) {
+      if (!/^\d+(?:\.\d+)?$/.test(raw) || value < min || value > max || !exact) {
         return setError({ field: id, message: t(integer ? '{{label}}需填写 {{min}}–{{max}} 范围内的整数'
           : '{{label}}需填写 {{min}}–{{max}} 范围内的数值，最多一位小数', { label: t(label), min, max }) })
       }
@@ -181,9 +253,14 @@ function EditDetails({ user }: { user: Account }) {
     setError(null)
     setBusy(true)
     try {
-      await updateProfile(patch)
+      const saved = await updateProfile(patch)
+      setUser(saved)
+      setNickname(saved.nickname)
+      setAvatar(saved.avatar ?? '')
+      setGender(saved.gender ?? '')
+      setBirthDate(saved.birthDate ?? '')
+      setBody({ heightCm: String(saved.heightCm ?? ''), weightKg: String(saved.weightKg ?? '') })
       toast(t('资料已保存'))
-      navigate('/profile', { replace: true })
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : t('保存失败，请重试') })
     } finally {
@@ -193,55 +270,40 @@ function EditDetails({ user }: { user: Account }) {
 
   return (
     <ProfileForm title={t('编辑资料')} description={t('身体资料选填，用于完善个人档案。')} label={t('保存资料')}
-      dirty={dirty} busy={busy || reading} error={error} onSubmit={save}>
+      dirty={dirty} allowUnchanged busy={busy || reading} error={error} onSubmit={save}>
       <section className="px-1">
-        <div className="mb-3 flex items-center gap-4 py-2">
+        <div className="mb-5 flex flex-col items-center gap-3 py-4 text-center">
           <button type="button" aria-label={t('更换头像')} onClick={() => fileRef.current?.click()}
-            className="relative rounded-full focus-visible:outline-primary">
-            <Avatar user={{ ...user, avatar }} size={88} />
+            className="relative rounded-full focus-visible:outline-text-sub">
+            <Avatar user={{ ...user, avatar }} size={104} />
             <span className="absolute bottom-0 end-0 grid size-7 place-items-center rounded-full border-2 border-bg bg-text text-bg"><Camera size={14} /></span>
           </button>
-          <span className="min-w-0 break-words font-display text-2xl font-bold">{nickname || user.nickname}</span>
           <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
         </div>
-        <ProfileField label={t('昵称')} value={nickname} invalid={error?.field === 'nickname'}>
-          <input id="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={20}
-            autoComplete="nickname" placeholder={t('如 {{example}}', { example: 'Alex' })}
-            aria-invalid={error?.field === 'nickname'} aria-describedby={error?.field === 'nickname' ? 'profile-form-error' : undefined} className={profileInputClass} />
-        </ProfileField>
-
-        <ProfileField label={t('性别')} value={gender ? t(genderOptions.find(option => option.value === gender)!.label) : ''}>
-          <select value={gender} onChange={(event) => setGender(event.target.value as typeof gender)} className={profileInputClass}>
-            {genderOptions.map(({ value, label }) => <option key={value} value={value}>{t(label)}</option>)}
-          </select>
-        </ProfileField>
-        <ProfileField label={t('完整生日（体测选填）')} value={birthDate} invalid={error?.field === 'birthDate'}>
-          <input id="birthDate" type="date" autoComplete="bday" value={birthDate} min="1900-01-01" max={today}
-            onChange={(event) => {
-              const date = event.target.value
+        <div className="rounded-xl border border-border bg-surface px-4">
+          <ProfileField label={t('昵称')} value={nickname} onApply={v => { setNickname(v); setError(null) }}
+            error={error?.field === 'nickname' ? error.message : undefined}
+            render={(v, change) => <input aria-label={t('昵称')} type="text" autoComplete="nickname" maxLength={20} value={v}
+              onChange={e => change(e.target.value)} className={profileInputClass} />} />
+          <ProfileField label={t('性别')} value={gender} display={gender ? t(genderOptions.find(o => o.value === gender)!.label) : ''}
+            onApply={v => setGender(v as typeof gender)} render={(v, change) => <div className="grid gap-2">
+              {genderOptions.map(option => <button key={option.value} type="button" aria-pressed={v === option.value}
+                className="flex min-h-11 items-center justify-between rounded-lg px-3 text-start aria-pressed:bg-surface-2 aria-pressed:font-semibold"
+                onClick={() => change(option.value)}>{t(option.label)}{v === option.value && <Check size={18} aria-hidden="true" />}</button>)}
+            </div>} />
+          <ProfileField label={t('生日')} value={birthDate} error={error?.field === 'birthDate' ? error.message : undefined}
+            onApply={date => {
               setBirthDate(date)
-              if (date) setBody((previous) => ({ ...previous, birthYear: date.slice(0, 4) }))
-            }}
-            aria-invalid={error?.field === 'birthDate'}
-            aria-describedby={error?.field === 'birthDate' ? 'profile-form-error' : undefined}
-            className={profileInputClass} />
-        </ProfileField>
-        {bodyFields.map(({ id, label, min, max, integer, example }) => (
-          <ProfileField key={id} label={t(label)} value={body[id]} invalid={error?.field === id}>
-            <input id={id} name={id} value={body[id]} onChange={(event) => {
-              const value = event.target.value
-              setBody({ ...body, [id]: value })
-              if (id === 'birthYear' && birthDate && value !== birthDate.slice(0, 4)) setBirthDate('')
-            }}
-              type={touchInput ? 'text' : 'number'} inputMode={integer ? 'numeric' : 'decimal'}
-              min={touchInput ? undefined : min} max={touchInput ? undefined : max}
-              step={touchInput ? undefined : integer ? 1 : 0.1}
-              autoComplete={id === 'birthYear' ? 'bday-year' : undefined}
-              placeholder={t('如 {{example}}', { example: example.toLocaleString(i18n.language, { useGrouping: false }) })}
-              className={profileInputClass}
-              aria-invalid={error?.field === id} aria-describedby={error?.field === id ? 'profile-form-error' : undefined} />
-          </ProfileField>
-        ))}
+              setError(null)
+            }} render={(v, change) => <BirthdayPicker value={v} today={today} onChange={change} />} />
+          {bodyFields.map(({ id, label, integer, example }) => <ProfileField key={id} label={t(label)} value={body[id]}
+            error={error?.field === id ? error.message : undefined} onApply={v => {
+              setBody(previous => ({ ...previous, [id]: v }))
+              setError(null)
+            }} render={(v, change) => <input aria-label={t(label)} type="text" inputMode={integer ? 'numeric' : 'decimal'}
+              value={v} onChange={e => change(e.target.value)} className={profileInputClass}
+              placeholder={t('如 {{example}}', { example: example.toLocaleString(i18n.language, { useGrouping: false }) })} />} />)}
+        </div>
       </section>
     </ProfileForm>
   )
@@ -300,8 +362,32 @@ function EditGoals({ user }: { user: Account }) {
   )
 }
 
+function CloudDetails({ id }: { id: string }) {
+  const { refreshProfile } = useAuth()
+  const { t } = useTranslation()
+  const [account, setAccount] = useState<Account>()
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setFailed(false)
+    refreshProfile(id, controller.signal)
+      .then(fresh => { if (!controller.signal.aborted) setAccount(fresh) })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [id, refreshProfile, attempt])
+  if (account) return <EditDetails user={account} />
+  return <div className="px-5 pt-5">
+    <PageHeader title="编辑资料" />
+    {failed ? <div role="alert"><p>{t('资料加载失败')}</p>
+      <button type="button" className="mt-3 min-h-11 underline" onClick={() => setAttempt(n => n + 1)}>{t('重试')}</button>
+    </div> : <p role="status">{t('加载中…')}</p>}
+  </div>
+}
+
 export default function EditProfile({ goals = false }: { goals?: boolean }) {
   const { user } = useAuth()
   if (!user) return null
+  if (!goals && isCloudAccount()) return <CloudDetails id={user.id} key={user.id} />
   return goals ? <EditGoals user={user} key={user.id} /> : <EditDetails user={user} key={user.id} />
 }

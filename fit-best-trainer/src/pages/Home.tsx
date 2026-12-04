@@ -1,16 +1,15 @@
+import MessageCenterLink from '../components/MessageCenterLink'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   ArrowUpRight,
-  Bell,
   ChevronRight,
   Dumbbell,
   ScanLine,
 } from 'lucide-react'
 import { useTrainingOverview } from '../hooks/useTrainingOverview'
-import { messageEndpoint, useMessageRequest } from '../hooks/useMessageRequest'
 import { MACHINES, EXTERNAL_APPS } from '../mock/data'
 import { PIN_MACHINES } from '../mock/pinMachines'
 import { formatVolume, weekVolume } from '../utils/strength'
@@ -68,10 +67,6 @@ export default function Home() {
   const update = useAppUpdates(state => state.automaticUpdate)
   const { devices, connectDevice, machineNavigation } = useDevices()
   const { user, sessionExpired } = useAuth()
-  const { data: messages } = useMessageRequest<{ unreadCount: number }>(
-    `${messageEndpoint}/unread-count`, user && !sessionExpired && hasAccessFor(user.id) ? user.id : undefined, true,
-  )
-  const unread = messages?.unreadCount ?? 0
   const overview = useTrainingOverview(user?.id ?? null, sessionExpired)
   const toast = useToast()
   const navigate = useNavigate()
@@ -171,15 +166,7 @@ export default function Home() {
           </Link>
         )}
         <div className="flex shrink-0 items-center gap-2">
-          <Link to="/profile/messages" state={{ messageEntry: 'home' }}
-            aria-label={unread ? `${t('消息中心')} · ${t('{{count}} 条未读消息', { count: unread })}` : t('消息中心')}
-            className="relative flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface text-text">
-            <Bell size={18} aria-hidden="true" />
-            {unread > 0 && <span aria-hidden="true"
-              className="absolute -right-1 -top-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-              {unread > 99 ? '99+' : unread}
-            </span>}
-          </Link>
+          <MessageCenterLink entry="home" />
           <button
             type="button"
             aria-label={t('扫码')}
