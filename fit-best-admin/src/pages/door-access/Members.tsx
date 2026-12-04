@@ -12,6 +12,9 @@ type Member = {
   user_id: string | null
   nickname: string | null
   contact_phone: string | null
+  sport_preferences: string | null
+  habit_sessions: number | null
+  habit_minutes: number | null
   phone_hint: string | null
   face_id: string | null
 }
@@ -146,11 +149,16 @@ export default function DoorMembers() {
       <Button disabled={!gym} onClick={() => setRefresh(value => value + 1)}>刷新</Button>
     </Space>
     {message && <span role="status">{message}</span>}
-    <Table<Member> rowKey="id" loading={loading} dataSource={members} pagination={false} scroll={{ x: 610 }}
+    <Table<Member> rowKey="id" loading={loading} dataSource={members} pagination={false} scroll={{ x: 830 }}
       locale={{ emptyText: '暂无会员资料' }} columns={[
         { title: '姓名', dataIndex: 'name' },
         { title: '联系电话', dataIndex: 'contact_phone', render: value => value || '未录入' },
         { title: '卡号', render: (_, row) => row.card_no || '未录入' },
+        { title: '健身资料', render: (_, row) => [
+          row.sport_preferences,
+          row.habit_sessions != null && `每周 ${row.habit_sessions} 次`,
+          row.habit_minutes != null && `每次 ${row.habit_minutes} 分钟`,
+        ].filter(Boolean).join(' · ') || '未填写' },
         { title: '人脸照片', render: (_, row) => row.face_id || (canEnrollFace && row.user_id)
           ? <Button onClick={() => openPhoto(row)}>{row.face_id ? '查看照片' : '代录人脸'}</Button>
           : '未录入' },

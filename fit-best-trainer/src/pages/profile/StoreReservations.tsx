@@ -325,7 +325,13 @@ export default function StoreReservations() {
     setLoading(true)
     setAvailability(undefined)
     const load = mine
-      ? request<Booking[]>(api, options).then(setBookings)
+      ? request<Booking[]>(api, options).then(async items => {
+          if (focusedBooking && !items.some(item => item.id === focusedBooking)) {
+            const specific = await request<Booking>(api + '/' + encodeURIComponent(focusedBooking), options)
+            items = [specific, ...items]
+          }
+          if (!controller.signal.aborted) setBookings(items)
+        })
       : Promise.all([
           request<Gym[]>(api + '/gyms', options).then(setGyms),
           gymId ? Promise.all([
@@ -343,7 +349,7 @@ export default function StoreReservations() {
       if (!controller.signal.aborted) setLoading(false)
     })
     return () => controller.abort()
-  }, [gymId, mine, menu, userId, version])
+  }, [gymId, mine, menu, userId, version, focusedBooking])
 
   function show(view: string, value?: string) {
     setError('')

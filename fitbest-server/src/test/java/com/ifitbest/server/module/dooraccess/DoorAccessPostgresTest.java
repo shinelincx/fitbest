@@ -76,6 +76,7 @@ class DoorAccessPostgresTest {
         properties.add("server.address", () -> "127.0.0.1");
         properties.add("FITBEST_DOOR_ACCESS_ENABLED", () -> "true");
         properties.add("FITBEST_DOOR_ACCESS_SYNC_MS", () -> "3600000");
+        properties.add("FITBEST_RESERVATION_MONITOR_MS", () -> "3600000");
         properties.add("FITBEST_HIKIOT_API_BASE", FAKE::baseUrl);
         properties.add("FITBEST_HIKIOT_ENCRYPTED", () -> "true");
         properties.add("FITBEST_HIKIOT_APP_KEY", () -> "test-key");
@@ -131,7 +132,8 @@ class DoorAccessPostgresTest {
                 INSERT INTO notifications(id,user_id,type,title,body,created_at,read_at)
                 VALUES (?,?,'store_reservation','历史通知','历史内容','2026-01-01 23:59:59','2026-01-02 00:00:00')
                 """, old, user);
-            Instant beforeSend = Instant.now().minusSeconds(1);
+            Instant beforeSend = db.queryForObject("SELECT now()", java.sql.Timestamp.class).toInstant()
+                .truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             StoreReservations.notifyUser(db, user, reservation, "预约已取消", "场地临时关闭");
             StoreReservations.notifyUser(db, other, reservation, "他人预约取消", "他人消息正文");
 
@@ -139,7 +141,7 @@ class DoorAccessPostgresTest {
             var newest = first.path("items").get(0);
             String id = newest.path("id").asText();
             assertThat(Instant.parse(newest.path("createdAt").asText()))
-                .isBetween(beforeSend, Instant.now().plusSeconds(1));
+                .isBetween(beforeSend, db.queryForObject("SELECT now()", java.sql.Timestamp.class).toInstant());
             assertThat(newest.path("link").asText()).endsWith("?reservation=" + reservation);
             assertThat(first.path("hasMore").asBoolean()).isTrue();
             var second = json.readTree(call(HttpMethod.GET, inbox + "?page=2&limit=1", userToken, null).getBody());
@@ -190,7 +192,8 @@ class DoorAccessPostgresTest {
         UUID user = UUID.randomUUID();
         db.update("INSERT INTO orgs(id,name,code) VALUES (?, '会员验收', ?)", org, org.toString());
         db.update("INSERT INTO gyms(id,org_id,name,code) VALUES (?,?,'会员试点',?)", gym, org, gym.toString());
-        db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?, '训练昵称',now())", user);
+        db.update("INSERT INTO users(id,nickname,updated_at,sport_preferences,habit_sessions,habit_minutes) "
+            + "VALUES (?, '训练昵称',now(),ARRAY['跑步','游泳'],3,45)", user);
         db.update("""
             INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())
             """, UUID.randomUUID(), user, testPhone(user));
@@ -209,6 +212,10 @@ class DoorAccessPostgresTest {
         assertThat(associated.path("user_id").asText()).isEqualTo(user.toString());
         assertThat(associated.path("name").asText()).isEqualTo("会员姓名");
         assertThat(associated.path("contact_phone").asText()).isEqualTo("021-12345678");
+        assertThat(associated.path("sport_preferences").asText()).isEqualTo("跑步、游泳");
+        assertThat(associated.path("habit_sessions").asInt()).isEqualTo(3);
+        assertThat(associated.path("habit_minutes").asInt()).isEqualTo(45);
+        assertThat(associated.has("weightKg")).isFalse();
 
         var duplicate = call(HttpMethod.POST, path, token, Map.of("name", "另一会员", "cardNo", "000043", "phone", testPhone(user), "accountId", user));
         assertThat(duplicate.getStatusCode().value()).isEqualTo(409);
@@ -364,9 +371,14 @@ class DoorAccessPostgresTest {
             String loser = firstWon ? second : first;
             var confirmed = new ObjectMapper().readTree(firstWon ? a.join().getBody() : b.join().getBody());
             String id = confirmed.path("id").asText();
-            var duplicate = call(HttpMethod.POST, root, winner, body);
+            assertThat(call(HttpMethod.GET,root+"/"+id,winner,null).getBody()).contains(id);
+            assertThat(call(HttpMethod.GET,root+"/"+id,loser,null).getStatusCode().value()).isEqualTo(404);
+            var duplicate = call(HttpMethod.POST, root, winner, firstWon ? firstOrder : secondOrder);
             assertThat(new ObjectMapper().readTree(duplicate.getBody()).path("id").asText()).isEqualTo(id);
             UUID replacement = visitCard(org,gym,firstWon ? firstUser : secondUser);
+            var otherCard = new java.util.HashMap<String,Object>(firstWon ? firstOrder : secondOrder);
+            otherCard.put("benefitId",replacement);
+            assertThat(call(HttpMethod.POST,root,winner,otherCard).getStatusCode().value()).isEqualTo(409);
             String swap = root + "/" + id + "/change-card";
             var wrongQuote = call(HttpMethod.POST, swap, winner, Map.of("benefitId", replacement, "quotedAmount", 2));
             assertThat(wrongQuote.getStatusCode().value()).as("failed swap retains original hold").isEqualTo(409);
@@ -448,9 +460,38 @@ class DoorAccessPostgresTest {
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/gyms/" + gym + "/members", platform,
                 Map.of("name", "预约会员", "cardNo", "000735", "phone", testPhone(user), "accountId", user)).getStatusCode().value()).isEqualTo(200);
             var root = "/api/v1/me/store-reservations";
-            UUID visit = visitCard(org,gym,user);
-            String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(),
-                "endsAt", start.plusHours(1).toString(),"benefitId",visit,"quotedAmount",1)));
+            boolean browser = "true".equals(System.getenv("FITBEST_MEMBERSHIP_BROWSER"));
+            Map<String, Object> browserFixture = Map.of();
+            String id;
+            if (browser) {
+                UUID office = UUID.randomUUID();
+                browserFixture = Map.of("api", http.getRootUri().replace("localhost","127.0.0.1"), "gym",gym,"org",org,
+                    "actor",office,"adminToken",admin(office,org,"org_admin",null,testPhone(office)),"memberToken",token);
+                membershipBrowser("issue", browserFixture);
+                id = db.queryForObject("SELECT id FROM store_reservations WHERE gym_id=? AND user_id=?", UUID.class,gym,user).toString();
+                step(user);
+                assertThat(db.queryForObject("SELECT remote_person FROM door_access_members WHERE org_id=? AND user_id=?",
+                    String.class,org,user)).isEqualTo("PERSON-TEST");
+                var occurred = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).withNano(0).minusMinutes(1);
+                var booking = UUID.fromString(id);
+                db.update("UPDATE store_reservations SET opens_at=?,starts_at=?,ends_at=?,cancel_check_after=now()-interval '1 hour' WHERE id=?",
+                    occurred.minusMinutes(5),occurred,occurred.plusMinutes(60),booking);
+                FAKE.reservationEvents.set(List.of(
+                    Map.of("personNo","PERSON-TEST","deviceSerial",doorSerial,"accessType",4,"authResult",1,
+                        "originId","browser-card","gmtCreate",occurred.toString()),
+                    Map.of("personNo","PERSON-TEST","deviceSerial",doorSerial,"accessType",2,"authResult",1,
+                        "originId","browser-face","gmtCreate",occurred.plusSeconds(6).toString())));
+                events.monitor();
+                events.monitor();
+                assertThat(db.queryForObject("SELECT count(*) FROM membership_entries WHERE operation_id=? AND kind='admission'",
+                    Integer.class,booking)).isOne();
+                membershipBrowser("verify",browserFixture);
+                return;
+            } else {
+                UUID visit = visitCard(org,gym,user);
+                id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(),
+                    "endsAt", start.plusHours(1).toString(),"benefitId",visit,"quotedAmount",1)));
+            }
             FAKE.rows.set(List.of(Map.of("personNo", "OTHER-PERSON", "deviceSerial", doorSerial,
                 "dataType", 2, "operateType", 1, "sendStatus", 1)));
             step(user);
@@ -511,13 +552,18 @@ class DoorAccessPostgresTest {
             var now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).withNano(0);
             db.update("UPDATE store_reservations SET opens_at=?,starts_at=?,ends_at=? WHERE id=?",
                 now.minusMinutes(5), now.plusMinutes(5), now.plusMinutes(60), UUID.fromString(id));
-            var pending = call(HttpMethod.POST, root + "/" + id + "/cancel", token, null);
+            var pending = call(HttpMethod.POST, "/api/v1/admin/store-reservations/" + id + "/cancel", platform,
+                Map.of("reason","门店申请取消","verifiedNoEntry",false));
             assertThat(pending.getStatusCode().value()).isEqualTo(200);
             assertThat(pending.getBody()).contains("\"state\":\"cancel_pending\"");
+            assertThat(pending.getBody()).contains("\"billing_state\":\"held\"");
+            assertThat(call(HttpMethod.POST, root + "/" + id + "/cancel", token, null).getBody()).contains("cancel_pending");
             assertThat(call(HttpMethod.POST, "/api/v1/admin/store-reservations/" + id + "/cancel", platform,
                 Map.of("reason", "现场核对", "verifiedNoEntry", true)).getStatusCode().value()).isEqualTo(409);
             FAKE.reservationEvents.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
-                "accessType", 4, "authResult", 1, "originId", "entry-verified", "gmtCreate", now.minusMinutes(1).toString())));
+                "accessType", 4, "authResult", 1, "originId", "entry-verified", "gmtCreate", now.minusMinutes(1).toString()),
+                Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial, "accessType", 2, "authResult", 1,
+                    "originId", "second-scan", "gmtCreate", now.minusMinutes(1).plusSeconds(6).toString())));
             var attempted = call(HttpMethod.POST, root + "/" + id + "/cancel", token, null);
             assertThat(attempted.getStatusCode().value()).isEqualTo(409);
             assertThat(attempted.getBody()).contains("已经入场不能取消");
@@ -558,6 +604,23 @@ class DoorAccessPostgresTest {
         }
     }
 
+    private static void membershipBrowser(String phase, Map<String,Object> fixture) throws Exception {
+        var script = java.nio.file.Path.of("../fit-best-admin/tests/membership-acceptance.mjs").toAbsolutePath().normalize();
+        var output = java.nio.file.Files.createTempFile("membership-browser-"+phase,".log");
+        var runner = new ProcessBuilder("node",script.toString(),phase).redirectErrorStream(true).redirectOutput(output.toFile());
+        runner.environment().put("FITBEST_MEMBERSHIP_FIXTURE",new ObjectMapper().writeValueAsString(fixture));
+        var process = runner.start();
+        try {
+            assertThat(process.waitFor(180,java.util.concurrent.TimeUnit.SECONDS)).as("browser phase %s timed out",phase).isTrue();
+            String result = java.nio.file.Files.readString(output);
+            assertThat(process.exitValue()).as("browser phase %s: %s",phase,result).isZero();
+            System.out.println(result.strip());
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+            java.nio.file.Files.deleteIfExists(output);
+        }
+    }
+
     private static List<Map<String, Object>> reservationPermission(String serial, String door, int planId, String card) {
         return List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", serial, "userVO", Map.of("infoStatus", 2),
             "cardVO", Map.of("infoStatus", 2, "isSending", false, "dataTypeDetail", card),
@@ -574,6 +637,8 @@ class DoorAccessPostgresTest {
         db.update("DELETE FROM membership_late_reviews WHERE booking_id IN (SELECT id FROM store_reservations WHERE gym_id=?)", gym);
         db.update("DELETE FROM store_reservations WHERE gym_id=?", gym);
         db.update("DELETE FROM membership_entries WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_operations WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_expiry_reminders WHERE card_id IN (SELECT id FROM membership_cards WHERE gym_id=?)", gym);
         db.update("DELETE FROM membership_gym_prices WHERE gym_id=?", gym);
         db.update("DELETE FROM membership_benefits WHERE card_id IN (SELECT id FROM membership_cards WHERE gym_id=?)", gym);
         db.update("DELETE FROM membership_cards WHERE gym_id=?", gym);
@@ -627,6 +692,45 @@ class DoorAccessPostgresTest {
         assertThat(call(HttpMethod.POST,path+"/billing-review",platform,Map.of("approved",true)).getStatusCode().value()).isEqualTo(200);
         assertThat(call(HttpMethod.POST,root+"/"+id+"/billing-confirmation",token,Map.of("confirmed",true)).getBody()).contains("\"review_state\":\"settled\"");
         assertThat(db.queryForObject("SELECT balance FROM membership_benefits WHERE id=?",java.math.BigDecimal.class,benefit)).isEqualByComparingTo("37.50");
+        for (String scenario : List.of("decline","insufficient","transferred","refunded","no-show")) {
+            checkReconciliation(org,gym,first,platform,scenario);
+        }
+    }
+
+    private void checkReconciliation(UUID org, UUID gym, java.time.OffsetDateTime slot, String platform, String scenario) throws Exception {
+        UUID member = UUID.randomUUID();
+        String token = reservationUser(org,member);
+        UUID benefit = visitCard(org,gym,member);
+        String root = "/api/v1/me/store-reservations";
+        UUID booking = UUID.fromString(receipt(call(HttpMethod.POST,root,token,Map.of("gymId",gym,"startsAt",slot.toString(),
+            "endsAt",slot.plusHours(1).toString(),"benefitId",benefit,"quotedAmount",1))));
+        String adminUrl = "/api/v1/admin/store-reservations/"+booking;
+        boolean noShow = "no-show".equals(scenario);
+        var occurred = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).withNano(0).minusHours(noShow ? 2 : 36);
+        db.update("UPDATE store_reservations SET starts_at=?,opens_at=?,ends_at=? WHERE id=?",occurred,occurred,occurred.plusHours(1),booking);
+        if (noShow) {
+            assertThat(call(HttpMethod.GET,"/api/v1/admin/store-reservations/gyms/"+gym+"/billing-reviews",platform,null).getBody())
+                .contains(booking.toString(),"awaiting_verification");
+            assertThat(call(HttpMethod.POST,adminUrl+"/no-entry",platform,Map.of("reason","门店核对当班记录确认未到场")).getBody())
+                .contains("\"billing_state\":\"released\"");
+        } else {
+            events.monitor();
+            assertThat(call(HttpMethod.POST,adminUrl+"/billing-evidence",platform,Map.of("evidence","迟到的指定入口记录","occurredAt",occurred.toString()))
+                .getStatusCode().value()).isEqualTo(200);
+            assertThat(call(HttpMethod.POST,adminUrl+"/billing-review",platform,Map.of("approved",true)).getStatusCode().value()).isEqualTo(200);
+            if ("refunded".equals(scenario)) db.update("UPDATE membership_cards SET state='refunded' WHERE id=(SELECT card_id FROM membership_benefits WHERE id=?)",benefit);
+            if ("insufficient".equals(scenario)) db.update("UPDATE membership_benefits SET balance=0 WHERE id=?",benefit);
+            if ("transferred".equals(scenario)) {
+                UUID recipient = UUID.randomUUID();
+                db.update("INSERT INTO door_member_profiles(id,org_id,gym_id,name) VALUES(?,?,?,'测试受让人')",recipient,org,gym);
+                db.update("UPDATE membership_cards SET member_id=? WHERE id=(SELECT card_id FROM membership_benefits WHERE id=?)",recipient,benefit);
+            }
+            boolean confirmed = !"decline".equals(scenario);
+            assertThat(call(HttpMethod.POST,root+"/"+booking+"/billing-confirmation",token,Map.of("confirmed",confirmed)).getBody())
+                .contains(confirmed ? "\"review_state\":\"difference\"" : "\"review_state\":\"declined\"");
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM membership_entries WHERE operation_id=?",Integer.class,booking)).isZero();
+        assertThat(db.queryForObject("SELECT held FROM membership_benefits WHERE id=?",Integer.class,benefit)).isZero();
     }
 
     private UUID visitCard(UUID org, UUID gym, UUID user) {
@@ -954,7 +1058,7 @@ class DoorAccessPostgresTest {
     }
 
     private void step(UUID user) {
-        db.update("UPDATE door_access_grants SET next_attempt=now() WHERE user_id=?", user);
+        db.update("UPDATE door_access_grants SET next_attempt=now()-interval '1 day' WHERE user_id=?", user);
         sync.sync();
     }
 

@@ -24,8 +24,7 @@ public class ReservationBilling {
     record Option(UUID benefitId, UUID cardId, UUID memberId, String name, String kind,
                   LocalDate startsOn, LocalDate endsOn, BigDecimal available, BigDecimal amount) {
         boolean covers(LocalDate first, LocalDate last) {
-            return !startsOn.isAfter(first) && (endsOn == null || !endsOn.isBefore(last))
-                && amount != null && available.compareTo(amount) >= 0;
+            return !startsOn.isAfter(first) && (endsOn == null || !endsOn.isBefore(last));
         }
     }
 
@@ -51,6 +50,11 @@ public class ReservationBilling {
     }
 
     static List<Option> covering(List<Option> options, OffsetDateTime start, OffsetDateTime end, String timezone) {
+        return validOnDates(options,start,end,timezone).stream()
+            .filter(option -> option.amount()!=null && option.available().compareTo(option.amount())>=0).toList();
+    }
+
+    private static List<Option> validOnDates(List<Option> options, OffsetDateTime start, OffsetDateTime end, String timezone) {
         var zone = ZoneId.of(timezone);
         var first = start.atZoneSameInstant(zone).toLocalDate();
         var last = end.minusNanos(1).atZoneSameInstant(zone).toLocalDate();
@@ -69,10 +73,7 @@ public class ReservationBilling {
     }
 
     static String shortfall(List<Option> options, OffsetDateTime start, OffsetDateTime end, String timezone) {
-        var zone = ZoneId.of(timezone);
-        var first = start.atZoneSameInstant(zone).toLocalDate();
-        var last = end.minusNanos(1).atZoneSameInstant(zone).toLocalDate();
-        var inDate = options.stream().filter(o -> !o.startsOn().isAfter(first) && (o.endsOn()==null || !o.endsOn().isBefore(last))).toList();
+        var inDate = validOnDates(options,start,end,timezone);
         if (inDate.isEmpty()) return "卡有效期未覆盖整个预约时段";
         if (inDate.stream().allMatch(o -> o.amount()==null)) return "该门店尚未配置储值入场价";
         return "扣除其他预约的预占后，可用次数或余额不足";

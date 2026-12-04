@@ -37,11 +37,13 @@ class ReservationBillingReviews {
         return db.queryForList("""
             SELECT b.id AS booking_id,b.gym_id,g.name AS gym_name,b.starts_at,b.ends_at,b.entered_at,b.entry_reference,
                    m.name AS member_name,c.name AS card_name,t.kind AS benefit_kind,h.amount,
-                   coalesce(r.state,'unverified') AS review_state,r.evidence,r.occurred_at,r.submitted_at
+                   coalesce(r.state,CASE WHEN h.state='held' THEN 'awaiting_verification' ELSE 'unverified' END) AS review_state,
+                   r.evidence,r.occurred_at,r.submitted_at
             FROM store_reservations b JOIN gyms g ON g.id=b.gym_id JOIN membership_reservations h ON h.booking_id=b.id
             JOIN door_member_profiles m ON m.id=h.member_id JOIN membership_cards c ON c.id=h.card_id
             JOIN membership_benefits t ON t.id=h.benefit_id LEFT JOIN membership_late_reviews r ON r.booking_id=b.id
-            WHERE b.gym_id=? AND (h.state='unverified' OR r.booking_id IS NOT NULL)
+            WHERE b.gym_id=? AND (h.state='unverified' OR r.booking_id IS NOT NULL OR
+                (h.state='held' AND b.ends_at<=now() AND b.entered_at IS NULL))
             ORDER BY CASE WHEN r.state IS NULL OR r.state='submitted' THEN 0 ELSE 1 END,b.ends_at DESC
             """, gym);
     }

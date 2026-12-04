@@ -21,6 +21,9 @@ class DoorMemberProfiles {
 
     private static final String PROFILE = """
         SELECT p.id,p.name,p.contact_phone,p.card_no,p.user_id,u.nickname,
+          CASE WHEN u.status='active' THEN array_to_string(u.sport_preferences,'、') END AS sport_preferences,
+          CASE WHEN u.status='active' THEN u.habit_sessions END AS habit_sessions,
+          CASE WHEN u.status='active' THEN u.habit_minutes END AS habit_minutes,
           (SELECT r.id FROM door_access_requests r WHERE r.user_id=u.id AND u.status='active'
               AND r.kind='face' AND r.state='approved' AND r.oss_key IS NOT NULL AND r.consent_at IS NOT NULL) AS face_id,
           CASE WHEN u.status='active' THEN (

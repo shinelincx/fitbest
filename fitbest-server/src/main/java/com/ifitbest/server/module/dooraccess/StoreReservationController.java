@@ -128,6 +128,11 @@ class StoreReservationUserController {
         return reservations.replacementCards(user,id);
     }
 
+    @GetMapping("/{id}")
+    Map<String,Object> mine(@CurrentUser UUID user, @PathVariable UUID id) {
+        return reservations.mine(user,id);
+    }
+
     @PostMapping("/{id}/change-card")
     Map<String,Object> changeCard(@CurrentUser UUID user, @PathVariable UUID id, @RequestBody StoreReservations.CardSelection input) {
         return reservations.changeCard(user,id,input);

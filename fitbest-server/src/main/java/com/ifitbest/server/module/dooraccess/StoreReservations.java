@@ -194,6 +194,12 @@ class StoreReservations {
         return db.queryForList(BOOKING + " WHERE b.user_id=? ORDER BY b.starts_at DESC LIMIT 100", user);
     }
 
+    Map<String,Object> mine(UUID user, UUID booking) {
+        var row = access.first(BOOKING + " WHERE b.id=? AND b.user_id=?",booking,user);
+        if (row==null) throw notFound("预约不存在");
+        return row;
+    }
+
     record CardSelection(UUID benefitId, BigDecimal quotedAmount) {}
 
     private Map<String,Object> changeableBooking(UUID user, UUID id) {
@@ -239,10 +245,16 @@ class StoreReservations {
         var gym = gym(selection.gymId(), true);
         var start = selection.startsAt().withOffsetSameInstant(ZoneOffset.UTC);
         var existing = access.first("""
-            SELECT id,ends_at FROM store_reservations WHERE user_id=? AND gym_id=? AND starts_at=? AND state<>'cancelled'
+            SELECT b.id,b.ends_at,h.benefit_id,h.amount FROM store_reservations b
+            LEFT JOIN membership_reservations h ON h.booking_id=b.id
+            WHERE b.user_id=? AND b.gym_id=? AND b.starts_at=? AND b.state<>'cancelled'
             """, user, gym.id(), start);
         if (existing != null) {
             if (!selection.endsAt().isEqual(time(existing, "ends_at"))) throw conflict("该时段与已有预约时间不同");
+            if (existing.get("benefit_id")!=null && (!existing.get("benefit_id").equals(selection.benefitId())
+                || selection.quotedAmount()==null || selection.quotedAmount().compareTo((BigDecimal)existing.get("amount"))!=0)) {
+                throw conflict("该时段已有使用其他权益或报价的预约，请在预约记录中核对或换卡");
+            }
             return booking((UUID) existing.get("id"));
         }
         var rule = rule(gym.id());
@@ -480,15 +492,21 @@ class StoreReservations {
             INSERT INTO store_reservation_rules(gym_id,exceptions) VALUES(?,?::jsonb)
             ON CONFLICT(gym_id) DO UPDATE SET exceptions=excluded.exceptions
             """, gymId, encode(exceptions));
-        int count = 0;
+        int count = 0, pending = 0;
         for (var booking : impacted(gymId, input.date())) {
             UUID id = (UUID) booking.get("id");
             var row = access.first("SELECT * FROM store_reservations WHERE id=? FOR UPDATE", id);
-            if (finishCancellation(row, reason)) count++;
+            if (row.get("entered_at")!=null) continue;
+            if (time(row,"opens_at").isAfter(OffsetDateTime.now())) {
+                if (finishCancellation(row,reason)) count++;
+            } else if (!events.markEntered(row)) {
+                requestVerification(row,reason);
+                pending++;
+            }
         }
         access.record(actor, gym.orgId(), gymId, "reservation.gym.close", gymId,
-            Map.of("date", input.date().toString(), "reason", reason, "count", count));
-        return Map.of("cancelled", count);
+            Map.of("date", input.date().toString(), "reason", reason, "count", count, "pending",pending));
+        return Map.of("cancelled", count, "pending",pending);
     }
 
     @Transactional
@@ -496,6 +514,7 @@ class StoreReservations {
         String reason = requiredReason(input.reason());
         var row = adminBooking(actor, id);
         var gym = scopedGym(actor, (UUID) row.get("gym_id"), false, false);
+        if (row.get("entered_at")!=null || "cancelled".equals(row.get("state"))) return booking(id);
         if ("cancel_pending".equals(row.get("state"))) {
             if (events.markEntered(row)) return booking(id);
             if (!input.verifiedNoEntry() || access.first("""
@@ -505,6 +524,12 @@ class StoreReservations {
             }
         } else if (!time(row, "ends_at").isAfter(OffsetDateTime.now(ZoneOffset.UTC))) {
             throw conflict("预约时段已结束");
+        } else if (!time(row,"opens_at").isAfter(OffsetDateTime.now())) {
+            if (!events.markEntered(row)) {
+                requestVerification(row,reason);
+                access.record(actor,gym.orgId(),gym.id(),"reservation.cancel_pending",id,Map.of("reason",reason));
+            }
+            return booking(id);
         }
         if (finishCancellation(row, reason)) {
             access.record(actor, gym.orgId(), gym.id(), "reservation.cancel", id, Map.of("reason", reason, "verifiedNoEntry", input.verifiedNoEntry()));
@@ -517,6 +542,17 @@ class StoreReservations {
         if (row == null) throw notFound("预约不存在");
         scopedGym(actor, (UUID) row.get("gym_id"), false, false);
         return row;
+    }
+
+    private void requestVerification(Map<String,Object> row, String reason) {
+        UUID id = (UUID)row.get("id");
+        if (db.update("""
+            UPDATE store_reservations SET state='cancel_pending',cancellation_requested_at=now(),cancel_reason=?
+            WHERE id=? AND state='confirmed' AND entered_at IS NULL
+            """,reason,id)==1) {
+            revoke(id);
+            notifyUser(db,(UUID)row.get("user_id"),id,"预约取消待核实",reason+"。门店正在核对入场，预占权益将在核实后处理。");
+        }
     }
 
     @Transactional
