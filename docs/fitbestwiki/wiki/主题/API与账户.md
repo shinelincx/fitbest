@@ -93,6 +93,8 @@ Content-Type: application/json
 
 **2026-12-03 · 已授权发布。** 用户要求推送并部署 Issue #18。沿用 `main` 的 GitHub Actions 流程完成构建、镜像发布和生产部署。发布前远端主线为 `025f93f0`，该提交上次流水线停在 Java 环境准备，生产仍运行前一次成功交付的版本。已从公网核对健康 `UP`、已发布成员绑定和待发布补录路由。部署后核对部署版本、健康、两个接口的 OpenAPI 和匿名授权拦截。 [前一次生产部署](https://github.com/shinelincx/fitbest/actions/runs/47245091984) · [主线环境准备中断](https://github.com/shinelincx/fitbest/actions/runs/47247016007) · [[wiki/主题/构建发布与部署#CI 与发布]]
 
+**已部署并通过公网复验。** 太平洋时间 2026-12-03 18:26:15，流水线确认生产服务和 Web 镜像已切换到 `13943dc1`，其中包含主线已有的 HYROX 提交 `025f93f0`。18:26:32，生产健康为 `UP`。在线 OpenAPI 列出补录 PATCH、必需设备密钥和用户 Bearer，以及成员绑定和档案补录共有的 `cmUid`、`missingFields` 与 `fillableFields`。匿名访问两条路由均收到原生 HTTP 401。真实设备扫码写入、秤屏继续体测和现场网络超时重试待真机联调。 [生产部署任务](https://github.com/shinelincx/fitbest/actions/runs/47249109477/job/144763816431) · [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs) · [[raw/S19-CM 体测接入需求与基线#2026-12-03 · 秤端补录生产结果]]
+
 ## CM 体测接入与记录查看
 
 **2026-12-01 · 首轮规则已确认。** 交付范围包含 Issue #14 的服务端设备成员绑定与六个乐福 `/cm` 接口、体测独立结构化存储、本人历史与详情及后台核对入口。用户提出的「独立表单」按独立数据库表和记录查看页处理。设备 Android 端按 Issue 分工接入，实际交付手机 App 和 CM 体测仪共同参与真机验收。 [GitHub Issue #14](https://github.com/shinelincx/fitbest/issues/14) · [[wiki/来源/S19 摘要]]

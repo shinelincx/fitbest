@@ -33,3 +33,8 @@
 
 - Issue #18 的可见版本更新时间为 `2026-12-04T01:41:35Z`（太平洋时间 12 月 3 日），状态为开放，检索时无评论。后端提供专用 PATCH，按字段补齐本人主档案，保持绑定 UID 并返回可补项。 [GitHub Issue #18](https://github.com/shinelincx/fitbest/issues/18)
 - 实施基线为 `025f93f01f2da1bb66130bd5db2f77b8cb8038df`。手机档案更新和扫码领取已使用用户行锁。既有成员绑定复用设备、会话和档案数据。 [成员绑定源码](https://github.com/shinelincx/fitbest/blob/025f93f01f2da1bb66130bd5db2f77b8cb8038df/fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmMeasurements.java) · [手机档案服务源码](https://github.com/shinelincx/fitbest/blob/025f93f01f2da1bb66130bd5db2f77b8cb8038df/fitbest-server/src/main/java/com/ifitbest/server/module/user/UsersService.java)
+
+## 2026-12-03 · 秤端补录生产结果
+
+- `13943dc14df01379755951aaf1cdd083c7330e7a` 推送主线后，构建和测试、镜像发布、生产部署均成功。生产任务在太平洋时间 18:26:15 输出 `Production deployment verified`，18:26:16 完成。 [发布流水线](https://github.com/shinelincx/fitbest/actions/runs/47249109477) · [部署任务](https://github.com/shinelincx/fitbest/actions/runs/47249109477/job/144763816431)
+- 18:26:32 从公网验证健康为 `UP`。生产 OpenAPI 含补录五个字段、设备密钥和 Bearer，以及两条路由共享的绑定响应字段。两条路由的匿名 JSON 请求均返回 HTTP 401，错误体含 `code` 与 `message`。 [健康探针](https://cloud.thinkfiter.com/actuator/health) · [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs)
