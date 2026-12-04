@@ -317,6 +317,71 @@ class DoorAccessPostgresTest {
     }
 
     @Test
+    void independentlySavedReservationSectionsPreservePreviouslySavedValues() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID gym = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?, '预约配置验收', ?)", org, org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code) VALUES (?,?,'预约配置门店',?)", gym, org, gym.toString());
+        String token = admin(actor, org, "org_admin", null, testPhone(actor));
+        String path = "/api/v1/admin/store-reservations/gyms/" + gym;
+        var weekly = List.of(Map.of("day", 1, "start", "18:00", "end", "19:00", "capacity", 2));
+        var exceptions = List.of(Map.of("date", "2026-12-24", "periods", List.of()));
+        assertThat(call(HttpMethod.PUT, path + "?section=schedule", token, Map.of("weekly", weekly))
+            .getStatusCode().value()).isEqualTo(200);
+        assertThat(call(HttpMethod.PUT, path + "?section=exceptions", token, Map.of("exceptions", exceptions))
+            .getStatusCode().value()).isEqualTo(200);
+        var response = call(HttpMethod.PUT, path + "?section=rules", token,
+            Map.of("enabled", false, "daysAhead", 14, "cutoffMinutes", 45, "earlyMinutes", 0, "weekly", List.of()));
+        assertThat(response.getStatusCode().value()).withFailMessage(response.getBody()).isEqualTo(200);
+        var rule = new ObjectMapper().readTree(response.getBody());
+        assertThat(rule.path("cutoffMinutes").asInt()).isEqualTo(45);
+        assertThat(rule.path("weekly").get(0).path("capacity").asInt()).isEqualTo(2);
+        assertThat(rule.path("exceptions").get(0).path("date").asText()).isEqualTo("2026-12-24");
+    }
+
+    @Test
+    void independentlySavedAssetRecordsPreserveRelatedFieldsAndIdentity() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        UUID model = UUID.randomUUID();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?, '资产配置验收', ?)", org, org.toString());
+        db.update("INSERT INTO machine_models(id,org_id,type,model) VALUES (?,?,'treadmill','独立配置型号')", model, org);
+        String token = admin(actor, org, "org_admin", null, testPhone(actor));
+        assetCommand(token, "modelSpecs", Map.of("model", model, "months", 24,
+            "parameters", Map.of("load", "140"), "attachments", List.of()));
+        assertThat(db.queryForObject("SELECT prefix FROM asset_model_specs WHERE model_id=?", String.class, model)).isNull();
+        String prefix = "MT-" + model.toString().substring(0, 8);
+        assetCommand(token, "modelSerial", Map.of("model", model, "prefix", prefix, "template", "{model}-{seq}", "digits", 5));
+        assertThat(db.queryForObject("SELECT warranty_months FROM asset_model_specs WHERE model_id=?", Integer.class, model)).isEqualTo(24);
+        assetCommand(token, "modelSpecs", Map.of("model", model, "months", 18,
+            "parameters", Map.of("load", "135"), "attachments", List.of()));
+        assertThat(db.queryForObject("SELECT prefix FROM asset_model_specs WHERE model_id=?", String.class, model)).isEqualTo(prefix);
+
+        UUID dealer = UUID.fromString(assetCommand(token, "dealerProfile", Map.of("factory", org, "name", "原渠道",
+            "region", "华南", "tier", "一级", "qualification", "核验通过")));
+        assetCommand(token, "dealerCredit", Map.of("dealer", dealer, "credit", "28000", "term", 30));
+        assetCommand(token, "dealerProfile", Map.of("dealer", dealer, "factory", org, "name", "更名渠道",
+            "region", "华东", "tier", "一级", "qualification", "已复核"));
+        assertThat(db.queryForObject("SELECT credit_limit::int FROM asset_dealers WHERE id=?", Integer.class, dealer)).isEqualTo(28000);
+        assertThat(db.queryForObject("SELECT name FROM asset_dealers WHERE id=?", String.class, dealer)).isEqualTo("更名渠道");
+
+        assetCommand(token, "grant", Map.of("kind", "production", "target", org, "member", actor));
+        var context = call(HttpMethod.GET, "/api/v1/admin/assets/context", token, null);
+        assertThat(context.getStatusCode().value()).withFailMessage(context.getBody()).isEqualTo(200);
+        assertThat(new ObjectMapper().readTree(context.getBody()).path("grants").get(0).path("member").asText())
+            .isEqualTo(actor.toString());
+    }
+
+    private String assetCommand(String token, String action, Map<String, Object> body) throws IOException {
+        var headers = headers(token);
+        headers.set("Idempotency-Key", UUID.randomUUID().toString());
+        var result = http.exchange("/api/v1/admin/assets/actions/" + action, HttpMethod.POST,
+            new HttpEntity<>(body, headers), String.class);
+        return receipt(result);
+    }
+
+    @Test
     void concurrentRequestsReserveOnlyOneSeatAndCancellationReturnsIt() throws Exception {
         UUID org = UUID.randomUUID();
         UUID gym = UUID.randomUUID();

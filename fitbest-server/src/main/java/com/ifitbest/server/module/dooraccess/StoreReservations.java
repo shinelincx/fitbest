@@ -94,7 +94,24 @@ class StoreReservations {
 
     @Transactional
     public Rule saveRule(AdminPayload actor, UUID id, Rule rule) {
+        return saveRule(actor, id, rule, null);
+    }
+
+    @Transactional
+    public Rule saveRule(AdminPayload actor, UUID id, Rule rule, String section) {
         var gym = scopedGym(actor, id, true, true);
+        Rule current = rule(id);
+        if (section != null) {
+            rule = switch (section) {
+                case "rules" -> new Rule(rule.enabled(), rule.deviceId(), rule.daysAhead(),
+                    rule.cutoffMinutes(), rule.earlyMinutes(), current.weekly(), current.exceptions());
+                case "schedule" -> new Rule(current.enabled(), current.deviceId(), current.daysAhead(),
+                    current.cutoffMinutes(), current.earlyMinutes(), rule.weekly(), current.exceptions());
+                case "exceptions" -> new Rule(current.enabled(), current.deviceId(), current.daysAhead(),
+                    current.cutoffMinutes(), current.earlyMinutes(), current.weekly(), rule.exceptions());
+                default -> throw conflict("预约配置类型无效");
+            };
+        }
         validate(rule);
         if (rule.deviceId() != null) {
             var devices = db.queryForList("""
@@ -117,7 +134,7 @@ class StoreReservations {
         if (rule.enabled() && (!"active".equals(gym.status()) || !cloud.enabled())) {
             throw conflict("请先启用门店和门禁应用");
         }
-        if (!Objects.equals(rule.deviceId(), rule(id).deviceId()) && Boolean.TRUE.equals(
+        if (!Objects.equals(rule.deviceId(), current.deviceId()) && Boolean.TRUE.equals(
             db.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM store_reservations WHERE gym_id=? AND state<>'cancelled' AND ends_at>now())
                 """, Boolean.class, id))) {

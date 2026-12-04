@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Form, Input, InputNumber, Modal, Space, Switch, Table, Tag, Typography, message } from 'antd'
-import Regions from './Regions'
 import { systemApi, type MachineTypeItem } from '@/api/system'
 
 export default function Catalog() {
@@ -42,7 +41,7 @@ export default function Catalog() {
   return (
     <Space orientation="vertical" size="large" style={{ width: '100%' }}>
       {messageContext}
-      <Card title="器械类型" extra={<Button onClick={load}>刷新</Button>}>
+      <Card extra={<Button onClick={load}>刷新</Button>}>
         <Table<MachineTypeItem> rowKey="code" dataSource={rows} loading={loading} pagination={false} columns={[
           { title: '代码', dataIndex: 'code', render: code => <Typography.Text code>{code}</Typography.Text> },
           { title: '名称', dataIndex: 'label' },
@@ -51,7 +50,6 @@ export default function Catalog() {
           { title: '操作', render: (_, row) => <Button type="link" onClick={() => { form.setFieldsValue(row); setEditing(row) }}>编辑</Button> },
         ]} />
       </Card>
-      <Regions />
       <Modal title={'编辑器械类型 ' + (editing?.code ?? '')} open={!!editing} forceRender
         onCancel={() => setEditing(null)} onOk={() => form.submit()} confirmLoading={saving}>
         <Form form={form} layout="vertical" onFinish={saveType} disabled={saving}>

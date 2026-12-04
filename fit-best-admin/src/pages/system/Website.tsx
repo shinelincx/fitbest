@@ -31,7 +31,7 @@ const trainingPaths = [
   ['/btwe/', 'BTWE 首页'], ['/btwe/HD/', 'BTWE HD'], ['/btwe/#/train', 'BTWE 训练'], ['/btwe/#/plans', 'BTWE 计划'],
 ].map(([value, label]) => ({ value, label }))
 
-export default function Website() {
+export default function Website({ view = 'content' }: { view?: 'content' | 'history' }) {
   const actor = useAdminStore(s => s.admin)
   const editor = canEditWebsite(actor)
   const publisher = canPublishWebsite(actor)
@@ -110,7 +110,7 @@ export default function Website() {
   return (
     <div className="admin-overview">
       {modalContext}
-      <div className="admin-website-grid">
+      {view === 'content' && <div className="admin-website-grid">
         <div>
           <div className="admin-actions">
             {dirty && <Tag color="orange">草稿未保存</Tag>}
@@ -155,8 +155,8 @@ export default function Website() {
             <Button href="/fitbestwebsite/" target="_blank" rel="noopener">打开已发布官网</Button>
           </Space>
         </Card>
-      </div>
-      <Card title="发布记录">
+      </div>}
+      {view === 'history' && <Card extra={<Button onClick={refresh} loading={busy}>刷新</Button>}>
         <Table<Publication> rowKey="version" dataSource={versions} loading={busy} scroll={{ x: 560 }}
           pagination={{ pageSize: 10 }} columns={[
             { title: '版本', dataIndex: 'version' },
@@ -166,7 +166,7 @@ export default function Website() {
             { title: '操作', render: (_, row, index) => publisher && index > 0 &&
               <Button type="link" disabled={dirty || busy} onClick={() => confirmPublish(row.version)}>恢复此版本</Button> },
           ]} />
-      </Card>
+      </Card>}
       <Modal title="离开官网编辑？" open={blocker.state === 'blocked'} onCancel={() => blocker.reset?.()}
         footer={<Space wrap>
           <Button autoFocus onClick={() => blocker.reset?.()}>继续编辑</Button>

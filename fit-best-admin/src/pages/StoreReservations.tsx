@@ -3,7 +3,6 @@ import { Alert, Button, DatePicker, Input, InputNumber, Modal, Select, Switch, T
 import dayjs from 'dayjs'
 import http from '@/api/http'
 import { adminApi } from '@/api/admin'
-import { useAdminStore } from '@/store/admin'
 
 const api = '/admin/store-reservations'
 const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map((label, i) => ({ label, value: i + 1 }))
@@ -28,8 +27,8 @@ type Booking = {
 }
 
 const defaultPeriod = (): Period => ({ start: '18:00', end: '19:00', capacity: 1 })
-const flex = { display: 'flex', flexWrap: 'wrap' as const, gap: 12, alignItems: 'end' as const }
-const field = { display: 'grid', gap: 4 }
+const flex = { display: 'flex', flexWrap: 'wrap' as const, gap: 12, alignItems: 'center' as const }
+const field = { display: 'inline-flex', alignItems: 'center', gap: 8 }
 const section = { display: 'grid', gap: 12 }
 function local(value: string, timeZone: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
@@ -53,15 +52,12 @@ function PeriodFields({ period, change, label }: { period: Period; change: (valu
   </>
 }
 
-export default function StoreReservations() {
-  const role = useAdminStore(s => s.admin?.role)
-  const canConfigure = role === 'super' || role === 'org_admin'
+export default function StoreReservations({ view = 'bookings' }: { view?: 'bookings' | 'rules' | 'schedule' | 'exceptions' | 'closures' | 'verification' }) {
   const [gyms, setGyms] = useState<{ id: string; name: string; orgName: string }[]>([])
   const [gym, setGym] = useState('')
   const [rule, setRule] = useState<Rule>()
   const [devices, setDevices] = useState<Device[]>([])
   const [rows, setRows] = useState<Booking[]>([])
-  const [view, setView] = useState<'bookings' | 'rules'>('bookings')
   const [date, setDate] = useState<string>()
   const [state, setState] = useState<string>()
   const [door, setDoor] = useState<string>()
@@ -92,16 +88,18 @@ export default function StoreReservations() {
   }, [])
 
   useEffect(() => {
-    if (!gym) return
+    if (!gym || view === 'closures') return
     const controller = new AbortController()
     const signal = controller.signal
     const path = api + '/gyms/' + gym
-    const work = view === 'rules'
+    const work = view === 'rules' || view === 'verification'
       ? Promise.all([http.get<Rule>(path, { signal }), http.get<Device[]>(path + '/devices', { signal })])
           .then(([settings, targets]) => {
             if (!signal.aborted) { setRule(settings); setDevices(targets) }
           })
-      : http.get<Booking[]>(path + '/bookings', { signal, params: { date, state, door, offset: page * 100 } })
+      : view !== 'bookings'
+        ? http.get<Rule>(path, { signal }).then(settings => { if (!signal.aborted) setRule(settings) })
+        : http.get<Booking[]>(path + '/bookings', { signal, params: { date, state, door, offset: page * 100 } })
           .then(data => { if (!signal.aborted) setRows(data) })
     work.catch(() => { if (!signal.aborted) setError('加载失败，请刷新后重试') })
     return () => controller.abort()
@@ -157,10 +155,8 @@ export default function StoreReservations() {
     <div style={flex}>
       <label style={field}>门店
         <Select aria-label="门店" value={gym || undefined} style={{ minWidth: 160 }} disabled={busy} options={gyms.map(item => ({ value: item.id, label: item.name + ' · ' + item.orgName }))}
-          onChange={value => { setGym(value); setRule(undefined); setDevices([]); setRows([]); setPage(0); setProof(''); setLead(null); setEarly(false); setNotice(''); setError('') }} />
+          onChange={value => { setGym(value); setRule(undefined); setDevices([]); setRows([]); setPage(0); setProof(''); setLead(null); setEarly(false); setClosureDate(undefined); setAffected(null); setNotice(''); setError('') }} />
       </label>
-      <Button type={view === 'bookings' ? 'primary' : 'default'} onClick={() => setView('bookings')}>预约记录</Button>
-      {canConfigure && <Button type={view === 'rules' ? 'primary' : 'default'} onClick={() => setView('rules')}>预约配置</Button>}
       <Button disabled={!gym || busy} onClick={reload}>刷新</Button>
     </div>
     {error && <Alert type="error" showIcon title={error} />}
@@ -186,9 +182,9 @@ export default function StoreReservations() {
         <Button disabled={rows.length < 100} onClick={() => setPage(page + 1)}>下一页</Button>
       </div>
     </>}
-    {gym && view === 'rules' && rule && <>
-      <section style={section} aria-label="门店预约规则">
-        <div style={flex}>
+    {gym && rule && (view === 'rules' || view === 'schedule' || view === 'exceptions') && (
+      <section className="admin-list-panel" style={section}>
+        {view === 'rules' && <div style={flex}>
           <label style={field}>开放预约
             <Switch aria-label="开放预约" checked={rule.enabled} onChange={enabled => changeRule({ enabled })} />
           </label>
@@ -206,8 +202,8 @@ export default function StoreReservations() {
           <label style={field}>提前入场分钟数
             <InputNumber aria-label="提前入场分钟数" min={0} max={120} value={rule.earlyMinutes} onChange={value => changeRule({ earlyMinutes: value ?? 0 })} />
           </label>
-        </div>
-        <h3 style={{ margin: 0 }}>每周排班</h3>
+        </div>}
+        {view === 'schedule' && <>
         {rule.weekly.map((period, index) => <div key={index} style={flex}>
           <label style={field}>星期
             <Select aria-label={'排班星期 ' + (index + 1)} style={{ minWidth: 90 }} value={period.day} options={weekdays}
@@ -218,7 +214,8 @@ export default function StoreReservations() {
           <Button onClick={() => changeRule({ weekly: rule.weekly.filter((_, i) => i !== index) })}>移除</Button>
         </div>)}
         <div><Button onClick={() => changeRule({ weekly: [...rule.weekly, { ...defaultPeriod(), day: 1 }] })}>添加每周时段</Button></div>
-        <h3 style={{ margin: 0 }}>指定日期例外</h3>
+        </>}
+        {view === 'exceptions' && <>
         {rule.exceptions.map((item, index) => {
           const update = (value: Exception) => changeRule({ exceptions: rule.exceptions.map((other, i) => i === index ? value : other) })
           return <div style={section} key={index}>
@@ -237,13 +234,16 @@ export default function StoreReservations() {
             </div>)}
           </div>
         })}
-        <div style={flex}>
-          <Button onClick={() => changeRule({ exceptions: [...rule.exceptions, { date: '', periods: [] }] })}>添加日期例外</Button>
-          <Button type="primary" loading={busy} onClick={() => void action(async () => { setRule(await http.put<Rule>(path, rule)) }, '预约规则已保存')}>保存预约规则</Button>
-        </div>
+        <div><Button onClick={() => changeRule({ exceptions: [...rule.exceptions, { date: '', periods: [] }] })}>添加日期例外</Button></div>
+        </>}
+        <div><Button type="primary" loading={busy}
+          onClick={() => void action(async () => { setRule(await http.put<Rule>(path, rule, { params: { section: view } })) }, '已保存')}>
+          {view === 'rules' ? '保存预约规则' : view === 'schedule' ? '保存排班' : '保存日期例外'}
+        </Button></div>
       </section>
-      {role === 'super' && rule.deviceId && <section aria-label="门禁验收" style={section}>
-        <h3 style={{ margin: 0 }}>入口设备验收</h3>
+    )}
+    {gym && view === 'verification' && rule && !rule.deviceId && <Alert type="info" title="请先在预约规则中选择入口设备" />}
+    {gym && view === 'verification' && rule?.deviceId && <section aria-label="门禁验收" className="admin-list-panel" style={section}>
         <div style={flex}>
           <label style={field}>实测最短准备时间
             <InputNumber aria-label="实测最短准备时间" min={1} max={1440} value={lead} onChange={setLead} />
@@ -260,8 +260,7 @@ export default function StoreReservations() {
           }, '设备验收已登记')}>登记真机验收</Button>
         </div>
       </section>}
-      <section aria-label="临时闭店" style={section}>
-        <h3 style={{ margin: 0 }}>临时闭店</h3>
+    {gym && view === 'closures' && <section aria-label="临时闭店" className="admin-list-panel" style={section}>
         <div style={flex}>
           <label style={field}>闭店日期
             <DatePicker aria-label="闭店日期" value={closureDate ? dayjs(closureDate) : undefined} onChange={value => setClosureDate(value?.format('YYYY-MM-DD'))} />
@@ -271,8 +270,7 @@ export default function StoreReservations() {
             setAffected(await http.get<Booking[]>(path + '/closure', { params: { date: closureDate } }))
           }, '')}>预览受影响预约</Button>
         </div>
-      </section>
-    </>}
+      </section>}
     <Modal title="联系预约人" open={!!contact} onCancel={() => setContact(undefined)}
       footer={<Button onClick={() => setContact(undefined)}>关闭</Button>}>
       {contact && <a href={'tel:' + contact}>{contact}</a>}

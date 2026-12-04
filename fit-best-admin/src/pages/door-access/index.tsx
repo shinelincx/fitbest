@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button, Card, Checkbox, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd'
-import { useSearchParams } from 'react-router-dom'
 import http from '@/api/http'
+import AdminDateField from '@/components/AdminDateField'
+import AdminFilePicker from '@/components/AdminFilePicker'
 import { useAdminStore } from '@/store/admin'
-import { DoorDevices, DoorLogs, HikConfiguration } from './Operations'
+import { DoorDevices } from './Operations'
 
 const path = '/admin/door-access'
 type Kind = 'face' | 'card'
@@ -22,7 +23,7 @@ const status: Record<string, string> = {
 }
 const label = (state: string | null) => state ? status[state] ?? state : '—'
 
-export default function DoorAccess() {
+export default function DoorAccess({ view }: { view: 'applications' | 'grants' | 'enrollment' | 'devices' }) {
   const role = useAdminStore(state => state.admin?.role)
   const [gyms, setGyms] = useState<Gym[]>([])
   const [queue, setQueue] = useState<Application[]>([])
@@ -39,6 +40,8 @@ export default function DoorAccess() {
   const [entryKind, setEntryKind] = useState<Kind>('card')
   const [entryCard, setEntryCard] = useState('')
   const [photo, setPhoto] = useState<File>()
+  const [photoUrl, setPhotoUrl] = useState('')
+  const [showPhoto, setShowPhoto] = useState(false)
   const [consent, setConsent] = useState(false)
   const [preview, setPreview] = useState('')
   const [busy, setBusy] = useState(false)
@@ -47,32 +50,22 @@ export default function DoorAccess() {
   const [confirm, setConfirm] = useState<{ title: string; run: () => Promise<unknown> }>()
   const org = gyms.find(item => item.id === gym)?.org_id
   const canRemove = role === 'super' || role === 'org_admin'
-  const [viewParams, setViewParams] = useSearchParams()
-  const currentView = viewParams.get('view')
-  const operationView = currentView === 'devices' || currentView === 'logs' || (currentView === 'hik' && canRemove)
   const targetGyms = gyms.filter(item => selected.includes(item.id))
   const targetDevices = targetGyms.flatMap(item =>
     (item.devices ?? []).map(device => ({ value: device.id, label: `${item.name} · ${device.name}` })))
   const mixedTargets = targetDevices.length > 0 && targetGyms.some(item => !item.devices?.length)
 
-  function showView(view?: string) {
-    const next = new URLSearchParams(viewParams)
-    if (view) next.set('view', view)
-    else next.delete('view')
-    setViewParams(next, { preventScrollReset: true })
-  }
-
   const reload = useCallback(async (signal?: AbortSignal) => {
     const [available, records, applications] = await Promise.all([
-      http.get<Gym[]>(`${path}/gyms`, { signal }),
-      http.get<Grant[]>(`${path}/grants`, { signal }),
-      role === 'super' ? http.get<Application[]>(`${path}/queue`, { signal, params: { offset } }) : Promise.resolve([]),
+      view === 'applications' ? Promise.resolve([]) : http.get<Gym[]>(`${path}/gyms`, { signal }),
+      view === 'grants' ? http.get<Grant[]>(`${path}/grants`, { signal }) : Promise.resolve([]),
+      view === 'applications' && role === 'super' ? http.get<Application[]>(`${path}/queue`, { signal, params: { offset } }) : Promise.resolve([]),
     ])
     if (signal?.aborted) return
     setGyms(available)
     setGrants(records)
     setQueue(applications)
-  }, [role, offset])
+  }, [view, role, offset])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -81,6 +74,13 @@ export default function DoorAccess() {
   }, [reload])
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+
+  useEffect(() => {
+    if (!photo) return
+    const url = URL.createObjectURL(photo)
+    setPhotoUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [photo])
 
   async function run(operation: () => Promise<unknown>, success: string) {
     setBusy(true)
@@ -151,21 +151,12 @@ export default function DoorAccess() {
 
   return (
     <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
-      <Space wrap>
-        {operationView && <Button onClick={() => showView()}>人员和授权</Button>}
-        {canRemove && <Button type={currentView === 'hik' ? 'primary' : 'default'} onClick={() => showView('hik')}>海康授权</Button>}
-        <Button type={currentView === 'devices' ? 'primary' : 'default'} onClick={() => showView('devices')}>门禁设备</Button>
-        <Button type={currentView === 'logs' ? 'primary' : 'default'} onClick={() => showView('logs')}>门禁日志</Button>
-      </Space>
-      {operationView ? (
-        currentView === 'hik' ? <HikConfiguration />
-          : currentView === 'devices' ? <DoorDevices gyms={gyms} /> : <DoorLogs />
-      ) : <>
+      {view === 'devices' ? <DoorDevices gyms={gyms} /> : <>
       <div className="admin-actions">
         <Button loading={busy} onClick={() => void run(() => Promise.resolve(), '已刷新')}>刷新状态</Button>
       </div>
       {notice && <Typography.Text role="status" type="success">{notice}</Typography.Text>}
-      {role === 'super' && <Card title="待审核申请" size="small">
+      {view === 'applications' && <Card size="small">
         <Table<Application> rowKey="id" dataSource={queue} pagination={false} size="small" scroll={{ x: 570 }}
           locale={{ emptyText: '暂无待审核申请' }} columns={[
             { title: '账号', dataIndex: 'nickname' },
@@ -190,7 +181,7 @@ export default function DoorAccess() {
         </Space>}
       </Card>}
 
-      <Card title="账号授权与代录" size="small">
+      {(view === 'grants' || view === 'enrollment') && <Card size="small">
         <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
           <form onSubmit={event => { event.preventDefault(); void run(locate, '已找到训练账号') }}>
             <Space wrap>
@@ -206,7 +197,7 @@ export default function DoorAccess() {
           </form>
           {account && <>
             <Typography.Text strong>{account.nickname} · {account.phoneHint}</Typography.Text>
-            <form onSubmit={event => {
+            {view === 'grants' && <form onSubmit={event => {
               event.preventDefault()
               void run(() => http.post(`${path}/grants`, {
                 userId: account.userId, gymIds: selected, deviceIds, faceId, cardId, endDate: endDate || undefined,
@@ -230,13 +221,13 @@ export default function DoorAccess() {
                 <Select id="door-card" aria-label="门禁卡凭证" style={{ minWidth: 160 }} value={cardId}
                   allowClear placeholder="沿用已有凭证" options={approved('card')} onChange={setCardId} disabled={busy} />
                 <label htmlFor="door-end">结束日期（留空长期有效）</label>
-                <Input id="door-end" type="date" value={endDate} disabled={busy} onChange={event => setEndDate(event.target.value)} />
+                <AdminDateField id="door-end" value={endDate} disabled={busy} onChange={setEndDate} />
                 <Button htmlType="submit" type="primary" loading={busy}
                   disabled={!selected.length || mixedTargets || (targetDevices.length > 0 && !deviceIds.length)}>下发门禁</Button>
                 {mixedTargets && <Typography.Text type="secondary">已绑定设备和既有门店设备请分次下发</Typography.Text>}
               </Space>
-            </form>
-            <form onSubmit={submitEnrollment}>
+            </form>}
+            {view === 'enrollment' && <><form onSubmit={submitEnrollment}>
               <Space wrap>
                 <label htmlFor="door-entry-kind">代录凭证</label>
                 <Select id="door-entry-kind" aria-label="代录凭证类型" options={[
@@ -248,8 +239,12 @@ export default function DoorAccess() {
                     value={entryCard} onChange={event => setEntryCard(event.target.value)} disabled={busy} />
                 </> : <>
                   <label htmlFor="door-entry-photo">人脸照片</label>
-                  <input id="door-entry-photo" type="file" accept="image/jpeg,image/png,image/webp"
-                    onChange={event => setPhoto(event.target.files?.[0])} disabled={busy} required />
+                  <AdminFilePicker id="door-entry-photo" label={photo ? '更换照片' : '选择照片'} kind="image" disabled={busy}
+                    onSelect={file => { setPhoto(file); setConsent(false) }}
+                    attachment={photo ? {
+                      url: photoUrl, previewLabel: '查看照片', removeLabel: '删除照片',
+                      onPreview: () => setShowPhoto(true), onRemove: () => { setPhoto(undefined); setConsent(false) },
+                    } : undefined} />
                   <Checkbox checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)}>
                     已向用户告知并取得向海康传输人脸的单独同意
                   </Checkbox>
@@ -277,11 +272,12 @@ export default function DoorAccess() {
                 </Space>
               </form>
             </details>}
+            </>}
           </>}
         </Space>
-      </Card>
+      </Card>}
 
-      <Card title="门店通行授权" size="small">
+      {view === 'grants' && <Card size="small">
         <Table<Grant> rowKey="id" dataSource={grants} size="small" scroll={{ x: 800 }}
           locale={{ emptyText: '暂无门店授权' }} columns={[
             { title: '账号', dataIndex: 'nickname' },
@@ -296,7 +292,10 @@ export default function DoorAccess() {
               run: () => http.delete(`${path}/grants/${item.id}`),
             })}>{item.device_name ? '撤销设备授权' : '撤销本店授权'}</Button> },
           ]} />
-      </Card>
+      </Card>}
+      {showPhoto && photo && <Modal title="人脸照片预览" open footer={null} onCancel={() => setShowPhoto(false)}>
+        <img className="admin-media-preview" src={photoUrl} alt="待保存的人脸照片" />
+      </Modal>}
       <Modal title="审核人脸照片" open={Boolean(preview)} onCancel={() => setPreview('')} footer={null}>
         {preview && <img src={preview} alt="待审核的人脸照片" style={{ maxWidth: '100%', maxHeight: 420 }} />}
       </Modal>

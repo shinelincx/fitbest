@@ -62,8 +62,8 @@ public class AssetOperations {
         }
         JsonNode result =
                 switch (action) {
-                    case "model" -> catalog.saveModel(body, p);
-                    case "warehouse", "dealer" -> catalog.master(action, body, p);
+                    case "model", "modelSpecs", "modelSerial" -> catalog.saveModel(action, body, p);
+                    case "warehouse", "dealer", "dealerProfile", "dealerCredit" -> catalog.master(action, body, p);
                     case "grant" -> catalog.grant(body, p);
                     case "mint" -> catalog.mint(body, p);
                     case "voidCode" -> {
@@ -203,6 +203,26 @@ public class AssetOperations {
                                 + DEALER_ACCESS
                                 + " ORDER BY a.name",
                         p));
+        c.put("grants", db.rows("""
+                SELECT 'production' AS kind, o.id AS target, a.id AS member, o.name AS target_name,
+                    a.name AS member_name, false AS dispatcher
+                FROM asset_production_staff s JOIN orgs o ON o.id=s.factory_id JOIN admin_users a ON a.id=s.admin_id
+                WHERE :platform OR (:manager AND o.id=:org)
+                UNION ALL
+                SELECT 'warehouse', w.id, a.id, w.name, a.name, false
+                FROM asset_warehouse_staff s JOIN asset_warehouses w ON w.id=s.warehouse_id
+                    JOIN admin_users a ON a.id=s.admin_id
+                WHERE :platform OR (:manager AND w.factory_id=:org)
+                UNION ALL
+                SELECT 'dealer', d.id, a.id, d.name, a.name, s.dispatcher
+                FROM asset_dealer_staff s JOIN asset_dealers d ON d.id=s.dealer_id JOIN admin_users a ON a.id=s.admin_id
+                WHERE :platform OR (:manager AND d.factory_id=:org)
+                UNION ALL
+                SELECT 'store', d.id, g.id, d.name, g.name, false
+                FROM asset_dealer_stores s JOIN asset_dealers d ON d.id=s.dealer_id JOIN gyms g ON g.id=s.gym_id
+                WHERE :platform OR (:manager AND d.factory_id=:org)
+                ORDER BY kind,target_name,member_name
+                """, p));
         return c;
     }
 

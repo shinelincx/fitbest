@@ -3,6 +3,12 @@ import { useAdminStore } from '@/store/admin'
 import { BASENAME, stripBase } from '@/router/base'
 import { message } from 'antd'
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    showErrorToast?: boolean
+  }
+}
+
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/fit-best/api/v1'
 
 export interface ApiClient extends Omit<AxiosInstance, 'get' | 'post' | 'put' | 'patch' | 'delete' | 'head' | 'options'> {
@@ -43,7 +49,7 @@ instance.interceptors.response.use(
     }
 
     const msg = data?.message || error.message || '请求失败'
-    if (!error.config?.url?.startsWith('/admin/feedback')) message.error(msg)
+    if (error.config?.showErrorToast !== false && !error.config?.url?.startsWith('/admin/feedback')) message.error(msg)
     return Promise.reject(error)
   },
 )

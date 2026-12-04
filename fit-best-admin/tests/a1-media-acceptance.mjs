@@ -19,7 +19,7 @@ export async function verifyManagedMedia({ ops, consolePage, tag, screenshot, vi
   consolePage.on('request', observe)
   const controls = ops.getByRole('dialog')
   const row = name => ops.getByRole('row').filter({ hasText: title(name) })
-  const tab = name => ops.getByRole('tab', { name, exact: true }).click()
+  const tab = name => ops.goto('/fit-best/equipment-content' + ({ '视频点播': '', '实景视频': '/scenic', '教练': '/coaches', '训练程序': '/programs' })[name])
   async function upload(label, path) {
     const completed = ops.waitForResponse(r => r.url().endsWith('/complete')
       && r.url().includes('/equipment-content/media/'))

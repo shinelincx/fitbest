@@ -1,3 +1,4 @@
+import AdminDateField from '@/components/AdminDateField'
 import { useEffect, useState } from 'react'
 import { Button, Descriptions, Form, Input, Select, Space, Table, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -151,8 +152,8 @@ export default function Audit() {
             ['app_release.disable', '停用 App 版本'], ['app_release.download', '修改 App 下载地址'],
           ].map(([value, label]) => ({ value, label }))} />
         </Form.Item>
-        <Form.Item name="from" label="起始日期 (UTC)"><Input type="date" /></Form.Item>
-        <Form.Item name="to" label="结束日期 (UTC)"><Input type="date" /></Form.Item>
+        <Form.Item name="from" label="起始日期 (UTC)"><AdminDateField /></Form.Item>
+        <Form.Item name="to" label="结束日期 (UTC)"><AdminDateField /></Form.Item>
         <Form.Item><Space>
           <Button type="primary" htmlType="submit">查询</Button>
           <Button onClick={() => { filterForm.resetFields(); setFilters({}); fetchList(1, pageSize, {}) }}>清空</Button>

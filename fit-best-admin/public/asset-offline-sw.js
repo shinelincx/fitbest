@@ -24,7 +24,9 @@ self.addEventListener('message', (e) => {
 })
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return
-  if (e.request.mode === 'navigate' && new URL(e.request.url).pathname === new URL(page).pathname) {
+  const path = new URL(e.request.url).pathname
+  const assetRoot = new URL(page).pathname
+  if (e.request.mode === 'navigate' && (path === assetRoot || path.startsWith(assetRoot + '/'))) {
     e.respondWith(fetch(e.request).catch(async () => (await caches.match(page)) || Response.error()))
   } else if (staticFile(e.request.url)) {
     e.respondWith(

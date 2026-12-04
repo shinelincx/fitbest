@@ -3,6 +3,8 @@ import http from '@/api/http'
 export type Fields = Record<string, string>
 export interface Row {
   id: string
+  target?: string
+  member?: string
   name: string
   machine_id: string
   model_id: string
@@ -99,6 +101,7 @@ export interface Catalog {
   plans: Row[]
   parts: Row[]
   warehouseStaff: Row[]
+  grants?: Row[]
 }
 export interface Detail {
   unit: Row
@@ -111,7 +114,7 @@ export interface Detail {
   exchanges?: { id: string; closed_date: string; related_sn: string; original: boolean }[]
 }
 export const api = {
-  context: () => http.get<Catalog>('/admin/assets/context'),
+  context: (signal?: AbortSignal) => http.get<Catalog>('/admin/assets/context', { signal, showErrorToast: false }),
   units: (search: string, page: number) =>
     http.get<Row[]>('/admin/assets/units', { params: { search, page } }),
   work: () => http.get<Row[]>('/admin/assets/work'),
@@ -160,6 +163,12 @@ export const statuses: Record<string, string> = {
 }
 export const titles: Record<string, string> = {
   model: '型号规格与编码',
+  modelSpecs: '编辑型号规格与附件',
+  modelSerial: '编辑 SN 编码规则',
+  dealerProfile: '维护渠道商档案',
+  dealerCredit: '编辑渠道授信与账期',
+  staffGrant: '设置人员授权',
+  storeGrant: '设置交付门店',
   warehouse: '维护仓库',
   dealer: '渠道商档案',
   grant: '人员与门店授权',

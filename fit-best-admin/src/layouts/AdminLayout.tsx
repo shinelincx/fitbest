@@ -6,15 +6,16 @@ import {
   ThunderboltOutlined,
   AppstoreOutlined,
   ShopOutlined,
-  CalendarOutlined,
-  FileTextOutlined,
-  BellOutlined,
+  SafetyCertificateOutlined,
+  InboxOutlined,
+  PlaySquareOutlined,
+  CustomerServiceOutlined,
+  CloudUploadOutlined,
+  SettingOutlined,
+  LinkOutlined,
   LogoutOutlined,
   LockOutlined,
   UserOutlined,
-  HeartOutlined,
-  MobileOutlined,
-  LinkOutlined,
   DownOutlined,
   MenuFoldOutlined,
   MenuOutlined,
@@ -24,55 +25,25 @@ import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router
 import { useAdminStore } from '@/store/admin'
 import { stripBase } from '@/router/base'
 import { BRAND_META, type BrandFilter } from '@/utils/brand'
-import { canViewBodySummary, canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform, roleLabels } from '@/utils/adminPermissions'
+import { roleLabels } from '@/utils/adminPermissions'
+import { navigation, menuPages } from '@/router/menu'
+import { api, type Catalog } from '@/pages/assets/data'
 
 const { Sider, Header, Content } = Layout
-const menuItems = [
-  { key: '/dashboard', icon: <DashboardOutlined aria-hidden="true" />, label: '概览' },
-  { key: '/users', icon: <TeamOutlined aria-hidden="true" />, label: '用户管理' },
-  {
-    key: 'train',
-    icon: <ThunderboltOutlined aria-hidden="true" />,
-    label: '训练',
-    children: [
-      { key: '/training-records', icon: <HeartOutlined aria-hidden="true" />, label: '品牌训练记录' },
-      { key: '/device-sessions', icon: <MobileOutlined aria-hidden="true" />, label: '手环 / 器械会话' },
-    ],
-  },
-  { key: '/sessions', icon: <AppstoreOutlined aria-hidden="true" />, label: '训练记录' },
-  { key: '/member-body-summaries', icon: <HeartOutlined aria-hidden="true" />, label: '会员身体摘要' },
-  { key: '/body-measurements', icon: <HeartOutlined aria-hidden="true" />, label: '体测记录' },
-  { key: '/machines', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械' },
-  { key: '/equipment-assets', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械资产' },
-  { key: '/machine-models', icon: <AppstoreOutlined aria-hidden="true" />, label: '器械型号' },
-  { key: '/gyms', icon: <ShopOutlined aria-hidden="true" />, label: '门店' },
-  { key: '/store-reservations', icon: <CalendarOutlined aria-hidden="true" />, label: '门店预约' },
-  { key: '/store-lockers', icon: <LockOutlined aria-hidden="true" />, label: '储物柜管理' },
-  { key: '/door-members', icon: <TeamOutlined aria-hidden="true" />, label: '会员信息' },
-  { key: '/membership', icon: <FileTextOutlined aria-hidden="true" />, label: '会员卡务' },
-  { key: '/door-access', icon: <LockOutlined aria-hidden="true" />, label: '门禁管理' },
-  { key: '/events', icon: <CalendarOutlined aria-hidden="true" />, label: '赛事' },
-  { key: '/feedback', icon: <FileTextOutlined aria-hidden="true" />, label: '意见反馈' },
-  { key: '/message-records', icon: <BellOutlined aria-hidden="true" />, label: '消息记录' },
-  { key: '/audit', icon: <FileTextOutlined aria-hidden="true" />, label: '审计日志' },
-  {
-    key: 'pwa-apps',
-    type: 'group' as const,
-    label: 'PWA 应用',
-    children: [
-      { key: 'ext:fitbest', icon: <LinkOutlined aria-hidden="true" />, label: 'FITBEST 训练端' },
-      { key: 'ext:hyrox', icon: <LinkOutlined aria-hidden="true" />, label: 'HYROX 训练端' },
-      { key: 'ext:btwe', icon: <LinkOutlined aria-hidden="true" />, label: 'BTWE 训练端' },
-    ],
-  },
-]
-
-const EXT_LINKS: Record<string, string> = {
-  'ext:fitbest': '/fitbest/',
-  'ext:hyrox': '/hyrox/',
-  'ext:btwe': '/btwe/',
+const icons = {
+  workspace: DashboardOutlined,
+  members: TeamOutlined,
+  training: ThunderboltOutlined,
+  assets: AppstoreOutlined,
+  stores: ShopOutlined,
+  access: SafetyCertificateOutlined,
+  lockers: InboxOutlined,
+  content: PlaySquareOutlined,
+  operations: CustomerServiceOutlined,
+  publishing: CloudUploadOutlined,
+  system: SettingOutlined,
+  shortcuts: LinkOutlined,
 }
-
 export default function AdminLayout() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -96,26 +67,37 @@ export default function AdminLayout() {
   const admin = useAdminStore((s) => s.admin)
   const logout = useAdminStore((s) => s.logout)
   const fetchMe = useAdminStore((s) => s.fetchMe)
-  const maintenanceItems = [
-    ...(canManageAccounts(admin) ? [{
-      key: 'system-management', type: 'group' as const, label: '系统管理',
-      children: [
-        { key: '/system/accounts', label: '管理账号' },
-        { key: '/system/organizations', label: '组织管理' },
-        { key: '/system/roles', label: '角色权限' },
-        ...(isPlatform(admin) ? [{ key: '/system/app-releases', label: 'App 版本发布' }] : []),
-      ],
-    }] : []),
-    ...(isPlatform(admin) ? [
-      { key: '/equipment-content', label: '器械内容' },
-      { key: '/training-plans', label: '计划管理' },
-      { key: '/exercise-library', label: '动作库管理' },
-      { key: '/system/catalog', label: '数据字典' },
-      { key: '/system/machine-navigation', label: '器械导航与蓝牙规则' },
-      { key: '/system/gym-settings', label: '门店设置' },
-    ] : []),
-    ...(canAccessWebsite(admin) ? [{ key: '/system/website', label: '官网管理' }] : []),
-  ]
+  const [assetContext, setAssetContext] = useState<Catalog>()
+  const selected = userDetail ? '/users' : pathname
+  const currentGroup = navigation.find(group => group.pages.some(item => item.key === selected))?.key
+  const [expanded, setExpanded] = useState<{ page: string; group?: string }>()
+  const openGroup = expanded?.page === selected ? expanded.group : currentGroup
+  const items = navigation.flatMap(group => {
+    const children = group.pages.filter(item => (!item.allowed || item.allowed(admin))
+      && (!item.assetAllowed || item.assetAllowed(assetContext?.actor === admin?.id ? assetContext : undefined)))
+      .map(item => ({ key: item.key, label: item.label }))
+    const Icon = icons[group.key as keyof typeof icons]
+    return children.length ? [{ key: group.key, label: group.label, icon: <Icon aria-hidden="true" />, children }] : []
+  })
+
+  useEffect(() => {
+    if (!admin?.id) return
+    const controller = new AbortController()
+    const cacheKey = 'fitbest-assets.' + admin.id + '.catalog'
+    try {
+      const cached = localStorage.getItem(cacheKey)
+      if (cached) setAssetContext(JSON.parse(cached) as Catalog)
+    } catch { /* 本机缓存不可用时从服务端读取 */ }
+    const refresh = () => void api.context(controller.signal).then(value => {
+      if (!controller.signal.aborted) setAssetContext(value)
+    }).catch(() => {})
+    refresh()
+    window.addEventListener('online', refresh)
+    return () => {
+      controller.abort()
+      window.removeEventListener('online', refresh)
+    }
+  }, [admin?.id])
 
   useEffect(() => {
     try {
@@ -158,17 +140,14 @@ export default function AdminLayout() {
       theme="dark"
       mode="inline"
       inlineCollapsed={inlineCollapsed}
-      defaultOpenKeys={pathname === '/training-records' || pathname === '/device-sessions' ? ['train'] : undefined}
-      selectedKeys={[userDetail ? '/users' : pathname]}
-      items={[...menuItems.filter(({ key }) =>
-        (key !== '/member-body-summaries' || canViewBodySummary(admin)) && (key !== '/feedback' || canAccessFeedback(admin)) && (!['/door-access', '/door-members', '/membership', '/store-reservations', '/store-lockers'].includes(key) || canManageDoorAccess(admin))
-        && (!['/body-measurements', '/message-records'].includes(key) || isPlatform(admin))
-      ), ...maintenanceItems]}
+      openKeys={openGroup ? [openGroup] : []}
+      onOpenChange={keys => setExpanded({ page: selected, group: keys.at(-1) })}
+      selectedKeys={[selected]}
+      items={items}
       onClick={({ key }) => {
         setMobileMenu(false)
-        if (key.startsWith('ext:')) {
-          const url = EXT_LINKS[key]
-          if (url) window.open(url, '_blank', 'noopener')
+        if (menuPages.get(key)?.external) {
+          window.open(key, '_blank', 'noopener')
         } else {
           navigate(key)
         }
@@ -193,7 +172,7 @@ export default function AdminLayout() {
               icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setCollapsed(!collapsed)} />
             <Button className="admin-mobile-toggle" type="text" aria-label="打开导航" aria-expanded={mobileMenu}
               icon={<MenuOutlined />} onClick={() => setMobileMenu(true)} />
-            {userDetail && <Link className="admin-parent" to={`/users${location.search}`}>用户管理</Link>}
+            {userDetail && <Link className="admin-parent" to={`/users${location.search}`}>账号管理</Link>}
             {userDetail && <span className="admin-parent" aria-hidden="true">/</span>}
             <h1 id="admin-page-title">{title}</h1>
           </div>

@@ -50,13 +50,13 @@ test('creates a multilingual draft and publishes it only for the selected platfo
   })
 
   await page.goto('/fit-best/my-password')
-  const systemManagement = page.locator('.ant-menu-item-group').filter({
-    has: page.getByText('系统管理', { exact: true }),
-  })
-  const appReleases = systemManagement.getByRole('menuitem', { name: 'App 版本发布', exact: true })
-  await expect(appReleases).toBeVisible()
-  await appReleases.click()
+  await page.getByRole('menuitem', { name: '发布管理', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'iOS 版本发布', exact: true }).click()
   await expect(page).toHaveURL(/\/system\/app-releases$/)
+  await expect(page.getByRole('heading', { name: 'iOS 当前生效版本' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Android 当前生效版本' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Android 版本发布', exact: true }).click()
+  await expect(page).toHaveURL(/\/system\/app-releases\/android$/)
   const android = page.locator('.ant-card').filter({ has: page.getByRole('heading', { name: 'Android 当前生效版本' }) })
   const ios = page.locator('.ant-card').filter({ has: page.getByRole('heading', { name: 'iOS 当前生效版本' }) })
   await android.getByRole('button', { name: '配置下载地址' }).click()
@@ -65,7 +65,6 @@ test('creates a multilingual draft and publishes it only for the selected platfo
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(android.getByText('https://example.com/android', { exact: true })).toBeVisible()
 
-  await page.getByRole('tab', { name: 'Android', exact: true }).click()
   await page.getByRole('button', { name: '新增版本' }).click()
   dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: '版本名称' }).fill('1.0.12')
@@ -83,7 +82,7 @@ test('creates a multilingual draft and publishes it only for the selected platfo
   await row.getByRole('button', { name: '发布', exact: true }).click()
   await page.getByRole('button', { name: '确认发布' }).click()
   await expect(android.getByText('1.0.12（1012）', { exact: true })).toBeVisible()
-  await expect(ios.getByText('暂无生效版本', { exact: true })).toBeVisible()
+  await expect(ios).toHaveCount(0)
 
   await row.getByRole('button', { name: '编辑', exact: true }).click()
   dialog = page.getByRole('dialog')
