@@ -51,7 +51,7 @@ type CabinetForm = typeof blank & { id?: string }
 type SyncResult = { connected: boolean; boxes: boolean; locks: boolean; state: boolean; records: boolean }
 type RecordsResult = { received: number; nextPage: number | null; error: string | null }
 
-export default function StoreLockers() {
+export default function StoreLockers({ view = 'cabinets' }: { view?: 'cabinets' | 'boxes' | 'operations' | 'history' | 'audit' }) {
   const role = useAdminStore(s => s.admin?.role)
   const canConfigure = role === 'super' || role === 'org_admin'
   const [gyms, setGyms] = useState<Gym[]>([])
@@ -60,7 +60,6 @@ export default function StoreLockers() {
   const [page, setPage] = useState(0)
   const [devicePage, setDevicePage] = useState(0)
   const [auditPage, setAuditPage] = useState(0)
-  const [view, setView] = useState<'boxes' | 'operations'>('boxes')
   const [version, setVersion] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -249,12 +248,12 @@ export default function StoreLockers() {
         setRecordSync(undefined)
       }} options={gyms.map(item => ({ label: item.orgName + ' · ' + item.name, value: item.id }))} />
       <Button loading={loading} disabled={!gym} onClick={() => setVersion(value => value + 1)}>刷新状态</Button>
-      {canConfigure && <Button type="primary" disabled={!gym} onClick={() => setRegistration(blank)}>登记柜机</Button>}
+      {view === 'cabinets' && canConfigure && <Button type="primary" disabled={!gym} onClick={() => setRegistration(blank)}>登记柜机</Button>}
     </div>
     {error && <Alert type="error" title={error} />}
     {notice && <Alert type={notice.type} title={notice.text} />}
     {data && !data.mqttConfigured && <Alert type="warning" title="尚未配置储物柜 MQTT 连接" />}
-    <Table<Cabinet> aria-label="柜机列表" rowKey="id" loading={loading} dataSource={data?.cabinets || []}
+    {view === 'cabinets' && <Table<Cabinet> aria-label="柜机列表" rowKey="id" loading={loading} dataSource={data?.cabinets || []}
       size="small" pagination={false} scroll={{ x: 1130 }} columns={[
         { title: '柜机', dataIndex: 'name' },
         { title: '设备标识', dataIndex: 'device_key' },
@@ -279,29 +278,26 @@ export default function StoreLockers() {
             {cabinet.enabled ? '暂停存物' : '确认并开放存物'}
           </Button>}
         </div> },
-      ]} />
-    <div style={toolbar} aria-label="储物柜数据">
-      <Button type={view === 'boxes' ? 'primary' : 'default'} onClick={() => setView('boxes')}>箱格监控</Button>
-      <Button type={view === 'operations' ? 'primary' : 'default'} onClick={() => setView('operations')}>开柜与处置记录</Button>
-    </div>
-    {view === 'boxes' ? <Table<Box> aria-label="箱格监控" rowKey="id" loading={loading}
-      dataSource={data?.boxes || []} columns={boxColumns} scroll={{ x: 940 }} pagination={{ pageSize: 20 }} />
-      : <>
-        <h3>Fitbest 存取与处置记录</h3>
+      ]} />}
+    {view === 'boxes' && <Table<Box> aria-label="箱格监控" rowKey="id" loading={loading}
+      dataSource={data?.boxes || []} columns={boxColumns} scroll={{ x: 940 }} pagination={{ pageSize: 20 }} />}
+    {view === 'operations' && <>
         <Table<Operation> aria-label="Fitbest 存取与处置记录" rowKey="id" loading={loading} dataSource={data?.operations || []}
           columns={operationColumns} scroll={{ x: 860 }} pagination={false} />
         <div style={toolbar}>
           <Button disabled={page === 0 || loading} onClick={() => setPage(value => value - 1)}>上一页</Button>
           <Button disabled={data?.operations.length !== 30 || loading} onClick={() => setPage(value => value + 1)}>下一页</Button>
         </div>
-        <h3>柜机开箱记录</h3>
+    </>}
+    {view === 'history' && <>
         <Table<DeviceRecord> aria-label="柜机开箱记录" rowKey={row => row.cabinet_id + '/' + row.record_id} loading={loading}
           dataSource={data?.deviceRecords || []} columns={deviceColumns} scroll={{ x: 840 }} pagination={false} />
         <div style={toolbar}>
           <Button disabled={devicePage === 0 || loading} onClick={() => setDevicePage(value => value - 1)}>上一页柜机记录</Button>
           <Button disabled={data?.deviceRecords?.length !== 30 || loading} onClick={() => setDevicePage(value => value + 1)}>下一页柜机记录</Button>
         </div>
-        <h3>后台设备操作审计</h3>
+    </>}
+    {view === 'audit' && <>
         <DeviceAuditTable rows={data?.controlAudit || []} loading={loading} canConfigure={canConfigure}
           base={api + gym} onChanged={() => setVersion(value => value + 1)} />
         <div style={toolbar}>

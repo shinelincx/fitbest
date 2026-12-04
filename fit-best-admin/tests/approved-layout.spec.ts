@@ -45,8 +45,9 @@ test('A 版概览、待办与窄屏横排筛选使用正式管理端入口', asy
   await page.getByRole('button', { name: '打开导航' }).click()
   const navigation = page.getByRole('dialog', { name: '运营后台导航' })
   await navigation.getByRole('menuitem', { name: '用户管理' }).click()
+  await navigation.getByRole('menuitem', { name: '账号管理' }).click()
   await expect(navigation).not.toBeVisible()
-  await expect(page.locator('header').getByRole('heading', { name: '用户管理' })).toBeVisible()
+  await expect(page.locator('header').getByRole('heading', { name: '账号管理' })).toBeVisible()
   await expect(page.getByRole('list', { name: '用户列表' }).getByRole('link', { name: /查看明细/ })).toBeVisible()
   const field = await page.getByRole('form', { name: '用户筛选' }).locator('.admin-filter-field').evaluate(element => {
     const [label, input] = Array.from(element.children, child => child.getBoundingClientRect())

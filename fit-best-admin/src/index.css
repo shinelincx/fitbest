@@ -542,3 +542,84 @@ body {
     display: none;
   }
 }
+
+.admin-file-picker, .admin-media-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-file-picker .ant-typography {
+  font-size: 13px;
+}
+.admin-media-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+}
+.admin-media-tile.ant-btn {
+  width: 84px;
+  height: 76px;
+  padding: 0;
+  font-size: 22px;
+}
+.admin-media-add.ant-btn:not(:disabled) {
+  border-color: #8a8b93;
+  background: #fff;
+}
+.admin-media-add.ant-btn:not(:disabled):hover {
+  border-color: currentColor;
+}
+.admin-media-thumb {
+  position: relative;
+  line-height: 0;
+}
+.admin-media-thumb-preview.ant-btn {
+  position: relative;
+  overflow: hidden;
+  background: #eef0f3;
+  color: #595959;
+}
+.admin-media-thumb-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.admin-media-thumb-play {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  color: #fff;
+  border-radius: 50%;
+  background: #15171cbf;
+}
+.admin-media-thumb-remove.ant-btn {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  width: 30px;
+  height: 30px;
+  background: #fff;
+  box-shadow: 0 1px 3px #15171c2e;
+}
+.admin-media-field {
+  padding: 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  background: #fafafb;
+}
+.admin-media-preview, .admin-media-preview .ant-image-img {
+  display: block;
+  max-width: 100%;
+  max-height: min(60vh, 540px);
+  object-fit: contain;
+  margin-inline: auto;
+}
+.admin-view-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}

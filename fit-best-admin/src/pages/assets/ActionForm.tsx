@@ -20,23 +20,38 @@ interface Props {
   catalog: Catalog
   detail?: Detail
   work?: Row
+  record?: Row
   onDone: (result: unknown) => void
   onCancel: () => void
 }
-export default function ActionForm({ action, catalog: c, detail: d, work: w, onDone, onCancel }: Props) {
+export default function ActionForm({ action, catalog: c, detail: d, work: w, record, onDone, onCancel }: Props) {
   const u = d?.unit
   const formRef = useRef<HTMLFormElement>(null)
   useEffect(() => {
     formRef.current?.scrollIntoView({ block: 'start' })
   }, [])
+  const modelForm = ['model', 'modelSpecs', 'modelSerial'].includes(action)
+  const dealerForm = ['dealer', 'dealerProfile', 'dealerCredit'].includes(action)
+  const grantForm = ['grant', 'staffGrant', 'storeGrant'].includes(action)
+  const modelFields = (row: Row) => ({
+    ...row.parameters,
+    model: row.id, prefix: row.prefix || '', template: row.template || '{model}-{year}-{seq}',
+    digits: String(row.digits ?? 6), months: String(row.warranty_months ?? 12),
+  })
+  const dealerFields = (row: Row) => ({
+    dealer: row.id, factory: row.factory_id, name: row.name, region: row.region || '', tier: row.tier || '',
+    qualification: row.qualification || '', credit: String(row.credit_limit ?? 0), term: String(row.term_days ?? 0),
+    overLimit: row.over_limit == null ? '' : String(row.over_limit), overdue: row.overdue == null ? '' : String(row.overdue),
+    riskDate: row.risk_date || '', riskSource: row.risk_source || '',
+  })
   const [v, set] = useState<Fields>({
     date: localDay(),
     productionDate: localDay(),
     factory: c.factories[0]?.id || '',
     model: c.models[0]?.id || '',
-    dealer: w?.dealer_id || u?.dealer_id || c.dealers[0]?.id || '',
+    dealer: action === 'dealerProfile' ? '' : w?.dealer_id || u?.dealer_id || c.dealers[0]?.id || '',
     frequency: '普通',
-    kind: action === 'grant' ? 'warehouse' : w ? 'issue' : 'stockin',
+    kind: action === 'storeGrant' ? 'store' : grantForm ? 'warehouse' : w ? 'issue' : 'stockin',
     quantity: '1',
     template: '{model}-{year}-{seq}',
     digits: '6',
@@ -45,6 +60,10 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
     overdue: '',
     credit: '0',
     term: '0',
+    ...(record && modelForm ? modelFields(record) : {}),
+    ...(record && dealerForm ? dealerFields(record) : {}),
+    ...(record && grantForm ? { kind: record.kind, target: record.target ?? '', member: record.member ?? '',
+      dispatcher: record.dispatcher ? 'yes' : '' } : {}),
   })
   const [files, setFiles] = useState<File[]>([]),
     [checks, setChecks] = useState<Record<string, Check>>({})
@@ -184,17 +203,9 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
   function fillModel(id: string) {
     const m = c.models.find((r) => r.id === id)
     if (!m) return
-    set((o) => ({
-      ...o,
-      model: id,
-      prefix: m.prefix || '',
-      template: m.template || '{model}-{year}-{seq}',
-      digits: String(m.digits ?? 6),
-      months: String(m.warranty_months ?? 12),
-      ...m.parameters,
-    }))
+    set((o) => ({ ...o, spec: '', load: '', dimensions: '', power: '', safety: '', ...modelFields(m) }))
   }
-  const [configured, setConfigured] = useState(false)
+  const [configured, setConfigured] = useState(Boolean(record && modelForm))
   function checkAnswer(name: string, delta: Partial<Check>) {
     setChecks((old) => ({ ...old, [name]: { ...(old[name] ?? { result: '', photos: [] }), ...delta } }))
   }
@@ -218,11 +229,12 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
         ...(u && action !== 'adopt' ? { sn: u.serial_no } : {}),
         ...(w ? { work: w.id } : {}),
       }
-      if (action === 'model') {
-        if (!configured) throw new Error('请先选择要维护的型号')
-        body.parameters = Object.fromEntries(
-          ['spec', 'load', 'dimensions', 'power', 'safety'].map((k) => [k, value(k)])
-        )
+      if (modelForm && !configured) throw new Error('请先选择要维护的型号')
+      if (modelForm && action !== 'modelSerial') {
+        body.parameters = {
+          ...model?.parameters,
+          ...Object.fromEntries(['spec', 'load', 'dimensions', 'power', 'safety'].map(k => [k, value(k)])),
+        }
         body.attachments = [
           ...(model?.attachments || []),
           ...(await Promise.all(files.map((f) => api.upload(f, evidence(f).key, { model: v.model })))),
@@ -231,10 +243,10 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
         body.media = await Promise.all(files.map((f) => api.upload(f, evidence(f).key, { sn: u?.serial_no })))
       }
       if (action === 'plan') body.items = items
-      if (action === 'dealer') {
+      if (dealerForm && action !== 'dealerProfile') {
         for (const k of ['overLimit', 'overdue']) body[k] = v[k] === '' ? null : v[k] === 'true'
       }
-      if (action === 'grant') {
+      if (grantForm) {
         body.remove = v.remove === 'yes'
         body.dispatcher = v.dispatcher === 'yes'
       }
@@ -266,7 +278,7 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
       const encoded = JSON.stringify(body)
       if (lastBody.current && lastBody.current !== encoded) key.current = crypto.randomUUID()
       lastBody.current = encoded
-      onDone(await api.action(action, key.current, body))
+      onDone(await api.action(grantForm ? 'grant' : action, key.current, body))
     } catch (e) {
       setError(msg(e))
     } finally {
@@ -276,6 +288,8 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
   let fields
   switch (action) {
     case 'model':
+    case 'modelSpecs':
+    case 'modelSerial':
       fields = (
         <>
           <label>
@@ -289,16 +303,19 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
               }}
             >
               <option value="">请选择</option>
-              {c.models.map((r) => (
+              {c.models.filter(row => action === 'model' || c.factories.some(factory => factory.id === row.org_id)).map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
                 </option>
               ))}
             </select>
           </label>
-          {input('prefix', '发码前缀')}
-          {input('template', '编码模板')}
-          {input('digits', '流水位数', 'number')}
+          {action !== 'modelSpecs' && <>
+            {input('prefix', '发码前缀')}
+            {input('template', '编码模板')}
+            {input('digits', '流水位数', 'number')}
+          </>}
+          {action !== 'modelSerial' && <>
           {input('months', '保修月数', 'number')}
           {area('spec', '规格参数', false)}
           {input('load', '承重（kg）', 'text', false)}
@@ -306,6 +323,7 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
           {input('power', '功率（W）', 'text', false)}
           {input('safety', '安全等级', 'text', false)}
           {media('application/pdf,image/*', '追加说明书 / 合格证')}
+          </>}
         </>
       )
       break
@@ -318,44 +336,34 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
       )
       break
     case 'dealer':
+    case 'dealerProfile':
+    case 'dealerCredit':
       fields = (
         <>
-          {factory()}
-          <label>
+          {action === 'dealer' && factory()}
+          {action === 'dealer' && <label>
             读取现有档案
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const r = c.dealers.find((x) => x.id === e.target.value)
-                if (r)
-                  set((o) => ({
-                    ...o,
-                    factory: r.factory_id,
-                    name: r.name,
-                    region: r.region || '',
-                    tier: r.tier || '',
-                    qualification: r.qualification || '',
-                    credit: String(r.credit_limit ?? 0),
-                    term: String(r.term_days ?? 0),
-                    overLimit: r.over_limit == null ? '' : String(r.over_limit),
-                    overdue: r.overdue == null ? '' : String(r.overdue),
-                    riskDate: r.risk_date || '',
-                    riskSource: r.risk_source || '',
-                  }))
-              }}
-            >
+            <select value="" onChange={event => {
+              const dealer = c.dealers.find(row => row.id === event.target.value)
+              if (dealer) set(o => ({ ...o, ...dealerFields(dealer) }))
+            }}>
               <option value="">新建</option>
-              {c.dealers.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
+              {c.dealers.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
-          </label>
-          {input('name', '渠道商名称')}
-          {input('region', '区域')}
-          {input('tier', '层级')}
-          {area('qualification', '资质资料')}
+          </label>}
+          {action !== 'dealerCredit' ? <>
+            {action === 'dealerProfile' && select('factory', '所属厂家', options(record ? c.factories.filter(row => row.id === record.factory_id) : c.factories))}
+            {input('name', '渠道商名称')}
+            {input('region', '区域')}
+            {input('tier', '层级')}
+            {area('qualification', '资质资料')}
+          </> : <label>渠道商<select value={v.dealer} required onChange={event => {
+            const dealer = c.dealers.find(row => row.id === event.target.value)
+            if (dealer) set(o => ({ ...o, ...dealerFields(dealer) }))
+          }}>
+            {c.dealers.filter(row => c.factories.some(factory => factory.id === row.factory_id)).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+          </select></label>}
+          {action !== 'dealerProfile' && <>
           {input('credit', '授信额度', 'number')}
           {input('term', '合同账期（天）', 'number')}
           {risk('overLimit', '授信超额')}
@@ -366,17 +374,20 @@ export default function ActionForm({ action, catalog: c, detail: d, work: w, onD
               {input('riskSource', '财务数据依据')}
             </>
           )}
+          </>}
         </>
       )
       break
     case 'grant':
+    case 'staffGrant':
+    case 'storeGrant':
       fields = (
         <>
-          {select('kind', '授权类别', [
+          {action !== 'storeGrant' && select('kind', '授权类别', [
             { id: 'production', name: '生产赋码人员' },
             { id: 'warehouse', name: '仓库人员' },
             { id: 'dealer', name: '渠道人员' },
-            { id: 'store', name: '渠道可交付门店' },
+            ...(action === 'grant' ? [{ id: 'store', name: '渠道可交付门店' }] : []),
           ])}
           {select(
             'target',

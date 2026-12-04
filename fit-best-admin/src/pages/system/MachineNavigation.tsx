@@ -27,7 +27,7 @@ function patternValidator(max: number, required: boolean) {
   }
 }
 
-export default function MachineNavigation() {
+export default function MachineNavigation({ view = 'navigation' }: { view?: 'navigation' | 'bluetooth' | 'resistance' }) {
   const [config, setConfig] = useState<MachineNavigationConfig>()
   const [loading, setLoading] = useState(true)
   const [loadingFailed, setLoadingFailed] = useState(false)
@@ -99,8 +99,7 @@ export default function MachineNavigation() {
       {messageContext}
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
         {loadingFailed && <Alert showIcon type="error" title="无法加载配置，请点击刷新配置重试" />}
-        <section aria-label="App 器械导航">
-          <h3>App 器械导航</h3>
+        {view === 'navigation' && <section aria-label="App 器械导航">
           <Table<NavigationItem> rowKey="code" loading={loading} size="small" pagination={false} scroll={{ x: 500 }}
             dataSource={machines} columns={[
               { title: '器械类型', dataIndex: 'code', render: (code: string) => `${label(code)} · ${code}` },
@@ -110,10 +109,9 @@ export default function MachineNavigation() {
               { title: '操作', render: (_, item) => <Button type="link" aria-label={`编辑导航 ${label(item.code)}`}
                 disabled={busy} onClick={() => setEditor({ kind: 'item', item })}>编辑</Button> },
             ]} />
-        </section>
-        <section aria-label="蓝牙识别规则">
-          <Space wrap size="middle" style={{ width: '100%', justifyContent: 'space-between' }}>
-            <h3>蓝牙识别规则</h3>
+        </section>}
+        {view === 'bluetooth' && <section aria-label="蓝牙识别规则">
+          <Space wrap size="middle" style={{ width: '100%', justifyContent: 'flex-end', marginBottom: 12 }}>
             <Button type="primary" disabled={busy || !config} onClick={() => setEditor({ kind: 'rule' })}>新增规则</Button>
           </Space>
           <Table<BluetoothRule> rowKey="id" loading={loading} size="small" scroll={{ x: 760 }}
@@ -127,10 +125,8 @@ export default function MachineNavigation() {
               { title: '操作', render: (_, row) => <Button type="link" aria-label={`编辑蓝牙规则 ${row.priority}`}
                 disabled={busy} onClick={() => setEditor({ kind: 'rule', rule: row })}>编辑</Button>, width: 80 },
             ]} />
-        </section>
-        {config && <>
-          <section aria-label="禁用阻力调节">
-            <h3>禁用阻力调节</h3>
+        </section>}
+        {config && view === 'resistance' && <section aria-label="禁用阻力调节">
             <Form<{ patterns: string }> name="resistancePatterns" key={JSON.stringify(config.resistanceDisabledPatterns)} layout="vertical"
               initialValues={{ patterns: config.resistanceDisabledPatterns.join('\n') }} disabled={busy}
               onFinish={({ patterns }) => save(() => machineNavigationApi.saveResistance(splitPatterns(patterns)))}>
@@ -140,8 +136,8 @@ export default function MachineNavigation() {
               </Form.Item>
               <Button htmlType="submit" loading={saving && !editor}>保存名单</Button>
             </Form>
-          </section>
-          <section aria-label="广播名预览">
+          </section>}
+        {config && view === 'bluetooth' && <section aria-label="广播名预览">
             <h3>广播名预览</h3>
             <Form<{ name: string }> name="broadcastPreview" layout="vertical" disabled={busy} onFinish={runPreview}>
               <Form.Item name="name" label="设备广播名" rules={[{ required: true, whitespace: true, message: '请输入设备广播名' }]}>
@@ -159,8 +155,7 @@ export default function MachineNavigation() {
                   <div>{preview.resistanceDisabled ? '命中禁调阻力名单' : '未命中禁调阻力名单'}</div>
                 </>} />}
             </div>
-          </section>
-        </>}
+          </section>}
       </Space>
       {editor?.kind === 'item' && <Modal open title={`编辑导航 · ${label(editor.item.code)}`} footer={null}
         onCancel={() => { if (!saving) setEditor(undefined) }}>

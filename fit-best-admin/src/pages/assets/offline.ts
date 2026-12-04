@@ -55,7 +55,17 @@ export async function visits(actor: string) {
   })
   return all.filter((v) => v.actor === actor)
 }
-export async function syncVisits(actor: string) {
+const pendingSync = new Map<string, Promise<void>>()
+
+export function syncVisits(actor: string) {
+  const existing = pendingSync.get(actor)
+  if (existing) return existing
+  const running = syncActorVisits(actor).finally(() => pendingSync.delete(actor))
+  pendingSync.set(actor, running)
+  return running
+}
+
+async function syncActorVisits(actor: string) {
   for (const v of await visits(actor)) {
     if (v.editing || v.forwarded || !navigator.onLine) continue
     try {

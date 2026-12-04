@@ -60,13 +60,12 @@ test('点播与实景视频均可配置分段并上传媒体', async ({ page }) 
     expect(content.segments).toEqual([{ title: '热身', seconds: 60, targets: { strokeRateSpm: 24 } }])
     await route.fulfill({ json: {} })
   })
-  await page.goto('/fit-best/equipment-content')
-  for (const name of ['视频点播', '实景视频']) {
-    await page.getByRole('tab', { name, exact: true }).click()
+  for (const [name, path] of [['视频点播', ''], ['实景视频', '/scenic']]) {
+    await page.goto('/fit-best/equipment-content' + path)
     await page.getByRole('button', { name: `新增${name}` }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByLabel('上传 MP4 视频')).toBeVisible()
-    await expect(dialog.getByLabel('上传视频封面')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '上传 MP4 视频' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '上传视频封面' })).toBeVisible()
     await expect(dialog.getByRole('textbox', { name: /封面.*地址/ })).toHaveCount(0)
     await expect(dialog.getByText('引用点播视频', { exact: true })).toHaveCount(0)
     await dialog.getByRole('button', { name: '新增分段' }).click()
@@ -116,9 +115,8 @@ test('训练程序可在 OSS 不可用时预览和发布', async ({ page }) => {
     entries[0].published = entries[0].draft
     return route.fulfill({ json: entries[0] })
   })
-  await page.goto('/fit-best/equipment-content')
-  await expect(page.getByRole('tab', { name: '教练课程', exact: true })).toHaveCount(0)
-  await page.getByRole('tab', { name: '训练程序', exact: true }).click()
+  await page.goto('/fit-best/equipment-content/programs')
+  await expect(page.getByRole('tab')).toHaveCount(0)
   await expect(page.getByText('阿里云 OSS 尚未配置', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '新增训练程序' }).click()
   const dialog = page.getByRole('dialog')
@@ -156,13 +154,50 @@ test('OSS 状态可重新检测并恢复上传入口', async ({ page }) => {
   await expect(page.getByText('阿里云 OSS 尚未配置', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新增视频点播' }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByLabel('上传视频封面')).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: '上传视频封面' })).toBeDisabled()
   await dialog.getByRole('button', { name: '关闭', exact: true }).filter({ hasText: '关闭' }).click()
   mediaConfigured = true
   await page.getByRole('button', { name: '重新检测' }).click()
-  await expect(page.getByText('阿里云 OSS 已配置', { exact: true })).toBeVisible()
+  await expect(page.getByText('阿里云 OSS 尚未配置', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '新增视频点播' }).click()
-  await expect(dialog.getByLabel('上传视频封面')).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: '上传视频封面' })).toBeEnabled()
+})
+
+test('媒体加号上传后可以预览缩略图和删除关联', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
+    entries: [], machineTypes: [treadmill], mediaConfigured: true,
+  } }))
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5F8AAAAASUVORK5CYII='
+  await page.route('**/admin/system/equipment-content/media', route => route.fulfill({
+    json: { id: 'cover-1', url: '/mock-media/upload', headers: {} },
+  }))
+  await page.route('**/mock-media/upload', route => route.fulfill({ status: 200, body: '' }))
+  await page.route('**/admin/system/equipment-content/media/cover-1/complete', route => route.fulfill({ json: {} }))
+  await page.route('**/admin/system/equipment-content/media/cover-1', route => route.fulfill({
+    json: { url: 'data:image/png;base64,' + data },
+  }))
+  await page.route('**/admin/system/equipment-content/entries/*', route => {
+    expect(route.request().postDataJSON().content.imageId).toBeNull()
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/fit-best/equipment-content')
+  await page.getByRole('button', { name: '新增视频点播' }).click()
+  const editor = page.getByRole('dialog', { name: '新增视频点播' })
+  await editor.getByRole('textbox', { name: '名称' }).fill('封面操作回归')
+  const choosing = page.waitForEvent('filechooser')
+  await editor.getByRole('button', { name: '上传视频封面' }).click()
+  await (await choosing).setFiles({ name: 'cover.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') })
+  const thumb = editor.getByRole('button', { name: '查看图片' })
+  await expect(thumb.locator('img')).toBeVisible()
+  await thumb.click()
+  const preview = page.getByRole('dialog', { name: '图片预览' })
+  await expect(preview.getByRole('img', { name: '图片预览' })).toBeVisible()
+  await preview.getByRole('button', { name: '关闭' }).click()
+  await editor.getByRole('button', { name: '删除图片' }).click()
+  await expect(thumb).toHaveCount(0)
+  await editor.getByRole('button', { name: '保存草稿' }).click()
+  await expect(editor).toHaveCount(0)
 })
 
 test('门禁管理员审批卡号并向指定门店提交授权', async ({ page }) => {
@@ -196,6 +231,8 @@ test('门禁管理员审批卡号并向指定门店提交授权', async ({ page 
   await expect(page.getByText('门禁卡 · 001234')).toBeVisible()
   await page.getByRole('button', { name: '通过', exact: true }).click()
   await expect(page.getByText('审核已通过')).toBeVisible()
+  await expect(page.getByRole('combobox', { name: '管理门店' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: '通行授权' }).click()
   await page.getByRole('combobox', { name: '管理门店' }).click()
   await page.getByText('试点门店', { exact: true }).click()
   await page.getByLabel('已验证手机号').fill('13900001234')
@@ -236,6 +273,7 @@ test('门禁内部自建应用可以留空部门并自动获取根部门', async
   await page.getByRole('checkbox', { name: /内部自建应用/ }).check()
   await page.getByRole('button', { name: '保存应用配置' }).click()
   await expect(page.getByText('海康应用配置已保存')).toBeVisible()
+  await page.getByRole('menuitem', { name: '海康团队授权' }).click()
   await page.getByRole('combobox', { name: '配置授权的组织' }).click()
   await page.getByText('门禁组织 · 未配置', { exact: true }).click()
   await expect(page.getByLabel('部门编号')).toHaveAttribute('placeholder', '启用时留空自动获取根部门')
@@ -281,7 +319,7 @@ test('门禁门点直接控门并可查询海康通行记录', async ({ page }) 
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(commands).toEqual(['open', 'close', 'alwaysOpen', 'alwaysClose'])
 
-  await page.getByRole('button', { name: '门禁日志', exact: true }).click()
+  await page.getByRole('menuitem', { name: '人员通行记录', exact: true }).click()
   await page.getByRole('combobox', { name: '日志设备' }).click()
   await page.getByText('试点门店 · 训练区设备', { exact: true }).click()
   await page.getByRole('combobox', { name: '日志门点' }).click()
@@ -317,14 +355,16 @@ test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏�
   }))
 
   await page.goto('/fit-best/system/catalog')
-  await expect(page.getByRole('heading', { name: '数据字典', exact: true })).toBeVisible()
-  await expect(page.getByText('省市区字典', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '器械类型', exact: true })).toBeVisible()
+  await expect(page.getByText('省市区字典', { exact: true })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: '行政区划' }).click()
+  await expect(page).toHaveURL(/catalog\/regions$/)
   await expect(page.getByRole('heading', { name: 'App 器械导航' })).toHaveCount(0)
   await expect(page.getByLabel('新建门店默认时区')).toHaveCount(0)
-  await page.getByRole('menuitem', { name: '器械导航与蓝牙规则' }).click()
+  await page.getByRole('menuitem', { name: 'App 器械导航' }).click()
   await expect(page).toHaveURL(/\/system\/machine-navigation$/)
   await expect(page.getByText('省市区字典', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: '禁用阻力调节' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '禁用阻力调节' })).toHaveCount(0)
   await expect(page.getByRole('cell', { name: '雪上训练', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '编辑导航 滑雪机' }).click()
   await page.getByLabel('简体中文覆盖名称').clear()
@@ -335,6 +375,8 @@ test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏�
   expect((await navigationSaved).postDataJSON()).toEqual({ names: { en: 'Ski trainer' }, sortOrder: 5, visible: true })
   await expect(page.getByRole('cell', { name: '滑雪机', exact: true })).toBeVisible()
 
+  await page.getByRole('menuitem', { name: '蓝牙识别规则' }).click()
+  await expect(page.getByRole('button', { name: '编辑导航 滑雪机' })).toHaveCount(0)
   await page.getByRole('button', { name: '新增规则' }).click()
   const dialog = page.getByRole('dialog', { name: '新增蓝牙规则' })
   const machineType = dialog.getByRole('combobox', { name: '器械类型' })
@@ -352,7 +394,7 @@ test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏�
   await page.getByRole('button', { name: '检查已保存规则' }).click()
   await expect(page.getByText('滑雪机 · FTMS · 优先级 20（生效）')).toBeVisible()
 
-  await page.getByRole('menuitem', { name: '门店设置' }).click()
+  await page.getByRole('menuitem', { name: '门店默认设置' }).click()
   await expect(page).toHaveURL(/\/system\/gym-settings$/)
   await expect(page.getByRole('heading', { name: 'App 器械导航' })).toHaveCount(0)
   const timezone = page.getByLabel('新建门店默认时区')
@@ -371,7 +413,7 @@ test('非平台管理员无法访问平台专属维护页面', async ({ page }) 
     await page.goto('/fit-best/system/' + path)
     await expect(page.getByText('无权访问此页面')).toBeVisible()
   }
-  for (const name of ['数据字典', '器械导航与蓝牙规则', '门店设置', 'App 版本发布']) {
+  for (const name of ['器械类型', '行政区划', '蓝牙识别规则', '门店默认设置', 'iOS 版本发布', 'Android 版本发布']) {
     await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
   }
 })
@@ -449,7 +491,8 @@ test('官网草稿未保存时可取消离开并保留输入', async ({ page }) 
   await page.goto('/fit-best/system/website')
   const title = page.getByLabel('页面标题')
   await title.fill('未保存的标题')
-  const users = page.getByRole('menuitem', { name: '用户管理' })
+  await page.getByRole('menuitem', { name: '用户管理', exact: true }).click()
+  const users = page.getByRole('menuitem', { name: '账号管理', exact: true })
   await users.click()
   const dialog = page.getByRole('dialog', { name: '离开官网编辑？' })
   await dialog.getByRole('button', { name: '继续编辑' }).click()
@@ -509,7 +552,7 @@ test('独立型号入口、新建器械可省略或选择同组织门店', async
   const edited = page.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/admin/machine-models/model-1'))
   await editor.getByRole('button', { name: /确\s*定|OK/ }).click()
   expect((await edited).postDataJSON().model).toBe('R-02')
-  await page.getByRole('menuitem', { name: /器械$/ }).click()
+  await page.getByRole('menuitem', { name: '存量器械与 NFC' }).click()
   for (const assign of [false, true]) {
     await page.getByRole('button', { name: '新建器械' }).click()
     const form = page.getByRole('dialog')
@@ -547,7 +590,9 @@ test('用户明细按活动分组，返回列表保留检索条件', async ({ pa
   await expect(page.getByText('暂无器械训练')).toBeVisible()
   await page.getByRole('button', { name: '返回用户列表' }).click()
   await expect(page.getByLabel('搜索训练用户')).toHaveValue('测试学员')
-  await expect(page.getByRole('menuitem', { name: /训练记录$/ })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '体测记录' })).toBeVisible()
+  await page.getByRole('menuitem', { name: '训练管理' }).click()
+  await expect(page.getByRole('menuitem', { name: '器械训练记录' })).toBeVisible()
 })
 
 test('数据字典可在选定市下新增区县', async ({ page }) => {
@@ -555,7 +600,7 @@ test('数据字典可在选定市下新增区县', async ({ page }) => {
   await page.route('**/admin/system/dictionary/machine-types', route => route.fulfill({ json: [] }))
   await page.route('**/admin/system/settings', route => route.fulfill({ json: { defaultGymTimezone: 'Asia/Shanghai' } }))
   await page.route('**/admin/system/dictionary/regions', route => route.fulfill({ json: areaPath }))
-  await page.goto('/fit-best/system/catalog')
+  await page.goto('/fit-best/system/catalog/regions')
   const province = page.getByRole('row', { name: /广东省/ })
   await province.locator('button.ant-table-row-expand-icon').click()
   await page.getByRole('row', { name: /广州市/ }).getByRole('button', { name: '新增区/县' }).click()
@@ -575,20 +620,31 @@ test('门店预约规则按店保存最晚预约分钟数', async ({ page }) => 
   await page.route('**/admin/store-reservations/gyms/gym-1/bookings*', route => route.fulfill({ json: [] }))
   await page.route('**/admin/store-reservations/gyms/gym-1/devices', route => route.fulfill({ json: [] }))
   const initial = { enabled: false, deviceId: null, daysAhead: 7, cutoffMinutes: null, earlyMinutes: 0, weekly: [], exceptions: [] }
-  let saved: typeof initial | undefined
-  await page.route('**/admin/store-reservations/gyms/gym-1', route => {
-    if (route.request().method() === 'PUT') saved = route.request().postDataJSON()
-    return route.fulfill({ json: saved ?? initial })
+  let saved = initial
+  const sections: (string | null)[] = []
+  await page.route('**/admin/store-reservations/gyms/gym-1*', route => {
+    if (route.request().method() === 'PUT') {
+      const section = new URL(route.request().url()).searchParams.get('section')
+      sections.push(section)
+      const payload = route.request().postDataJSON()
+      saved = section === 'rules' ? { ...saved, cutoffMinutes: payload.cutoffMinutes } : { ...saved, weekly: payload.weekly }
+    }
+    return route.fulfill({ json: saved })
   })
 
-  await page.goto('/fit-best/store-reservations')
-  await page.getByRole('button', { name: '预约配置', exact: true }).click()
+  await page.goto('/fit-best/store-reservations/rules')
   const lead = page.getByRole('spinbutton', { name: '最晚预约提前分钟数' })
   await expect(lead).toHaveValue('')
+  await expect(page.getByRole('button', { name: '添加每周时段' })).toHaveCount(0)
   await lead.fill('45')
-  await page.getByRole('button', { name: '添加每周时段' }).click()
   await page.getByRole('button', { name: '保存预约规则' }).click()
-  await expect(page.getByText('预约规则已保存')).toBeVisible()
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: '每周排班' }).click()
+  await expect(lead).toHaveCount(0)
+  await page.getByRole('button', { name: '添加每周时段' }).click()
+  await page.getByRole('button', { name: '保存排班' }).click()
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  expect(sections).toEqual(['rules', 'schedule'])
   expect(saved).toEqual({
     ...initial, cutoffMinutes: 45, weekly: [{ day: 1, start: '18:00', end: '19:00', capacity: 1 }],
   })
@@ -621,12 +677,16 @@ test('储物柜锁状态缺失时仍可同步箱格并查看双来源记录', as
   await page.goto('/fit-best/store-lockers')
   await page.getByRole('button', { name: '测试连接并同步' }).click()
   await expect(page.getByText('当前固件未提供该接口')).toBeVisible()
-  await expect(page.getByText('一号格')).toBeVisible()
+  await expect(page.getByText('一号格')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '确认并开放存物' })).toBeDisabled()
-  await page.getByRole('button', { name: '开柜与处置记录' }).click()
-  await expect(page.getByRole('heading', { name: 'Fitbest 存取与处置记录' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '柜机开箱记录' })).toBeVisible()
+  await page.getByRole('menuitem', { name: '箱格监控' }).click()
+  await expect(page.getByText('一号格')).toBeVisible()
+  await page.getByRole('menuitem', { name: '储物存取与处置记录' }).click()
+  await expect(page.getByRole('heading', { name: '储物存取与处置记录' })).toBeVisible()
+  await expect(page.getByText('record-1')).toHaveCount(0)
+  await page.getByRole('menuitem', { name: '柜机开箱记录' }).click()
   await expect(page.getByText('record-1')).toBeVisible()
+  await page.getByRole('menuitem', { name: '柜机管理' }).click()
   await page.getByRole('button', { name: '设备操作', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '设备操作 · 真机柜' })
   await dialog.getByRole('combobox').click()

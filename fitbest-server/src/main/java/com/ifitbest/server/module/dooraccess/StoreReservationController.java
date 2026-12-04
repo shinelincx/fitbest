@@ -28,8 +28,9 @@ class StoreReservationController {
 
     @PutMapping("/gyms/{gym}")
     StoreReservations.Rule saveRule(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
-                                   @RequestBody StoreReservations.Rule rule) {
-        return reservations.saveRule(actor, gym, rule);
+                                   @RequestBody StoreReservations.Rule rule,
+                                   @RequestParam(name = "section", required = false) String section) {
+        return reservations.saveRule(actor, gym, rule, section);
     }
 
     @GetMapping("/gyms/{gym}/devices")

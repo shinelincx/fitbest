@@ -42,7 +42,7 @@ function useAction() {
   return { busy, notice, setNotice, run }
 }
 
-export function HikConfiguration() {
+export function HikConfiguration({ view }: { view: 'app' | 'teams' | 'control' }) {
   const role = useAdminStore(state => state.admin?.role)
   const [app, setApp] = useState<App>()
   const [teams, setTeams] = useState<Team[]>([])
@@ -51,17 +51,14 @@ export function HikConfiguration() {
   const action = useAction()
 
   const refresh = useCallback(async () => {
-    const next = await http.get<Team[]>(`${doorOperations}/teams`)
-    setTeams(next)
-    setOrg(previous => next.find(team => team.id === previous?.id))
-    if (role === 'super') {
-      const [application, people] = await Promise.all([
-        http.get<App>(`${doorOperations}/application`), http.get<Operator[]>(`${doorOperations}/operators`),
-      ])
-      setApp(application)
-      setOperators(people)
+    if (view === 'teams') {
+      const next = await http.get<Team[]>(doorOperations + '/teams')
+      setTeams(next)
+      setOrg(previous => next.find(team => team.id === previous?.id))
     }
-  }, [role])
+    if (role === 'super' && view === 'app') setApp(await http.get<App>(doorOperations + '/application'))
+    if (role === 'super' && view === 'control') setOperators(await http.get<Operator[]>(doorOperations + '/operators'))
+  }, [role, view])
   useEffect(() => { void refresh().catch(() => {}) }, [refresh])
 
   function writeApp(event: FormEvent<HTMLFormElement>) {
@@ -92,8 +89,7 @@ export function HikConfiguration() {
   }
   return <div className="admin-view-body">
     {action.notice && <p role="status">{action.notice}</p>}
-    {role === 'super' && app && <section aria-labelledby="hik-app-title">
-      <Typography.Title level={4} id="hik-app-title">海康应用配置</Typography.Title>
+    {view === 'app' && app && <section aria-label="海康应用配置">
       <p>{app.configured ? `应用 ${app.appKeyHint} · ${app.enabled ? '已启用' : '已停用'}。留空保留现有凭据。` : '应用尚未配置'}</p>
       <form onSubmit={writeApp} key={`${app.configured}:${app.enabled}:${app.encrypted}:${app.internal}:${app.appNo}`}>
         <Space wrap>
@@ -109,8 +105,7 @@ export function HikConfiguration() {
         </Space>
       </form>
     </section>}
-    <section aria-labelledby="hik-team-title">
-      <Typography.Title level={4} id="hik-team-title">海康团队授权</Typography.Title>
+    {view === 'teams' && <section aria-label="海康团队授权">
       <Select aria-label="配置授权的组织" placeholder="选择组织" options={teams.map(team => ({
         value: team.id, label: `${team.name} · ${!team.auth_team_no ? '未配置' : team.enabled ? '已启用' : '已停用'}`,
       }))}
@@ -122,9 +117,8 @@ export function HikConfiguration() {
         <Checkbox name="teamEnabled" defaultChecked={org.enabled ?? true}>启用团队</Checkbox>
         <Button type="primary" htmlType="submit" loading={action.busy}>校验并保存</Button>
       </Space></form>}
-    </section>
-    {role === 'super' && <section aria-labelledby="hik-ops-title">
-      <Typography.Title level={4} id="hik-ops-title">远程控门权限</Typography.Title>
+    </section>}
+    {view === 'control' && <section aria-label="远程控门权限">
       <Table<Operator> rowKey="id" size="small" dataSource={operators} columns={[
         { title: '管理账号', dataIndex: 'name' }, { title: '组织', dataIndex: 'org_name' }, { title: '门店', dataIndex: 'gym_name' },
         { title: '控门权限', render: (_, item) => <Checkbox checked={item.granted} disabled={action.busy}
@@ -270,19 +264,19 @@ export function DoorDevices({ gyms }: { gyms: Gym[] }) {
   </div>
 }
 
-export function DoorLogs() {
+export function DoorLogs({ view }: { view: 'passages' | 'logs' }) {
   const [devices, setDevices] = useState<DoorDevice[]>([])
   const [deviceId, setDeviceId] = useState<string>()
   const [points, setPoints] = useState<Point[]>([])
   const [pointId, setPointId] = useState<string>()
-  const [category, setCategory] = useState('passage')
+  const [category, setCategory] = useState('control')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [rows, setRows] = useState<Row[]>([])
   const [page, setPage] = useState(1)
   const [hasNext, setHasNext] = useState(false)
   const action = useAction()
-  const passages = category === 'passage'
+  const passages = view === 'passages'
   useEffect(() => { void http.get<DoorDevice[]>(`${doorOperations}/devices`).then(setDevices).catch(() => {}) }, [])
   useEffect(() => {
     if (!passages || !deviceId) return
@@ -327,8 +321,8 @@ export function DoorLogs() {
   return <div className="admin-view-body">
     <form onSubmit={event => { event.preventDefault(); load(1) }}>
       <Space wrap>
-        <Select aria-label="门禁日志类型" value={category} disabled={action.busy} onChange={value => { setCategory(value); resetRows() }}
-          options={[{ value: 'passage', label: '人员通行' }, { value: 'control', label: '控门操作' }, { value: 'audit', label: '后台操作' }, { value: 'delivery', label: '下发结果' }]} />
+        {!passages && <Select aria-label="门禁日志类型" value={category} disabled={action.busy} onChange={value => { setCategory(value); resetRows() }}
+          options={[{ value: 'control', label: '控门操作' }, { value: 'audit', label: '后台操作' }, { value: 'delivery', label: '下发结果' }]} />}
         <Select aria-label="日志设备" showSearch optionFilterProp="label" allowClear placeholder="门店 / 设备" style={{ minWidth: 180 }}
           disabled={action.busy} value={deviceId} onChange={id => { setDeviceId(id); setPoints([]); setPointId(undefined); resetRows() }}
           options={devices.map(item => ({ value: item.id, label: `${item.gym_name} · ${item.name}` }))} />

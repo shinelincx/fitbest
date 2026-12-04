@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
 import {
-  Alert, App, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Progress, Select, Space, Table, Tabs, Tag, Typography,
+  Alert, App, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Progress, Select, Space, Table, Tag, Typography,
 } from 'antd'
 import http from '@/api/http'
+import AdminFilePicker from '@/components/AdminFilePicker'
 
 const endpoint = '/admin/system/equipment-content'
 const labels = { VOD: '视频点播', SCENIC: '实景视频', COACH: '教练', PROGRAM: '训练程序' } as const
@@ -26,21 +27,19 @@ function programSeconds(segments?: Segment[]) {
   return segments?.reduce((total, segment) => total + (segment?.seconds ?? 0), 0) ?? 0
 }
 
-export default function EquipmentContentPage() {
-  return <App><ContentManager /></App>
+export default function EquipmentContentPage({ view = 'VOD' }: { view?: Kind | 'import' }) {
+  return <App>{view === 'import' ? <LegacyImport /> : <ContentManager kind={view} />}</App>
 }
 
-function ContentManager() {
+function ContentManager({ kind }: { kind: Kind }) {
   const { message } = App.useApp()
   const [state, setState] = useState<State>({ entries: [], machineTypes: [] })
-  const [kind, setKind] = useState<Kind>('VOD')
   const [query, setQuery] = useState('')
   const [machine, setMachine] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const [edit, setEdit] = useState<Entry>()
   const [preview, setPreview] = useState<Preview>()
-  const [showImport, setShowImport] = useState(false)
 
   async function load() {
     setLoading(true)
@@ -101,8 +100,6 @@ function ContentManager() {
       description="当前服务未读取到完整的 OSS 配置。更新部署配置后可重新检测。"
       action={<Button loading={loading} onClick={() => void load()}>重新检测</Button>} />}
     <Card>
-      <Tabs activeKey={kind} onChange={key => setKind(key as Kind)}
-        items={Object.entries(labels).map(([key, label]) => ({ key, label }))} />
       <div className="admin-filters">
         <div className="admin-filter-field"><label htmlFor="equipment-keyword">关键词</label>
           <Input.Search id="equipment-keyword" aria-label="搜索内容" placeholder="标题或旧库编号" allowClear value={query} onChange={event => setQuery(event.target.value)} />
@@ -113,8 +110,6 @@ function ContentManager() {
         </div>}
         <div className="admin-filter-actions">
           <Button type="primary" disabled={state.mediaConfigured === undefined} onClick={create}>新增{labels[kind]}</Button>
-          {kind !== 'PROGRAM' && <Button onClick={() => setShowImport(true)}>旧库批量导入</Button>}
-          {kind !== 'PROGRAM' && state.mediaConfigured && <Tag color="green">阿里云 OSS 已配置</Tag>}
         </div>
       </div>
       <Table<Entry> rowKey="id" dataSource={rows} loading={loading} scroll={{ x: 'max-content' }}
@@ -150,7 +145,6 @@ function ContentManager() {
           : <video controls playsInline preload="metadata" src={preview.url} style={{ width: '100%' }}
             onError={() => setPreview({ ...preview, failed: true })} />}
     </Modal>}
-    {showImport && <LegacyImport onClose={() => setShowImport(false)} onImported={() => void load()} />}
   </Space>
 }
 
@@ -181,17 +175,19 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
   const videoKind = entry.kind === 'VOD' || entry.kind === 'SCENIC'
   const imageId = Form.useWatch('imageId', form)
   const mediaId = Form.useWatch('mediaId', form)
+  const imageUrl = useThumbnailUrl(imageId)
+  const videoUrl = useThumbnailUrl(mediaId)
+  const [mediaPreview, setMediaPreview] = useState<{ title: string; url: string; image: boolean }>()
   const machineType = Form.useWatch('machineType', form) ?? entry.draft.machineType
   const segmentsInForm = Form.useWatch('segments', form)
   const treadmill = machineType === 'treadmill'
   const segmentFields = state.machineTypes.find(type => type.code === machineType)?.segmentFields ?? []
 
-  async function upload(file: File, field: 'imageId' | 'mediaId') {
+  async function upload(file: File, field: 'imageId' | 'mediaId', mime: string) {
     setUploading(0)
     setFileError('')
     let failureMessage = '无法获取 OSS 上传授权。请检查文件格式和大小后重试。'
     try {
-      const mime = file.type || (field === 'mediaId' && file.name.toLowerCase().endsWith('.mp4') ? 'video/mp4' : '')
       const intent = await http.post<{ id: string; url: string; headers: Record<string, string> }>(`${endpoint}/media`,
         { contentType: mime, byteCount: file.size })
       failureMessage = '文件未传到 OSS。请检查网络和上传权限后重试。'
@@ -208,6 +204,32 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
     } finally {
       setUploading(null)
     }
+  }
+
+  function mediaField(field: 'imageId' | 'mediaId', label: string) {
+    const image = field === 'imageId'
+    const id = image ? imageId : mediaId
+    const url = image ? imageUrl : videoUrl
+    const subject = image ? '图片' : '视频'
+    const inputId = 'equipment-' + field
+    return <>
+      <Form.Item name={field} hidden><Input /></Form.Item>
+      <Form.Item label={label} htmlFor={inputId}>
+        <AdminFilePicker id={inputId} kind={image ? 'image' : 'video'} label={label}
+          disabled={uploading !== null || saving || !state.mediaConfigured}
+          onSelect={(file, mime) => void upload(file, field, mime)}
+          attachment={id ? {
+            url, previewLabel: '查看' + subject, removeLabel: '删除' + subject,
+            removeDisabled: uploading !== null || saving,
+            onPreview: () => {
+              void http.get<{ url: string }>(endpoint + '/media/' + id).then(result => {
+                setMediaPreview({ title: subject + '预览', url: result.url, image })
+              }).catch(() => {})
+            },
+            onRemove: () => form.setFieldValue(field, null),
+          } : undefined} />
+      </Form.Item>
+    </>
   }
 
   async function save(values: Content) {
@@ -229,7 +251,7 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
     finally { setSaving(false) }
   }
 
-  return <Modal open title={`${entry.revision ? '编辑' : '新增'}${labels[entry.kind]}`} width={760}
+  return <><Modal open title={`${entry.revision ? '编辑' : '新增'}${labels[entry.kind]}`} width={760}
     okText="保存草稿" cancelText="关闭" confirmLoading={saving} okButtonProps={{ disabled: uploading !== null }}
     onOk={() => form.submit()} onCancel={() => { if (uploading === null && !saving) onClose() }}>
     {entry.sourceNote && <Alert title="旧库来源" description={entry.sourceNote} style={{ marginBottom: 12 }} />}
@@ -249,26 +271,13 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
         <Form.Item name="tags" label="标签"><Select mode="tags" tokenSeparators={[',', '，']} /></Form.Item>
         <Form.Item name="sortOrder" label="排序权重" extra="权重越大越靠前"><InputNumber precision={0} /></Form.Item>
       </>}
-      {!program && <>
-      <Form.Item name="imageId" hidden><Input /></Form.Item>
-      <Form.Item label={videoKind ? '上传视频封面' : '上传教练头像'} htmlFor="equipment-image-file"
-        extra={videoKind ? '发布前需上传 JPEG、PNG 或 WebP 封面。' : undefined}>
-        <input id="equipment-image-file" type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading !== null || !state.mediaConfigured}
-          onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file, 'imageId') }} />
-        {imageId && <Button size="small" type="link" onClick={() => form.setFieldValue('imageId', null)}>移除已上传图片</Button>}
-      </Form.Item>
-      </>}
+      {!program && mediaField('imageId', videoKind ? '上传视频封面' : '上传教练头像')}
       {videoKind && <>
         <Form.Item name="coachId" label="关联教练">
           <Select allowClear showSearch={{ optionFilterProp: 'label' }}
             options={state.entries.filter(item => item.kind === 'COACH').map(item => ({ value: item.id, label: item.draft.title }))} />
         </Form.Item>
-        <Form.Item name="mediaId" hidden><Input /></Form.Item>
-        <Form.Item label="上传 MP4 视频" htmlFor="equipment-video-file">
-          <input id="equipment-video-file" type="file" accept=".mp4,video/mp4" disabled={uploading !== null || !state.mediaConfigured}
-            onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file, 'mediaId') }} />
-          {mediaId && <Tag color="green">视频已关联</Tag>}
-        </Form.Item>
+        {mediaField('mediaId', '上传 MP4 视频')}
         <Form.Item name="durationSeconds" label="视频时长（秒）"><InputNumber min={1} max={21600} precision={0} /></Form.Item>
       </>}
       {entry.kind === 'SCENIC' && treadmill && <Form.Item name="referenceKph" label="实景标定速度（km/h）" rules={[{ required: true }]}
@@ -304,9 +313,28 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
     {uploading !== null && <Progress percent={uploading} status="active" />}
     {fileError && <Alert type="error" showIcon title={fileError} />}
   </Modal>
+  {mediaPreview && <Modal open title={mediaPreview.title} footer={null} onCancel={() => setMediaPreview(undefined)} width={800}>
+    {mediaPreview.image
+      ? <img className="admin-media-preview" src={mediaPreview.url} alt={mediaPreview.title} />
+      : <video className="admin-media-preview" aria-label={mediaPreview.title} src={mediaPreview.url} controls playsInline />}
+  </Modal>}
+  </>
 }
 
-function LegacyImport({ onClose, onImported }: { onClose: () => void; onImported: () => void }) {
+function useThumbnailUrl(id?: string | null) {
+  const [media, setMedia] = useState<{ id: string; url: string }>()
+  useEffect(() => {
+    if (!id) return
+    const controller = new AbortController()
+    void http.get<{ url: string }>(endpoint + '/media/' + id, { signal: controller.signal, showErrorToast: false }).then(result => {
+      if (!controller.signal.aborted) setMedia({ id, url: result.url })
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [id])
+  return media?.id === id ? media?.url : undefined
+}
+
+function LegacyImport() {
   const { message } = App.useApp()
   const [rows, setRows] = useState<unknown[]>()
   const [result, setResult] = useState<ImportResult[]>([])
@@ -319,7 +347,6 @@ function LegacyImport({ onClose, onImported }: { onClose: () => void; onImported
       const results = await http.post<ImportResult[]>(`${endpoint}/legacy-import`, { rows: batch, preview })
       setResult(results)
       setLocked(!preview)
-      if (!preview) onImported()
     } catch {
       setLocked(true)
     } finally { setWorking(false) }
@@ -343,9 +370,7 @@ function LegacyImport({ onClose, onImported }: { onClose: () => void; onImported
     } catch { message.error('请选择通过迁移工具生成的 JSON 清单') }
   }
 
-  return <Modal open title="旧库批量导入" okText="导入草稿" cancelText="关闭" onCancel={() => { if (!working) onClose() }}
-    onOk={() => { if (rows) void run(rows, false) }} confirmLoading={working}
-    okButtonProps={{ disabled: !rows || locked || !result.some(row => row.status === 'ready') }} width={760}>
+  return <Card>
     <Typography.Paragraph>先使用迁移工具复制旧视频，选择生成的 JSON 清单预览。已导入的记录会跳过。</Typography.Paragraph>
     <input aria-label="批量导入清单" type="file" accept=".json,application/json" disabled={working}
       onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void select(file) }} />
@@ -354,5 +379,8 @@ function LegacyImport({ onClose, onImported }: { onClose: () => void; onImported
       columns={[{ title: '旧库记录', dataIndex: 'sourceKey' },
         { title: '状态', render: (_, row) => ({ ready: '待导入', imported: '已导入', skipped: '已存在', error: '失败' })[row.status] },
         { title: '详情', dataIndex: 'message' }]} />
-  </Modal>
+    <Button type="primary" style={{ marginTop: 16 }} loading={working}
+      disabled={!rows || locked || !result.some(row => row.status === 'ready')}
+      onClick={() => { if (rows) void run(rows, false) }}>导入草稿</Button>
+  </Card>
 }

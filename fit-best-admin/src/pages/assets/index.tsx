@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { QRCode } from 'antd'
+import { Button, QRCode, Result, Select, Table } from 'antd'
 import { createPortal } from 'react-dom'
 import JsBarcode from 'jsbarcode'
 import { useAdminStore } from '@/store/admin'
@@ -92,16 +92,23 @@ function MediaLinks({ ids }: { ids: string[] }) {
     </>
   )
 }
-export default function Assets() {
+export type AssetView = 'ledger' | 'installation' | 'work-orders' | 'offline' | 'conflicts' |
+  'model-specs' | 'serial-rules' | 'warehouses' | 'dealers' | 'dealer-credit' |
+  'staff' | 'dealer-stores' | 'maintenance-plans' | 'parts'
+
+const manufacturerViews = new Set<AssetView>(['model-specs', 'serial-rules', 'warehouses', 'dealers', 'dealer-credit', 'staff', 'dealer-stores'])
+
+export default function Assets({ view = 'ledger' }: { view?: AssetView }) {
   const admin = useAdminStore((s) => s.admin),
     scope = 'fitbest-assets.' + (admin?.id || '') + '.'
   const [catalog, cat] = useState<Catalog | null>(() => cached(scope + 'catalog', null)),
     [units, setUnits] = useState<Row[]>([]),
     [jobs, setJobs] = useState<Row[]>(() => cached(scope + 'jobs', []))
-  const [tab, switchTab] = useState('台账'),
-    [search, setSearch] = useState(''),
+  const [search, setSearch] = useState(''),
     [page, setPage] = useState(0),
     [serial, setSerial] = useState(''),
+    [jobKind, setJobKind] = useState<string>(),
+    [jobStatus, setJobStatus] = useState<string>(),
     [d, detail] = useState<Detail>()
   const [form, setForm] = useState(''),
     [work, selectWork] = useState<Row>(),
@@ -118,17 +125,23 @@ export default function Assets() {
     if (!admin) return
     const request = ++currentList.current
     try {
-      const [context, rows, work] = await Promise.all([api.context(), api.units(search, page), api.work()])
+      const [context, rows, work] = await Promise.all([
+        api.context(),
+        view === 'ledger' ? api.units(search, page) : Promise.resolve([]),
+        view === 'work-orders' ? api.work() : Promise.resolve(undefined),
+      ])
       if (request !== currentList.current) return
       cat(context)
       setUnits(rows)
-      setJobs(work)
       stash(scope + 'catalog', context)
-      stash(scope + 'jobs', work)
+      if (work) {
+        setJobs(work)
+        stash(scope + 'jobs', work)
+      }
     } catch (e) {
       setError(navigator.onLine ? msg(e) : '当前离线，可打开已预取的保养工单。')
     }
-  }, [admin, page, search, scope])
+  }, [admin, page, search, scope, view])
   async function lookup(code: string) {
     if (!code.trim()) return
     const seq = ++currentLookup.current
@@ -182,13 +195,13 @@ export default function Assets() {
     window.addEventListener('online', online)
     const retry = window.setInterval(() => {
       if (navigator.onLine) void sync()
-    }, 30000)
+    }, view === 'offline' ? 3000 : 30000)
     return () => {
       window.removeEventListener('online', online)
       window.clearTimeout(initial)
       window.clearInterval(retry)
     }
-  }, [admin, refresh, sync])
+  }, [admin, refresh, sync, view])
   useEffect(() => {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
     const base = import.meta.env.BASE_URL
@@ -229,7 +242,7 @@ export default function Assets() {
     )
     await sync()
     await refresh()
-    if (d && tab !== '基础档案') await lookup(d.unit.serial_no)
+    if (d) await lookup(d.unit.serial_no)
     if (last === 'mint' && Array.isArray(result)) await getLabels(result as string[])
   }
   const button = (a: string, row?: Row) => (
@@ -237,34 +250,19 @@ export default function Assets() {
       {titles[a]}
     </button>
   )
+  const managesChannel = catalog?.dealers?.some(dealer => dealer.dispatcher)
+  const denied = (manufacturerViews.has(view) && admin?.role !== 'super' && admin?.role !== 'org_admin')
+    || (catalog && ((view === 'conflicts' && !managesChannel)
+      || (view === 'maintenance-plans' && !managesChannel && !catalog.plans?.length)
+      || (view === 'parts' && !managesChannel && !catalog.parts?.length)))
+  if (denied) return <Result status="403" title="无权访问此页面" />
+
   return (
     <section className="asset-page">
-      <nav aria-label="资产管理">
-        {['台账', '门店待办与工单', '基础档案', '离线记录'].map((t) => (
-          <button
-            key={t}
-            aria-pressed={tab === t}
-            onClick={() => {
-              switchTab(t)
-              setForm('')
-              detail(undefined)
-              printLabels([])
-              setError('')
-            }}
-          >
-            {t}
-          </button>
-        ))}
-      </nav>
       {note && <p role="status">{note}</p>}
       {errors && <p role="alert">{errors}</p>}
       {!catalog && <button onClick={refresh}>重新载入作业权限</button>}
-      {tab === '台账' && !!catalog?.warehouses.length && (
-        <p>
-          <a href="/fitbest/#/staff/warehouse">进入仓储扫码作业</a>
-        </p>
-      )}
-      {tab === '台账' && (
+      {view === 'ledger' && (
         <>
           <div className="asset-tools">
             <label>
@@ -281,13 +279,14 @@ export default function Assets() {
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                void lookup(serial)
+                void lookup(String(new FormData(e.currentTarget).get('serial') ?? ''))
               }}
             >
               <label>
                 标签查询
                 <input
-                  value={serial}
+                  name="serial"
+                value={serial}
                   onChange={(e) => setSerial(e.target.value)}
                   placeholder="扫码或输入完整 SN"
                 />
@@ -369,80 +368,41 @@ export default function Assets() {
           </div>
         </>
       )}
-      {tab === '门店待办与工单' && (
-        <>
-          <h3>安装待建账</h3>
-          {catalog && <StoreTodos open={lookup} />}
-          <h3>待处理工单</h3>
-          {!jobs.length && <p>暂无待处理工单</p>}
-          {jobs.map((j) => (
-            <article key={j.id}>
-              <strong>{j.description}</strong> · {statuses[j.status]} · {j.serial_no}{' '}
-              <button onClick={() => lookup(j.serial_no)}>打开作业</button>
-              {j.kind === 'maintenance' && j.technician === admin?.id && (
-                <button
-                  onClick={() =>
-                    void lookup(j.serial_no).then((ok) =>
-                      setNote(ok ? '工单已预取，可在本机离线作业' : '预取失败，请检查网络与本机存储')
-                    )
-                  }
-                >
-                  预取工单
-                </button>
-              )}
-            </article>
-          ))}
-        </>
-      )}
-      {tab === '基础档案' && catalog && (
-        <>
-          <div className="asset-tools">
-            {catalog.manufacturer && ['model', 'warehouse', 'dealer', 'grant'].map((a) => button(a))}
-            {catalog.dealers.some((r) => r.dispatcher) && ['plan', 'part'].map((a) => button(a))}
+      {view === 'installation' && catalog && <StoreTodos open={lookup} />}
+      {view === 'work-orders' && <div className="admin-list-panel">
+        <div className="admin-filters">
+          <div className="admin-filter-field">
+            <label htmlFor="asset-work-kind">类型</label>
+            <Select id="asset-work-kind" value={jobKind} onChange={setJobKind} allowClear placeholder="全部类型"
+              style={{ minWidth: 132 }} options={[...new Set(jobs.map(job => job.kind))]
+                .map(value => ({ value, label: titles[value] ?? value }))} />
           </div>
-          <a href={import.meta.env.BASE_URL + 'machine-models'}>维护器械型号名称和类型</a>
-          <h3>型号规格</h3>
-          {catalog.models.map((m) => (
-            <article key={m.id}>
-              <b>{m.name}</b> · {m.prefix || '待配置发码'} · 保修 {m.warranty_months ?? '—'} 个月{' '}
-              <span>
-                {Object.values(m.parameters || {})
-                  .filter(Boolean)
-                  .join(' · ')}
-              </span>{' '}
-              <MediaLinks ids={m.attachments || []} />
-            </article>
-          ))}
-          <h3>仓库</h3>
-          {catalog.warehouses.map((r) => (
-            <article key={r.id}>{r.name}</article>
-          ))}
-          <h3>渠道商</h3>
-          {catalog.dealers.map((r) => (
-            <article key={r.id}>
-              <b>{r.name}</b> · {r.region} · {r.tier} · 账期 {r.term_days} 天 · 授信 {r.credit_limit} · 超额{' '}
-              {r.over_limit == null ? '待核实' : r.over_limit ? '是' : '否'} · 逾期{' '}
-              {r.overdue == null ? '待核实' : r.overdue ? '是' : '否'}
-            </article>
-          ))}
-          <h3>保养计划</h3>
-          {catalog.plans.map((r) => (
-            <article key={r.id}>
-              {r.name} · {r.frequency} ·{' '}
-              {[r.days && r.days + ' 天', r.runs && r.runs + ' 次', r.minutes && r.minutes + ' 分钟']
-                .filter(Boolean)
-                .join(' / ')}
-            </article>
-          ))}
-          <h3>配件库存</h3>
-          {catalog.parts.map((r) => (
-            <article key={r.id}>
-              {r.sku} · {r.name} · 可用 {r.stock}
-            </article>
-          ))}
-        </>
-      )}
-      {tab === '离线记录' && (
+          <div className="admin-filter-field">
+            <label htmlFor="asset-work-status">状态</label>
+            <Select id="asset-work-status" value={jobStatus} onChange={setJobStatus} allowClear placeholder="全部状态"
+              style={{ minWidth: 132 }} options={[...new Set(jobs.map(job => job.status))]
+                .map(value => ({ value, label: statuses[value] ?? value }))} />
+          </div>
+        </div>
+        <Table<Row> rowKey="id" scroll={{ x: 680 }} pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          dataSource={jobs.filter(job => (!jobKind || job.kind === jobKind) && (!jobStatus || job.status === jobStatus))}
+          locale={{ emptyText: '暂无待处理工单' }} columns={[
+            { title: '器械 SN', dataIndex: 'serial_no' },
+            { title: '类型', dataIndex: 'kind', render: value => titles[value] ?? value },
+            { title: '工单', dataIndex: 'description' },
+            { title: '状态', dataIndex: 'status', render: value => statuses[value] ?? value },
+            { title: '操作', render: (_, job) => <>
+              <Button type="link" onClick={() => void lookup(job.serial_no)}>打开作业</Button>
+              {job.kind === 'maintenance' && job.technician === admin?.id && <Button type="link"
+                onClick={() => void lookup(job.serial_no).then(ok => setNote(ok
+                  ? '工单已预取，可在本机离线作业' : '预取失败，请检查网络与本机存储'))}>预取工单</Button>}
+            </> },
+          ]} />
+      </div>}
+      {catalog && (manufacturerViews.has(view) || view === 'maintenance-plans' || view === 'parts') &&
+        <AssetMaster view={view} catalog={catalog} start={start} />}
+      {view === 'conflicts' && <Conflicts />}
+      {view === 'offline' && (
         <>
           <button onClick={() => sync().then(refresh)}>立即同步</button>
           {!offline.length && <p>没有待同步记录</p>}
@@ -482,7 +442,6 @@ export default function Assets() {
               </details>
             </article>
           ))}
-          <Conflicts />
         </>
       )}
       {d && (
@@ -526,7 +485,7 @@ export default function Assets() {
                 <MediaLinks ids={w.media || []} />
               </p>
               <div className="asset-tools">
-                {catalog?.dealers.some((r) => r.id === w.dealer_id && r.dispatcher) &&
+                {catalog?.dealers?.some((r) => r.id === w.dealer_id && r.dispatcher) &&
                   ['open', 'assigned', 'waiting'].includes(w.status) &&
                   button('assign', w)}
                 {['assigned', 'waiting'].includes(w.status) && w.technician === admin?.id && (
@@ -573,11 +532,12 @@ export default function Assets() {
       )}
       {catalog && form && (
         <ActionForm
-          key={form + (work?.id || '') + (d?.unit.serial_no || '')}
+          key={form + (work?.id || work?.target || '') + (d?.unit.serial_no || '')}
           action={form}
           catalog={catalog}
           detail={d}
-          work={work}
+          work={manufacturerViews.has(view) ? undefined : work}
+          record={manufacturerViews.has(view) ? work : undefined}
           onDone={done}
           onCancel={() => setForm('')}
         />
@@ -614,6 +574,77 @@ function LabelSheet({ rows }: { rows: Label[] }) {
     </>
   )
 }
+function AssetMaster({ view, catalog, start }: { view: AssetView; catalog: Catalog; start: (action: string, row?: Row) => void }) {
+  const manufacturer = catalog.manufacturer
+  const dispatcher = catalog.dealers.some(row => row.dispatcher)
+  const manages = (org: string) => catalog.factories.some(factory => factory.id === org)
+  const models = catalog.models.filter(row => manages(row.org_id))
+  const warehouses = catalog.warehouses.filter(row => manages(row.factory_id))
+  const dealers = catalog.dealers.filter(row => manages(row.factory_id))
+  const master = (data: Row[], columns: React.ComponentProps<typeof Table<Row>>['columns'], action?: string) => <div className="admin-list-panel">
+    {action && <div className="admin-view-toolbar">
+      <Button type="primary" onClick={() => start(action)}>{titles[action]}</Button>
+    </div>}
+    <Table<Row> rowKey="id" dataSource={data} columns={columns} scroll={{ x: 560 }}
+      pagination={{ pageSize: 20, hideOnSinglePage: true }} />
+  </div>
+  const edit = (action: string) => ({ title: '操作', render: (_: unknown, row: Row) =>
+    <Button type="link" onClick={() => start(action, row)}>编辑</Button> })
+  const name = { title: '名称', dataIndex: 'name' }
+  switch (view) {
+    case 'model-specs':
+      return master(models, [name, { title: '规格', render: (_, row) =>
+        Object.values(row.parameters || {}).filter(Boolean).join(' · ') || '—' },
+        { title: '保修（月）', dataIndex: 'warranty_months' },
+        { title: '附件', render: (_, row) => <MediaLinks ids={row.attachments || []} /> },
+        ...(manufacturer ? [edit('modelSpecs')] : [])])
+    case 'serial-rules':
+      return master(models, [name, { title: '发码前缀', dataIndex: 'prefix', render: value => value || '未配置' },
+        { title: '编码模板', dataIndex: 'template' }, { title: '流水位数', dataIndex: 'digits' },
+        ...(manufacturer ? [edit('modelSerial')] : [])])
+    case 'warehouses':
+      return master(warehouses, [name, { title: '厂家', render: (_, row) =>
+        catalog.factories.find(item => item.id === row.factory_id)?.name || '—' }], manufacturer ? 'warehouse' : undefined)
+    case 'dealers':
+      return master(dealers, [name, { title: '区域', dataIndex: 'region' }, { title: '层级', dataIndex: 'tier' },
+        { title: '资质', dataIndex: 'qualification' }, ...(manufacturer ? [edit('dealerProfile')] : [])],
+        manufacturer ? 'dealerProfile' : undefined)
+    case 'dealer-credit':
+      return master(dealers, [name, { title: '授信额度', dataIndex: 'credit_limit' },
+        { title: '账期（天）', dataIndex: 'term_days' }, { title: '授信超额', dataIndex: 'over_limit', render: risk },
+        { title: '账期逾期', dataIndex: 'overdue', render: risk }, { title: '数据截至日期', dataIndex: 'risk_date' },
+        ...(manufacturer ? [edit('dealerCredit')] : [])])
+    case 'staff':
+    case 'dealer-stores':
+      return <div className="admin-list-panel">
+        <div className="admin-view-toolbar"><Button type="primary" onClick={() => start(view === 'staff' ? 'staffGrant' : 'storeGrant')}>
+          {view === 'staff' ? '设置人员授权' : '设置交付门店'}
+        </Button></div>
+        <Table rowKey={row => [row.kind, row.target, row.member].join('/')}
+          dataSource={catalog.grants?.filter(row => (row.kind === 'store') === (view === 'dealer-stores')) || []}
+          scroll={{ x: 520 }} pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          columns={[{ title: '范围', dataIndex: 'target_name' }, { title: view === 'staff' ? '员工' : '门店', dataIndex: 'member_name' },
+            { title: '授权类别', dataIndex: 'kind', render: (kind: string) =>
+              ({ production: '生产赋码', warehouse: '仓库作业', dealer: '渠道作业', store: '渠道交付' } as Record<string, string>)[kind] || kind },
+            { title: '操作', render: (_, row) => <Button type="link" onClick={() => start(view === 'staff' ? 'staffGrant' : 'storeGrant', row)}>调整</Button> },
+          ]} />
+      </div>
+    case 'maintenance-plans':
+      return master(catalog.plans, [name, { title: '频次档', dataIndex: 'frequency' }, { title: '触发条件', render: (_, row) =>
+        [row.days && row.days + ' 天', row.runs && row.runs + ' 次', row.minutes && row.minutes + ' 分钟'].filter(Boolean).join(' / ') || '—' }],
+        dispatcher ? 'plan' : undefined)
+    case 'parts':
+      return master(catalog.parts, [{ title: '料号', dataIndex: 'sku' }, name, { title: '可用库存', dataIndex: 'stock' }],
+        dispatcher ? 'part' : undefined)
+    default:
+      return null
+  }
+}
+
+function risk(value: boolean | null) {
+  return value == null ? '待核实' : value ? '是' : '否'
+}
+
 function Conflicts() {
   type Conflict = {
     id: string

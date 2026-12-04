@@ -23,7 +23,7 @@ class AssetCatalog {
         this.db = db;
     }
 
-    JsonNode saveModel(JsonNode b, MapSqlParameterSource p) {
+    JsonNode saveModel(String action, JsonNode b, MapSqlParameterSource p) {
         UUID model = uuid(b, "model");
         p.addValue("model", model);
         db.one(
@@ -31,33 +31,41 @@ class AssetCatalog {
                         + MODEL_ACCESS
                         + " FOR UPDATE",
                 p);
-        String prefix = text(b, "prefix"), template = text(b, "template");
-        require(prefix.matches("[A-Za-z0-9_-]{1,32}"), "发码前缀仅支持字母、数字、横线和下划线");
-        require(
-                template.length() <= 100
-                        && template.contains("{seq}")
-                        && template.replace("{seq}", "")
-                                .replace("{model}", "")
-                                .replace("{year}", "")
-                                .matches("[A-Za-z0-9_-]*"),
-                "模板须含 {seq}，可使用 {model}、{year} 和英文数字、横线、下划线");
-        var files = b.path("attachments");
-        db.mediaRefs(files, p, "model_id", model, false);
-        require(b.path("parameters").isObject(), "请填写型号参数");
+        boolean coding = !action.equals("modelSpecs"), specs = !action.equals("modelSerial");
+        String prefix = coding ? text(b, "prefix") : null;
+        String template = coding ? text(b, "template") : "{model}-{year}-{seq}";
+        if (coding) {
+            require(prefix.matches("[A-Za-z0-9_-]{1,32}"), "发码前缀仅支持字母、数字、横线和下划线");
+            require(
+                    template.length() <= 100
+                            && template.contains("{seq}")
+                            && template.replace("{seq}", "")
+                                    .replace("{model}", "")
+                                    .replace("{year}", "")
+                                    .matches("[A-Za-z0-9_-]*"),
+                    "模板须含 {seq}，可使用 {model}、{year} 和英文数字、横线、下划线");
+        }
+        var files = specs ? b.path("attachments") : db.json.createArrayNode();
+        if (specs) {
+            db.mediaRefs(files, p, "model_id", model, false);
+            require(b.path("parameters").isObject(), "请填写型号参数");
+        }
         p.addValue("prefix", prefix)
                 .addValue("template", template)
-                .addValue("digits", number(b, "digits", 1, 12))
-                .addValue("months", number(b, "months", 0, 240))
-                .addValue("params", b.get("parameters").toString())
+                .addValue("digits", coding ? number(b, "digits", 1, 12) : 6)
+                .addValue("months", specs ? number(b, "months", 0, 240) : 12)
+                .addValue("params", specs ? b.get("parameters").toString() : "{}")
                 .addValue("files", files.toString());
+        String codingColumns = "prefix=excluded.prefix,template=excluded.template,digits=excluded.digits";
+        String specColumns = "warranty_months=excluded.warranty_months,parameters=excluded.parameters,attachments=excluded.attachments";
+        String columns = coding && specs ? codingColumns + "," + specColumns : coding ? codingColumns : specColumns;
         try {
             return db.returning(
                     """
 INSERT INTO asset_model_specs(model_id,prefix,template,digits,warranty_months,parameters,attachments)
 VALUES (:model,:prefix,:template,:digits,:months,CAST(:params AS jsonb),CAST(:files AS jsonb))
-ON CONFLICT(model_id) DO UPDATE SET prefix=excluded.prefix,template=excluded.template,digits=excluded.digits,
-warranty_months=excluded.warranty_months,parameters=excluded.parameters,attachments=excluded.attachments RETURNING model_id AS id
-""",
+ON CONFLICT(model_id) DO UPDATE SET
+""" + columns + " RETURNING model_id AS id",
                     p);
         } catch (DuplicateKeyException e) {
             throw BizException.conflict("该发码前缀已被其他型号使用");
@@ -65,6 +73,15 @@ warranty_months=excluded.warranty_months,parameters=excluded.parameters,attachme
     }
 
     JsonNode master(String action, JsonNode b, MapSqlParameterSource p) {
+        if (action.equals("dealerCredit")) {
+            p.addValue("dealer", uuid(b, "dealer"));
+            creditFields(b, p);
+            return db.returning("""
+                    UPDATE asset_dealers SET credit_limit=:credit,term_days=:term,over_limit=:over,
+                    overdue=:late,risk_date=:rd,risk_source=:rs
+                    WHERE id=:dealer AND (:platform OR (:manager AND factory_id=:org)) RETURNING id
+                    """, p);
+        }
         UUID org = uuid(b, "factory");
         p.addValue("factory", org);
         db.one(
@@ -77,6 +94,36 @@ warranty_months=excluded.warranty_months,parameters=excluded.parameters,attachme
                         + " CONFLICT(factory_id,name) DO UPDATE SET name=excluded.name RETURNING"
                         + " id",
                     p);
+        p.addValue("region", text(b, "region"))
+                .addValue("tier", text(b, "tier"))
+                .addValue("qual", text(b, "qualification"));
+        if (action.equals("dealerProfile")) {
+            if (!b.path("dealer").asText().isBlank()) {
+                p.addValue("dealer", uuid(b, "dealer"));
+                return db.returning("""
+                        UPDATE asset_dealers SET name=:name,region=:region,tier=:tier,qualification=:qual
+                        WHERE id=:dealer AND factory_id=:factory RETURNING id
+                        """, p);
+            }
+            return db.returning("""
+                    INSERT INTO asset_dealers(factory_id,name,region,tier,qualification,credit_limit,term_days)
+                    VALUES(:factory,:name,:region,:tier,:qual,0,0)
+                    ON CONFLICT(factory_id,name) DO UPDATE SET region=excluded.region,tier=excluded.tier,qualification=excluded.qualification
+                    RETURNING id
+                    """, p);
+        }
+        creditFields(b, p);
+        return db.returning(
+                """
+INSERT INTO asset_dealers(factory_id,name,region,tier,qualification,credit_limit,term_days,over_limit,overdue,risk_date,risk_source)
+VALUES(:factory,:name,:region,:tier,:qual,:credit,:term,:over,:late,:rd,:rs) ON CONFLICT(factory_id,name)
+DO UPDATE SET region=excluded.region,tier=excluded.tier,qualification=excluded.qualification,credit_limit=excluded.credit_limit,
+term_days=excluded.term_days,over_limit=excluded.over_limit,overdue=excluded.overdue,risk_date=excluded.risk_date,risk_source=excluded.risk_source RETURNING id
+""",
+                p);
+    }
+
+    private void creditFields(JsonNode b, MapSqlParameterSource p) {
         BigDecimal credit;
         try {
             credit = new BigDecimal(text(b, "credit"));
@@ -84,10 +131,7 @@ warranty_months=excluded.warranty_months,parameters=excluded.parameters,attachme
             throw BizException.badRequest("授信额度格式无效");
         }
         require(credit.signum() >= 0, "授信额度不能为负");
-        p.addValue("region", text(b, "region"))
-                .addValue("tier", text(b, "tier"))
-                .addValue("qual", text(b, "qualification"))
-                .addValue("credit", credit)
+        p.addValue("credit", credit)
                 .addValue("term", number(b, "term", 0, 3650));
         boolean hasRisk = b.path("overLimit").isBoolean() || b.path("overdue").isBoolean();
         p.addValue(
@@ -98,14 +142,6 @@ warranty_months=excluded.warranty_months,parameters=excluded.parameters,attachme
                         b.path("overdue").isBoolean() ? b.get("overdue").booleanValue() : null)
                 .addValue("rd", hasRisk ? date(b, "riskDate") : null)
                 .addValue("rs", hasRisk ? text(b, "riskSource") : null);
-        return db.returning(
-                """
-INSERT INTO asset_dealers(factory_id,name,region,tier,qualification,credit_limit,term_days,over_limit,overdue,risk_date,risk_source)
-VALUES(:factory,:name,:region,:tier,:qual,:credit,:term,:over,:late,:rd,:rs) ON CONFLICT(factory_id,name)
-DO UPDATE SET region=excluded.region,tier=excluded.tier,qualification=excluded.qualification,credit_limit=excluded.credit_limit,
-term_days=excluded.term_days,over_limit=excluded.over_limit,overdue=excluded.overdue,risk_date=excluded.risk_date,risk_source=excluded.risk_source RETURNING id
-""",
-                p);
     }
 
     JsonNode grant(JsonNode b, MapSqlParameterSource p) {
@@ -165,7 +201,7 @@ term_days=excluded.term_days,over_limit=excluded.over_limit,overdue=excluded.ove
         JsonNode spec =
                 db.one(
                         "SELECT s.*,mm.org_id FROM machine_models mm JOIN asset_model_specs s ON"
-                                + " s.model_id=mm.id WHERE mm.id=:model AND "
+                                + " s.model_id=mm.id WHERE mm.id=:model AND s.prefix IS NOT NULL AND "
                                 + MODEL_PRODUCTION
                                 + " FOR UPDATE OF s",
                         p);

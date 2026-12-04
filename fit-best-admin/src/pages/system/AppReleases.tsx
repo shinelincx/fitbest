@@ -127,10 +127,9 @@ function DownloadEditor({ channel, onClose, onSaved }: {
   )
 }
 
-export default function AppReleases() {
+export default function AppReleases({ platform = 'ios' }: { platform?: ReleasePlatform }) {
   const [modal, modalContext] = Modal.useModal()
   const [feedback, feedbackContext] = message.useMessage()
-  const [platform, setPlatform] = useState<ReleasePlatform>('ios')
   const [page, setPage] = useState(1)
   const [refresh, setRefresh] = useState(0)
   const [result, setResult] = useState<Awaited<ReturnType<typeof appReleasesApi.list>>>()
@@ -178,7 +177,7 @@ export default function AppReleases() {
       {modalContext}
       {feedbackContext}
       <Row gutter={[16, 16]}>
-        {result?.channels.map(channel => (
+        {result?.channels.filter(channel => channel.platform === platform).map(channel => (
           <Col key={channel.platform} xs={24} md={12}>
             <Card title={<h2 className="admin-panel-title">{platforms[channel.platform]} 当前生效版本</h2>}
               extra={<Button type="link" onClick={() => setDownload(channel)}>配置下载地址</Button>}>
@@ -196,14 +195,7 @@ export default function AppReleases() {
       </Row>
       {failed && <Alert type="error" showIcon title="无法加载发布记录"
         action={<Button onClick={reload}>重试</Button>} />}
-      <Card title={<h2 className="admin-panel-title">发布记录</h2>}
-        extra={<Button type="primary" disabled={loading || failed} onClick={() => setEditor({ platform })}>新增版本</Button>}>
-        <Tabs activeKey={platform} onChange={key => {
-          setPlatform(key === 'ios' ? 'ios' : 'android')
-          setPage(1)
-          setLoading(true)
-          setFailed(false)
-        }} items={Object.entries(platforms).map(([key, label]) => ({ key, label }))} />
+      <Card extra={<Button type="primary" disabled={loading || failed} onClick={() => setEditor({ platform })}>新增版本</Button>}>
         <Table<AppRelease> rowKey="id" dataSource={loading || failed ? [] : result?.items} loading={loading}
           scroll={{ x: 680 }}
           pagination={{ current: page, total: result?.total ?? 0, pageSize: PAGE_SIZE, showSizeChanger: false, onChange: next => {
