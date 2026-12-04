@@ -52,3 +52,25 @@
 
 - 主线提交 `f5f034ad3dd597b4b49261abd2ce5ac138505f4f` 的首轮构建和测试、镜像发布及生产部署成功。服务端与浏览器客户端集成 137 项通过、3 项按环境条件跳过。太平洋时间 01:35:44 确认目标镜像，01:35:47 部署任务结束。 [发布流水线](https://github.com/shinelincx/fitbest/actions/runs/47303470001) · [部署任务](https://github.com/shinelincx/fitbest/actions/runs/47303470001/job/144948785433)
 - 01:36:22 公网健康为 `UP`。OpenAPI 包含导入、设备公钥管理、来源筛选值 `DEVICE_UPLOAD` 和 `MOBILE_QR_IMPORT`。匿名导入返回 401 与 `LOGIN_REQUIRED`，响应含 `no-store`。匿名后台查询返回 401。01:36:35 只读任务确认服务镜像版本、V37 成功与校验值 `901856573`，并验证报告来源、公钥字段及相关约束。 [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs) · [只读核对任务](https://github.com/shinelincx/fitbest/actions/runs/47308080068/job/144956103844)
+
+## 2026-12-04 · 手机扫码导入体测报告
+
+Issue #35 在 2026-12-04 16:29（北京时间）的版本为开放、无评论。需求为 App 识别 CM 离线报告码，按本人当前会话确认，安全暂存和重试，按拟议的手机写入接口归档及处理档案差异。Issue 给出 `FB-CM-REPORT:v1.` 前缀和请求响应草案，签名载荷的编码与数据字段仍待 CM 秤端和 FitBest 服务端冻结。用户授权实现 App。 [Issue #35](https://github.com/shinelincx/fitbest/issues/35)
+
+同日远端主线已记录 `f5f034ad3dd597b4b49261abd2ce5ac138505f4f` 的服务端上线。重新读取生产 OpenAPI，确认 `POST /api/v1/me/body-measurements/import` 存在，报告码上限 2800 字符，支持两种保存方式以及 `409` 结构化冲突。App 对照固定版本中已冻结的编码，而非 Issue 的草案。 [生产复验记录](https://github.com/shinelincx/fitbest/commit/07d6af6933) · [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs)
+
+用户补充秤端报告页照片，页面标明「FitBest 联调预览 · 当前扫码暂不能保存」。本地识别到 v1 前缀、四段编码，末段解码后为 71 字节。照片内容、报告载荷和签名未归档。
+
+正式秤端码联调前，用户要求在 App 加一个临时悬浮按钮，用虚拟数据查看扫码后的流程。
+
+用户反馈演示的「确认保存完整报告」点击后未看到反馈，并询问已登录和未登录时的归档账号展示方式。
+
+用户明确反馈场景为已经出现档案差异，再点击保存仍没有可见进展。
+
+用户确认演示测试通过，请求移除演示，后续使用正式扫码功能。
+
+## 2026-12-04 · Issue 35 的三端协议更新
+
+北京时间 18:47 的 Issue #35 正文列出三端差异，检索时仍开放且无评论。CM 联调包已使用四段 P-256 与 zlib 载荷，Issue 要求确定与现有三段 Ed25519 的兼容策略，并约定秤注册时的公钥回执、测量上传回包的 `reportId` 及已绑定报告的查看码。有效期起算与正式联调样例仍待双方确认。 [Issue #35](https://github.com/shinelincx/fitbest/issues/35)
+
+用户授权补齐 App 能独立实现的部分。再次核对时 Issue 正文与远端主线未变化。

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import Layout from './components/Layout'
 import { ToastProvider } from './components/Toast'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { loginReturn } from './utils/loginReturn'
+import { CM_REPORT_IMPORT_PATH, loginReturn } from './utils/loginReturn'
 import Home from './pages/Home'
 import Machines from './pages/Machines'
 import MachineTrain from './pages/MachineTrain'
@@ -22,6 +22,7 @@ import Identities from './pages/profile/Identities'
 import DoorAccess from './pages/profile/DoorAccess'
 import FitnessProfile from './pages/profile/FitnessProfile'
 import BodyMeasurements from './pages/profile/BodyMeasurements'
+import BodyReportImport from './pages/profile/BodyReportImport'
 import Membership from './pages/profile/Membership'
 import StoreReservations from './pages/profile/StoreReservations'
 import StoreLockers from './pages/profile/StoreLockers'
@@ -67,6 +68,7 @@ export default function App() {
             <Route path="/profile/fitness-setup" element={<AccountPage cloudOnly><FitnessProfile onboarding /></AccountPage>} />
             <Route path="/profile/fitness" element={<AccountPage cloudOnly><FitnessProfile /></AccountPage>} />
             <Route path="/profile/edit" element={<AccountPage><EditProfile /></AccountPage>} />
+            <Route path={CM_REPORT_IMPORT_PATH} element={<BodyReportImport />} />
             <Route path="/profile/body-measurements/:id?" element={<AccountPage><BodyMeasurements /></AccountPage>} />
             <Route path="/profile/membership" element={<AccountPage requireLogin><Membership /></AccountPage>} />
             <Route path="/profile/door-access/:section?" element={supportsDoorAccess ? <AccountPage><DoorAccess /></AccountPage> : <Navigate to="/profile" replace />} />

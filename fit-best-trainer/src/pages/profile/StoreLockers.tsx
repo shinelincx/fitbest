@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, Check, ChevronRight, CircleAlert, Info, LockKeyhole, Package, Phone, RefreshCw, Store } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, Info, LockKeyhole, Package, Phone, RefreshCw, Store } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -6,6 +6,7 @@ import PageHeader from '../../components/PageHeader'
 import { request } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
 import { useNativeBack } from '../../platform/NativeRuntime'
+import type { Booking } from './StoreReservations'
 
 const api = '/me/lockers'
 const card = 'rounded-lg border border-border bg-surface p-4'
@@ -35,14 +36,37 @@ type Result = { result: string }
 type Open = 'deposit' | 'add' | 'pickup'
 const pickupAccepted = (result: string | null) => result === 'opened' || result === 'acknowledged'
 
+function nextStorageWindow(bookings: Booking[], gymId: string, now: number) {
+  const windows = bookings
+    .filter(booking => booking.gym_id === gymId && booking.state === 'confirmed')
+    .map(booking => ({
+      opensAt: Date.parse(booking.opens_at), endsAt: Date.parse(booking.ends_at),
+      timezone: booking.timezone,
+    }))
+    .filter(({ opensAt, endsAt }) => opensAt < endsAt && now < endsAt)
+    .sort((a, b) => a.opensAt - b.opensAt)
+  const [nearest, ...following] = windows
+  if (!nearest) return
+
+  let endsAt = nearest.endsAt
+  for (const window of following) {
+    if (window.opensAt > endsAt) break
+    endsAt = Math.max(endsAt, window.endsAt)
+  }
+  return { ...nearest, endsAt }
+}
+
 export default function StoreLockers() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { user } = useAuth()
   const userId = user?.id
   const [params, setParams] = useSearchParams()
   const selected = params.get('gym')
   const [gyms, setGyms] = useState<Gym[]>([])
   const [data, setData] = useState<BoxList>()
+  const [storageWindow, setStorageWindow] = useState<{
+    userId: string; gymId: string; version: number; times: ReturnType<typeof nextStorageWindow>
+  }>()
   const [version, setVersion] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -54,6 +78,14 @@ export default function StoreLockers() {
   const [pickerOpen, setPickerOpen] = useState(false)
   useNativeBack(pickerOpen, () => gymPicker.current?.close())
   const selectedData = data?.gym.id === selected ? data : undefined
+  const reservation = storageWindow && storageWindow.userId === userId && storageWindow.gymId === selected
+    && storageWindow.version === version ? storageWindow : undefined
+  const times = reservation?.times && reservation.times.endsAt > Date.now() ? reservation.times : undefined
+  const showBookingLink = !loading && !error && (gyms.length === 0 ||
+    (selectedData && !selectedData.canStore && reservation && !reservation.times))
+  const range = times && new Intl.DateTimeFormat(i18n.language, {
+    timeZone: times.timezone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  })
   const own = selectedData?.boxes.find(box => box.state === 'mine')
   const oneTapPickup = own?.lockTelemetry === false
   const retryRelease = oneTapPickup && Boolean(own?.useId &&
@@ -68,10 +100,18 @@ export default function StoreLockers() {
       if (controller.signal.aborted) return
       setGyms(result)
       if (selected && result.some(gym => gym.id === selected)) {
+        void request<Booking[]>('/me/store-reservations', options).then(bookings => {
+          if (controller.signal.aborted) return
+          const times = nextStorageWindow(bookings, selected, Date.now())
+          setStorageWindow({ userId, gymId: selected, version, times })
+        }).catch(() => {
+          if (!controller.signal.aborted) setStorageWindow(undefined)
+        })
         const detail = await request<BoxList>(api + '/gyms/' + selected, options)
         if (!controller.signal.aborted) setData(detail)
       } else {
         setData(undefined)
+        setStorageWindow(undefined)
         if (!selected && result.length > 0) setParams({ gym: result[0].id }, { replace: true })
       }
     }).catch((err: Error) => {
@@ -147,6 +187,7 @@ export default function StoreLockers() {
     setNotice('')
     setError('')
     setRetry(undefined)
+    setStorageWindow(undefined)
     setParams({ gym: gymId })
   }
 
@@ -209,14 +250,6 @@ export default function StoreLockers() {
         <Info size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />{t(notice)}
       </p>}
       {!selectedData && loading && <p role="status" className={card + ' text-sm text-text-sub'}>{t('加载中…')}</p>}
-      {!loading && !error && gyms.length === 0 && <div className={card + ' flex flex-col items-center gap-4 py-7 text-center'}>
-        <Package size={26} aria-hidden="true" className="text-primary" />
-        <p className="max-w-72 text-sm leading-relaxed text-text-sub">{t('当前没有可用储物服务的预约，也没有正在使用的箱格。')}</p>
-        <Link className={primaryButton} to="/profile/store-reservations">
-          <CalendarDays size={17} aria-hidden="true" />{t('查看门店预约')}
-          <ArrowRight size={16} aria-hidden="true" />
-        </Link>
-      </div>}
       {selected && !loading && !error && !selectedData && gyms.length > 0 && <p className={card + ' text-sm text-text-sub'}>{t('该门店当前暂无可用储物服务。')}</p>}
       {own && <section className="space-y-4 rounded-lg border border-primary/25 bg-surface p-4" aria-labelledby="own-locker-title">
         <div className="flex items-center gap-3">
@@ -252,10 +285,23 @@ export default function StoreLockers() {
             ? <a className="font-medium text-text underline underline-offset-2" href={'tel:' + own.contact.replace(/[ ()-]/g, '')}>{own.contact}</a> : own.contact}</span>
         </p>
       </section>}
+      {(selectedData || !loading && !error) && <section className="space-y-2 px-1 text-xs leading-relaxed text-text-sub" aria-label={t('存物规则')}>
+        <p>
+          <span className="font-medium">{t('存物规则')}</span>{' · '}
+          {t('从预约可入场时起至预约结束前可存物，结束后仍可取物。')}
+        </p>
+        {selectedData && times && range && <dl className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <dt>{t('最近可存时间段')}</dt>
+          <dd className="font-semibold text-text tabular-nums">{range.formatRange(times.opensAt, times.endsAt)}</dd>
+        </dl>}
+        {showBookingLink && <div className="flex items-center justify-between gap-3">
+          <p>{t('若需使用，请提前预约门店')}</p>
+          <Link to="/profile/store-reservations?view=gyms" className={button + ' shrink-0 text-text active:bg-surface-2'}>
+            {t('去预约')}<ChevronRight size={16} aria-hidden="true" />
+          </Link>
+        </div>}
+      </section>}
       {selectedData && <section className="space-y-3" aria-label={t('箱格状态')}>
-        {!selectedData.canStore && <p className="flex items-start gap-2 rounded-md bg-surface-2 p-3 text-xs text-text-sub">
-          <Info size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{t('当前不在存物窗口内。已使用的箱格仍可取物。')}
-        </p>}
         {!cabinets.size && <p className={card + ' text-sm text-text-sub'}>{t('该门店暂无可用箱格。')}</p>}
         {Array.from(cabinets, ([name, boxes]) => {
           const free = boxes.filter(box => box.state === 'available').length

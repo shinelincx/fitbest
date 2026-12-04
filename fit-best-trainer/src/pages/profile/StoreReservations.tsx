@@ -44,7 +44,7 @@ const requirements = {
 }
 type Requirement = (typeof requirements)[keyof typeof requirements] & { to: string }
 type Availability = { eligibility: 'ready' | keyof typeof requirements; slots: Slot[] }
-type Booking = {
+export type Booking = {
   id: string; gym_id: string; gym_name: string; entrance_name: string; timezone: string
   starts_at: string; ends_at: string; opens_at: string; state: string; door_state: string
   face_state: string | null; card_state: string | null; entered_at: string | null; cancel_reason: string | null

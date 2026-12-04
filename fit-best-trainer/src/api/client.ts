@@ -18,6 +18,16 @@ const native = Capacitor.isNativePlatform()
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.trim() ||
   (native ? 'https://cloud.thinkfiter.com/fit-best/api/v1' : '/fit-best/api/v1')
 
+/** 通过请求实际使用的 baseURL 确定当前环境，避免原生 WebView 自身域名参与校验。 */
+export function getHttpsApiOrigin(): string | undefined {
+  try {
+    const url = new URL(BASE, window.location.href)
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.origin
+  } catch {
+    return undefined
+  }
+}
+
 async function nativeMultipart(form: FormData) {
   return Promise.all(Array.from(form.entries(), async ([key, part]) => {
     if (typeof part === 'string') return { key, type: 'string', value: part }
@@ -133,10 +143,12 @@ function refreshOnce(access: string, refresh: string): Promise<string | null> {
 
 export class ApiError extends Error {
   code: number
+  details?: unknown
 
-  constructor(code: number, message: string) {
+  constructor(code: number, message: string, details?: unknown) {
     super(message)
     this.code = code
+    this.details = details
   }
 }
 
@@ -150,6 +162,8 @@ export interface RequestOptions {
   /** 队列任务只允许使用记录所属账号的凭证。 */
   userId?: string
   signal?: AbortSignal
+  /** 请求方需要处理服务端返回的结构化业务错误时才保留错误响应。 */
+  includeErrorDetails?: boolean
 }
 
 /** 发起 API 请求；失败抛 ApiError(code, message)，401 时自动刷新重试一次 */
@@ -187,13 +201,15 @@ export async function request<T = unknown>(path: string, options: RequestOptions
 
   if (!res.ok) {
     let message = `请求失败（${res.status}）`
+    let details: unknown
     try {
       const data = (await res.json()) as { message?: string }
       if (data?.message) message = data.message
+      if (options.includeErrorDetails) details = data
     } catch {
       // ignore
     }
-    throw new ApiError(res.status, message)
+    throw new ApiError(res.status, message, details)
   }
 
   if (res.status === 204) return undefined as T

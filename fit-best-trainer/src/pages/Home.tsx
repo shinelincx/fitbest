@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   ChevronRight,
   Dumbbell,
+  FileCheck,
   ScanLine,
 } from 'lucide-react'
 import { useTrainingOverview } from '../hooks/useTrainingOverview'
@@ -20,11 +21,15 @@ import ScanSheet from '../components/ScanSheet'
 import DeviceLoginDialog, { parseDeviceLoginQr } from '../components/DeviceLoginDialog'
 import AppUpdateDialog from '../components/AppUpdateDialog'
 import { hasAccessFor } from '../api/client'
+import { parseCmReportQr, parseCmReportViewQr } from '../api/cmReportImport'
+import { hasFutureCmReportIssueTime, readCmReportPreview } from '../api/cmReportPreview'
 import { parseEquipmentLabel } from '../ble/equipmentLabel'
 import { useToast } from '../components/Toast'
 import { WeekBars } from '../components/Charts'
 import { formatDate, startOfWeek } from '../utils/stats'
 import { getPrefs } from '../utils/prefs'
+import { CmReportDraftExpiredError, readCmReportDraftState, saveCmReportDraft } from '../utils/cmReportDraft'
+import { CM_REPORT_IMPORT_PATH } from '../utils/loginReturn'
 import { isNative, openExternal } from '../platform/runtime'
 import { dismissAppUpdate, useAppUpdates } from '../platform/appUpdates'
 
@@ -63,6 +68,7 @@ export default function Home() {
   const { t } = useTranslation()
   const [scanOpen, setScanOpen] = useState(false)
   const [connectingFromScan, setConnectingFromScan] = useState(false)
+  const [pendingReport, setPendingReport] = useState(false)
   const [deviceLogin, setDeviceLogin] = useState<{ scanId: string; userId: string | null } | null>(null)
   const update = useAppUpdates(state => state.automaticUpdate)
   const { devices, connectDevice, machineNavigation } = useDevices()
@@ -73,6 +79,36 @@ export default function Home() {
   const location = useLocation()
 
   useEffect(() => {
+    let mounted = true
+    let refreshTimer: number | undefined
+    function refreshDraft() {
+      void readCmReportDraftState().then(({ draft }) => {
+        if (!mounted) return
+        window.clearTimeout(refreshTimer)
+        setPendingReport(Boolean(draft))
+        const preview = draft && readCmReportPreview(draft.qrPayload)
+        if (preview) refreshTimer = window.setTimeout(refreshDraft, Math.max(0, preview.expiresAt - Date.now()))
+      }).catch(() => {
+        if (!mounted) return
+        window.clearTimeout(refreshTimer)
+        setPendingReport(false)
+      })
+    }
+    function refreshVisibleDraft() {
+      if (document.visibilityState === 'visible') refreshDraft()
+    }
+    refreshDraft()
+    window.addEventListener('focus', refreshDraft)
+    document.addEventListener('visibilitychange', refreshVisibleDraft)
+    return () => {
+      mounted = false
+      window.clearTimeout(refreshTimer)
+      window.removeEventListener('focus', refreshDraft)
+      document.removeEventListener('visibilitychange', refreshVisibleDraft)
+    }
+  }, [])
+
+  useEffect(() => {
     const scanId = location.state?.deviceLoginScanId
     if (typeof scanId !== 'string' || !/^[a-f0-9]{32}$/.test(scanId) || !user || !hasAccessFor(user.id)) return
     setDeviceLogin({ scanId, userId: user.id })
@@ -81,6 +117,56 @@ export default function Home() {
 
   const handleScanned = useCallback(async (raw: string) => {
     setScanOpen(false)
+    const report = parseCmReportQr(raw)
+    if (report.kind === 'report') {
+      const preview = readCmReportPreview(report.qrPayload)
+      if (!preview) {
+        toast(t('此体测报告码无法导入，请核对秤端报告。'))
+        return
+      }
+      const now = Date.now()
+      if (hasFutureCmReportIssueTime(preview, now)) {
+        toast(t('体测报告码时间异常，请核对手机和秤端时间后重新出码。'))
+        return
+      }
+      if (preview.expiresAt <= now) {
+        toast(t('体测报告码已失效，请在秤端重新出码。'))
+        return
+      }
+      try {
+        const { draft: pending } = await readCmReportDraftState()
+        const stored = pending ? pending.qrPayload === report.qrPayload : await saveCmReportDraft({
+          qrPayload: report.qrPayload,
+          requestId: crypto.randomUUID(),
+          saveMode: 'SAVE_FULL',
+          ownerId: user && hasAccessFor(user.id) ? user.id : undefined,
+        })
+        if (!stored) toast(t('请先处理待导入的体测报告，再扫描新码。'))
+        navigate(CM_REPORT_IMPORT_PATH)
+      } catch (error) {
+        toast(t(error instanceof CmReportDraftExpiredError
+          ? '体测报告码已失效，请在秤端重新出码。' : '体测报告暂存失败，请重试。'))
+      }
+      return
+    }
+    if (report.kind !== 'unrecognized') {
+      const message = report.kind === 'unsupported-p256' ? '秤端此格式的体测报告码暂不能导入 FitBest。'
+        : report.kind === 'unsupported' ? '当前版本暂不支持此体测报告码。' : '体测报告码格式有误，请重新扫码。'
+      toast(t(message))
+      return
+    }
+    const reportView = parseCmReportViewQr(raw)
+    if (reportView.kind === 'view') {
+      const returnTo = `/profile/body-measurements/${reportView.reportId}`
+      if (user && !sessionExpired && hasAccessFor(user.id)) navigate(returnTo)
+      else navigate('/login', { state: { returnTo } })
+      return
+    }
+    if (reportView.kind !== 'unrecognized') {
+      toast(t(reportView.kind === 'wrong-audience'
+        ? '此体测报告查看码不适用于当前 FitBest 环境。' : '体测报告查看码格式有误，请重新扫码。'))
+      return
+    }
     const login = parseDeviceLoginQr(raw)
     if (login) {
       if (login.scanId) {
@@ -107,7 +193,7 @@ export default function Home() {
     } finally {
       setConnectingFromScan(false)
     }
-  }, [connectDevice, devices, machineNavigation, navigate, t, toast, user])
+  }, [connectDevice, devices, machineNavigation, navigate, sessionExpired, t, toast, user])
 
   const onDeviceLoginConfirmed = useCallback(() => {
     setDeviceLogin(null)
@@ -177,6 +263,13 @@ export default function Home() {
           </button>
         </div>
       </header>
+
+      {pendingReport && <Link to={CM_REPORT_IMPORT_PATH}
+        className="mt-5 flex min-h-12 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2.5 text-sm font-semibold">
+        <FileCheck size={18} aria-hidden="true" className="shrink-0 text-primary" />
+        <span className="flex-1">{t('待导入体测报告')}</span>
+        <ChevronRight size={16} aria-hidden="true" className="text-text-sub" />
+      </Link>}
 
       {reminderDue && (
         <Link

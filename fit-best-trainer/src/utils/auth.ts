@@ -5,6 +5,7 @@
 import { loadJSON, removeKey, saveJSON } from './storage'
 import i18n from '../i18n'
 import { clearTokens, getAccessUserId, request, setTokens } from '../api/client'
+import { clearCmReportDraftOnLogout } from './cmReportDraft'
 
 export interface Account {
   id: string
@@ -485,6 +486,9 @@ export async function logoutAccount(): Promise<void> {
     if (loadJSON(SESSION_KEY, null) !== id || (getAccessUserId() && getAccessUserId() !== userId)) return
     clearTokens()
     removeKey(CLOUD_ACCOUNT_KEY)
+    removeKey(SESSION_KEY)
+    await clearCmReportDraftOnLogout(userId).catch(() => undefined)
+    return
   }
   removeKey(SESSION_KEY)
 }
