@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -46,6 +47,7 @@ public class CmRecordsController {
 
     public record BindBody(String deviceSn, String scanId, String memberId) {}
     public record ProvisionBody(String deviceSn, String name) {}
+    public record SigningKeyBody(String keyId, String publicKey) {}
 
     @Authed
     @PostMapping("/integrations/lefu-cm/member-binding")
@@ -93,10 +95,11 @@ public class CmRecordsController {
     @GetMapping("/admin/body-measurements")
     public ResponseEntity<CmMeasurements.Page<CmMeasurements.AdminRow>> adminList(@CurrentAdmin AdminPayload actor,
         @RequestParam(required = false) UUID userId, @RequestParam(required = false) String deviceSn,
-        @RequestParam(required = false) String infoId, @RequestParam(defaultValue = "1") int page,
+        @RequestParam(required = false) String infoId, @RequestParam(required = false) CmMeasurements.Source source,
+        @RequestParam(defaultValue = "1") int page,
         @RequestParam(defaultValue = "20") int pageSize) {
         requirePlatform(actor);
-        return privateResponse(reports.adminList(userId, deviceSn, infoId, page, pageSize));
+        return privateResponse(reports.adminList(userId, deviceSn, infoId, source, page, pageSize));
     }
 
     @AuthedAdmin
@@ -111,6 +114,25 @@ public class CmRecordsController {
     public ResponseEntity<CmDevices.Provisioned> provision(@CurrentAdmin AdminPayload actor, @RequestBody ProvisionBody body) {
         requirePlatform(actor);
         return privateResponse(devices.provision(body.deviceSn(), body.name()));
+    }
+
+    @AuthedAdmin
+    @PutMapping("/admin/cm-devices/{deviceSn}/report-signing-key")
+    @Operation(summary = "配置 CM 报告的验签公钥")
+    public ResponseEntity<Void> setReportKey(@CurrentAdmin AdminPayload actor, @PathVariable String deviceSn,
+        @RequestBody SigningKeyBody body) {
+        requirePlatform(actor);
+        devices.setReportKey(deviceSn, body.keyId(), body.publicKey());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @AuthedAdmin
+    @DeleteMapping("/admin/cm-devices/{deviceSn}/report-signing-key")
+    @Operation(summary = "撤销 CM 报告的验签公钥")
+    public ResponseEntity<Void> revokeReportKey(@CurrentAdmin AdminPayload actor, @PathVariable String deviceSn) {
+        requirePlatform(actor);
+        devices.revokeReportKey(deviceSn);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @AuthedAdmin

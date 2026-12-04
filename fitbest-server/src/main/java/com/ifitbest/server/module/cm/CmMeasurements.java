@@ -33,9 +33,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CmMeasurements {
+    public enum Source { DEVICE_UPLOAD, MOBILE_QR_IMPORT }
+
     private static final String SELECT = """
         SELECT r.id, r.user_id, r.device_sn, r.info_id, r.measured_at, r.received_at, r.deleted_at,
-            r.result_type, r.weight_kg, r.fat_percentage, r.bmi, r.heart_rate
+            r.result_type, r.weight_kg, r.fat_percentage, r.bmi, r.heart_rate, r.source
         """;
     private static final String FROM = " FROM cm_body_measurements r ";
     private static final RowMapper<Summary> SUMMARY = (row, i) -> new Summary(
@@ -45,13 +47,13 @@ public class CmMeasurements {
         row.getObject("heart_rate", Integer.class));
     private static final RowMapper<AdminRow> ADMIN_ROW = (row, i) -> new AdminRow(SUMMARY.mapRow(row, i),
         row.getObject("user_id", UUID.class), row.getString("device_sn"), row.getString("info_id"),
-        readTime(row, "deleted_at"));
+        readTime(row, "deleted_at"), Source.valueOf(row.getString("source")));
 
     public record Binding(UUID fitbestUserId, UUID cmUid, String nickname, Integer sex, String birthDate,
                           BigDecimal heightCm, String avatarUrl, List<String> missingFields, List<String> fillableFields) {}
     public record Summary(UUID id, String measuredAt, String receivedAt, String resultType,
                           BigDecimal weightKg, BigDecimal fatPercentage, BigDecimal bmi, Integer heartRate) {}
-    public record AdminRow(Summary summary, UUID userId, String deviceSn, String infoId, String deletedAt) {}
+    public record AdminRow(Summary summary, UUID userId, String deviceSn, String infoId, String deletedAt, Source source) {}
     public record Report(Summary summary, Integer sex, Integer age, BigDecimal heightCm,
                          List<CmBodyData.MetricGroup> groups) {}
     public record AdminReport(AdminRow record, UUID cmUid, Report report, String deviceData) {}
@@ -123,12 +125,16 @@ public class CmMeasurements {
         return user;
     }
 
-    private static Binding binding(User user, UUID uid) {
-        Integer sex = switch (Objects.toString(user.getGender(), "")) {
+    static Integer bindingSex(String gender) {
+        return switch (Objects.toString(gender, "")) {
             case "female" -> 0;
             case "male" -> 1;
             default -> null;
         };
+    }
+
+    private static Binding binding(User user, UUID uid) {
+        Integer sex = bindingSex(user.getGender());
         BigDecimal height = user.getHeightCm();
         if (height != null && (height.compareTo(BigDecimal.valueOf(50)) < 0 || height.compareTo(BigDecimal.valueOf(250)) > 0)) {
             height = null;
@@ -190,7 +196,7 @@ public class CmMeasurements {
         var measured = CmBodyData.read(data);
         String payload = measured.data().toString();
         var existing = db.query("""
-            SELECT deleted_at IS NOT NULL, device_data = ?::jsonb
+            SELECT deleted_at IS NOT NULL, source = 'DEVICE_UPLOAD' AND device_data = ?::jsonb
             FROM cm_body_measurements WHERE device_sn = ? AND info_id = ?
             """, (row, i) -> row.getBoolean(1) || row.getBoolean(2), payload, serialNo, measured.infoId());
         if (!existing.isEmpty()) {
@@ -202,14 +208,20 @@ public class CmMeasurements {
             WHERE m.device_sn = ? AND m.cm_uid = ? AND m.active AND u.status = 'active'
             """, (row, i) -> row.getObject(1, UUID.class), serialNo, measured.uid()).stream().findFirst()
             .orElseThrow(() -> BizException.notFound("设备成员未绑定或已停用"));
+        insert(serialNo, owner, measured, Source.DEVICE_UPLOAD, null);
+    }
+
+    UUID insert(String serialNo, UUID owner, CmBodyData measured, Source source, String fingerprint) {
+        UUID reportId = UUID.randomUUID();
         db.update("""
             INSERT INTO cm_body_measurements
                 (id, device_sn, info_id, cm_uid, user_id, measured_at, sex, age, height_cm, weight_kg,
-                 fat_percentage, bmi, heart_rate, result_type, device_data)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
-            """, UUID.randomUUID(), serialNo, measured.infoId(), measured.uid(), owner, measured.measuredAt(),
+                 fat_percentage, bmi, heart_rate, result_type, device_data, source, source_fingerprint)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+            """, reportId, serialNo, measured.infoId(), measured.uid(), owner, measured.measuredAt(),
             measured.sex(), measured.age(), measured.height(), measured.weight(), measured.fat(), measured.bmi(),
-            measured.heartRate(), measured.result(), payload);
+            measured.heartRate(), measured.result(), measured.data().toString(), source.name(), fingerprint);
+        return reportId;
     }
 
     @Transactional
@@ -269,7 +281,7 @@ public class CmMeasurements {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Page<AdminRow> adminList(UUID userId, String serialNo, String infoId, int page, int pageSize) {
+    public Page<AdminRow> adminList(UUID userId, String serialNo, String infoId, Source source, int page, int pageSize) {
         StringBuilder where = new StringBuilder("WHERE TRUE");
         var params = new MapSqlParameterSource();
         if (userId != null) {
@@ -283,6 +295,10 @@ public class CmMeasurements {
         if (infoId != null && !infoId.isBlank()) {
             where.append(" AND r.info_id = :infoId");
             params.addValue("infoId", infoId.strip());
+        }
+        if (source != null) {
+            where.append(" AND r.source = :source");
+            params.addValue("source", source.name());
         }
         return list(where.toString(), params, ADMIN_ROW, page, pageSize);
     }

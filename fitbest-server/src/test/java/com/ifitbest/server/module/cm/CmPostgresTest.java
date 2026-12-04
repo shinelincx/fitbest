@@ -3,13 +3,21 @@ package com.ifitbest.server.module.cm;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ifitbest.server.common.auth.JwtCodec;
 import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.module.auth.TokenService;
 import com.ifitbest.server.module.user.UsersService;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +52,7 @@ class CmPostgresTest {
     private static final String BIND = "/api/v1/integrations/lefu-cm/member-binding";
     private static final String PROFILE = "/api/v1/integrations/lefu-cm/member-profile";
     private static final String USER_REPORTS = "/api/v1/me/body-measurements";
+    private static final String IMPORT = USER_REPORTS + "/import";
     private static final String ADMIN_REPORTS = "/api/v1/admin/body-measurements";
     private static final long ENCODED_IMPEDANCE = 9_007_199_254_740_993L;
 
@@ -59,6 +68,7 @@ class CmPostgresTest {
     @Autowired JwtCodec jwt;
     @Autowired TokenService tokens;
     @Autowired TestRestTemplate http;
+    @Autowired ObjectMapper json;
     @Autowired UsersService users;
     @Autowired TransactionTemplate transactions;
 
@@ -435,6 +445,225 @@ class CmPostgresTest {
         ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("birthDate", "1995-06-15"), mobile, null, null));
         assertThat(ok(bind(serial, key, session.scanId(), session.access())).path("fillableFields").toString()).isEqualTo("[\"sex\"]");
         assertThat(ok(fill(session, key, Map.of("heightCm", 176.5, "sex", 0))).path("fillableFields").isEmpty()).isTrue();
+    }
+
+    @Test
+    void importsSignedCompositionAndReusesTheArchivedResultAfterProfileOrKeyChanges() throws Exception {
+        JsonNode operation = ok(get("/v3/api-docs", null)).path("paths").path(IMPORT).path("post");
+        assertThat(operation.path("security").get(0).has("userBearer")).isTrue();
+        assertThat(operation.path("requestBody").path("required").asBoolean()).isTrue();
+        assertThat(operation.path("responses").has("409")).isTrue();
+        assertThat(operation.path("responses").has("422")).isTrue();
+        String deviceKey = provisionRegistered(serial);
+        var signingKey = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        assertThat(configureSigningKey(serial, "qa-1", signingKey, viewer).getStatusCode().value()).isEqualTo(403);
+        assertThat(configureSigningKey(serial, "qa-1", signingKey, platform).getStatusCode().value()).isEqualTo(204);
+        String mobile = jwt.signAccess(alice.toString());
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("birthDate", "1995-06-15"), mobile, null, null));
+        ObjectNode payload = report(serial, "import-full");
+        // This instant is June 14 UTC and June 15 in Shanghai, the user's birthday.
+        String qr = sign(payload, signingKey);
+        var result = importReport(qr, "SAVE_FULL", mobile);
+        JsonNode imported = ok(result);
+        assertThat(result.getHeaders().getCacheControl()).contains("private", "no-store");
+        assertThat(imported.path("alreadyImported").asBoolean()).isFalse();
+        assertThat(imported.path("resultType").asText()).isEqualTo("composition");
+        String id = imported.path("reportId").asText();
+        JsonNode detail = ok(get(USER_REPORTS + "/" + id, mobile));
+        assertThat(detail.path("age").asInt()).isEqualTo(30);
+        assertThat(detail.path("heightCm").asInt()).isEqualTo(175);
+        assertThat(detail.path("groups").toString()).contains("bodyFatKgLeftArm");
+        assertThat(ok(get(USER_REPORTS, mobile)).path("total").asInt()).isOne();
+        assertThat(get(USER_REPORTS + "/" + id, jwt.signAccess(bob.toString())).getStatusCode().value()).isEqualTo(404);
+        JsonNode adminResult = ok(get(ADMIN_REPORTS + "?source=MOBILE_QR_IMPORT&deviceSn=" + serial, platform));
+        assertThat(adminResult.path("total").asInt()).isOne();
+        assertThat(adminResult.path("items").get(0).path("source").asText()).isEqualTo("MOBILE_QR_IMPORT");
+        assertThat(ok(get(ADMIN_REPORTS + "?source=DEVICE_UPLOAD&deviceSn=" + serial, platform)).path("items").isEmpty()).isTrue();
+        JsonNode adminDetail = ok(get(ADMIN_REPORTS + "/" + id, platform));
+        assertThat(adminDetail.path("cmUid").isNull()).isTrue();
+        assertThat(adminDetail.path("deviceData").asText()).doesNotContain("ageAtMeasurement", "measurementLocalDate", "keyId");
+
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("heightCm", 180), mobile, null, null));
+        JsonNode replay = ok(importReport(qr, "SAVE_WEIGHT_ONLY", mobile));
+        assertThat(replay.path("reportId").asText()).isEqualTo(id);
+        assertThat(replay.path("alreadyImported").asBoolean()).isTrue();
+        assertThat(replay.path("resultType").asText()).isEqualTo("composition");
+        Session deviceSession = signIn(serial, deviceKey, mobile);
+        String uid = ok(bind(serial, deviceKey, deviceSession.scanId(), deviceSession.access())).path("cmUid").asText();
+        code(cm(HttpMethod.POST, "/cm/bodyData", measurement(serial, uid, "import-full", 68.4), serial, deviceKey), 409);
+
+        var rotated = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        assertThat(configureSigningKey(serial, "qa-2", rotated, platform).getStatusCode().value()).isEqualTo(204);
+        importError(importReport(qr, "SAVE_FULL", mobile), 403, "REPORT_UNAVAILABLE");
+        payload.put("keyId", "qa-2").put("expiresAt", payload.path("expiresAt").asLong() - 1000)
+            .put("weightKg", new BigDecimal("68.400"));
+        assertThat(ok(importReport(sign(payload, rotated), "SAVE_FULL", mobile)).path("reportId").asText()).isEqualTo(id);
+        payload.putObject("metrics").put("fat", 19.1);
+        importError(importReport(sign(payload, rotated), "SAVE_FULL", mobile), 409, "REPORT_CONTENT_CONFLICT");
+        assertThat(ok(get(USER_REPORTS, mobile)).path("total").asInt()).isOne();
+    }
+
+    @Test
+    void returnsAllProfileDifferencesAndRedactsTheExplicitWeightOnlyArchive() throws Exception {
+        provisionRegistered(serial);
+        var key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        assertThat(configureSigningKey(serial, "qa-1", key, platform).getStatusCode().value()).isEqualTo(204);
+        String mobile = jwt.signAccess(bob.toString());
+        ObjectNode payload = report(serial, "conflict").put("heightCm", 165).put("sourceRole", "LOCAL_PROFILE");
+        String qr = sign(payload, key);
+        var conflict = importReport(qr, "SAVE_FULL", mobile);
+        importError(conflict, 409, "PROFILE_REVIEW_REQUIRED");
+        assertThat(conflict.getHeaders().getCacheControl()).contains("no-store");
+        JsonNode fields = conflict.getBody().path("conflicts");
+        assertThat(fields).hasSize(3);
+        assertThat(fields.get(0).path("reason").asText()).isEqualTo("PROFILE_MISSING");
+        assertThat(fields.get(1).path("field").asText()).isEqualTo("ageAtMeasurement");
+        assertThat(fields.get(2).path("measurementValue").asInt()).isEqualTo(165);
+        assertThat(fields.get(2).path("profileValue").asInt()).isEqualTo(175);
+        assertThat(fields.get(2).path("reason").asText()).isEqualTo("VALUE_MISMATCH");
+        assertThat(ok(get(USER_REPORTS, mobile)).path("total").asInt()).isZero();
+
+        // The day before the birthday must compare as 29, even though both reports are imported later.
+        ObjectNode corrected = payload.deepCopy().put("infoId", "birthday-eve").put("heightCm", 175)
+            .put("measurementLocalDate", "2025-06-14").put("ageAtMeasurement", 29);
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("gender", "male", "birthDate", "1995-06-15"), mobile, null, null));
+        assertThat(ok(importReport(sign(corrected, key), "SAVE_FULL", mobile)).path("resultType").asText()).isEqualTo("composition");
+        importError(importReport(qr, "SAVE_FULL", mobile), 409, "PROFILE_REVIEW_REQUIRED");
+        JsonNode weight = ok(importReport(qr, "SAVE_WEIGHT_ONLY", mobile));
+        assertThat(weight.path("resultType").asText()).isEqualTo("weight_only");
+        String id = weight.path("reportId").asText();
+        JsonNode detail = ok(get(USER_REPORTS + "/" + id, mobile));
+        assertThat(detail.path("summary").path("weightKg").asDouble()).isEqualTo(68.4);
+        assertThat(detail.path("summary").path("fatPercentage").isNull()).isTrue();
+        assertThat(detail.path("heightCm").isNull()).isTrue();
+        assertThat(detail.path("sex").isNull()).isTrue();
+        assertThat(detail.path("age").isNull()).isTrue();
+        assertThat(detail.path("groups").isEmpty()).isTrue();
+        JsonNode raw = json.readTree(ok(get(ADMIN_REPORTS + "/" + id, platform)).path("deviceData").asText());
+        assertThat(raw.size()).isOne();
+        assertThat(raw.path("weightKg").asDouble()).isEqualTo(68.4);
+        assertThat(ok(get("/api/v1/me", mobile)).path("heightCm").asInt()).isEqualTo(175);
+
+        payload.put("infoId", "incomplete").remove("metrics");
+        importError(importReport(sign(payload, key), "SAVE_FULL", mobile), 422, "REPORT_DATA_INCOMPLETE");
+        payload.put("resultType", "weight_only").remove(List.of("ageAtMeasurement", "sex", "heightCm"));
+        assertThat(ok(importReport(sign(payload, key), "SAVE_WEIGHT_ONLY", mobile)).path("resultType").asText())
+            .isEqualTo("weight_only");
+    }
+
+    @Test
+    void rejectsUnauthenticatedUnavailableAlteredAndExpiredReports() throws Exception {
+        String deviceKey = provisionRegistered(serial);
+        var key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        assertThat(configureSigningKey(serial, "qa-1", key, platform).getStatusCode().value()).isEqualTo(204);
+        String mobile = jwt.signAccess(alice.toString());
+        ObjectNode body = report(serial, "reject");
+        String qr = sign(body, key);
+        importError(importReport(qr, "SAVE_WEIGHT_ONLY", null), 401, "LOGIN_REQUIRED");
+        importError(importReport(qr, "SAVE_WEIGHT_ONLY", signIn(serial, deviceKey, mobile).access()), 403, "REPORT_UNAVAILABLE");
+        importError(importReport(qr, "OTHER_MODE", mobile), 400, "INVALID_REPORT_PAYLOAD");
+        importError(importReport(qr.replace("v1.", "v2."), "SAVE_WEIGHT_ONLY", mobile), 400, "INVALID_REPORT_PAYLOAD");
+        importError(importReport(qr + "A".repeat(CmSignedReport.QR_LIMIT), "SAVE_WEIGHT_ONLY", mobile), 400, "INVALID_REPORT_PAYLOAD");
+        importError(importReport(qrPrefix(body.deepCopy().put("weightKg", 70)) + qr.substring(qr.lastIndexOf('.')),
+            "SAVE_WEIGHT_ONLY", mobile), 403, "REPORT_UNAVAILABLE");
+        importError(importReport(sign(body.deepCopy().put("sourceRole", "FITBEST_MEMBER"), key),
+            "SAVE_WEIGHT_ONLY", mobile), 403, "REPORT_UNAVAILABLE");
+        importError(importReport(sign(body.deepCopy().put("deviceSn", secondSerial), key),
+            "SAVE_WEIGHT_ONLY", mobile), 403, "REPORT_UNAVAILABLE");
+        provision(secondSerial);
+        assertThat(configureSigningKey(secondSerial, "qa-1", key, platform).getStatusCode().value()).isEqualTo(409);
+        importError(importReport(sign(body.deepCopy().put("heightCm", 220.1), key), "SAVE_WEIGHT_ONLY", mobile),
+            400, "INVALID_REPORT_PAYLOAD");
+        importError(importReport(sign(body.deepCopy().put("measurementLocalDate", "2025-06-16"), key),
+            "SAVE_WEIGHT_ONLY", mobile), 400, "INVALID_REPORT_PAYLOAD");
+        ObjectNode expired = body.deepCopy().put("issuedAt", Instant.now().minusSeconds(3600).toEpochMilli())
+            .put("expiresAt", Instant.now().minusSeconds(1).toEpochMilli());
+        importError(importReport(sign(expired, key), "SAVE_WEIGHT_ONLY", mobile), 410, "REPORT_CODE_EXPIRED");
+        assertThat(call(HttpMethod.DELETE, signingKeyPath(serial), null, platform, null, null).getStatusCode().value()).isEqualTo(204);
+        importError(importReport(qr, "SAVE_WEIGHT_ONLY", mobile), 403, "REPORT_UNAVAILABLE");
+        assertThat(configureSigningKey(serial, "qa-1", key, platform).getStatusCode().value()).isEqualTo(204);
+        assertThat(call(HttpMethod.DELETE, "/api/v1/admin/cm-devices/" + serial, null, platform, null, null)
+            .getStatusCode().value()).isEqualTo(204);
+        importError(importReport(qr, "SAVE_WEIGHT_ONLY", mobile), 403, "REPORT_UNAVAILABLE");
+        assertThat(ok(get(USER_REPORTS, mobile)).path("total").asInt()).isZero();
+    }
+
+    @Test
+    void oneAccountWinsAConcurrentClaimAndDeletedReportsStayDeleted() throws Exception {
+        String deviceKey = provisionRegistered(serial);
+        var key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        assertThat(configureSigningKey(serial, "qa-1", key, platform).getStatusCode().value()).isEqualTo(204);
+        ObjectNode body = report(serial, "race");
+        String qr = sign(body, key);
+        String phoneA = jwt.signAccess(alice.toString());
+        String phoneB = jwt.signAccess(bob.toString());
+        var first = CompletableFuture.supplyAsync(() -> importReport(qr, "SAVE_WEIGHT_ONLY", phoneA));
+        var second = importReport(qr, "SAVE_WEIGHT_ONLY", phoneB);
+        var results = List.of(first.get(10, TimeUnit.SECONDS), second);
+        assertThat(results.stream().map(result -> result.getStatusCode().value())).containsExactlyInAnyOrder(200, 409);
+        boolean aliceWon = results.get(0).getStatusCode().is2xxSuccessful();
+        String winner = aliceWon ? phoneA : phoneB;
+        String loser = aliceWon ? phoneB : phoneA;
+        var rejection = results.get(aliceWon ? 1 : 0);
+        importError(rejection, 409, "REPORT_ALREADY_CLAIMED");
+        assertThat(rejection.getBody().has("conflicts")).isFalse();
+        assertThat(rejection.getBody().has("reportId")).isFalse();
+        String id = ok(results.get(aliceWon ? 0 : 1)).path("reportId").asText();
+        assertThat(get(USER_REPORTS + "/" + id, loser).getStatusCode().value()).isEqualTo(404);
+        assertThat(get(USER_REPORTS + "/" + id, winner).getStatusCode().value()).isEqualTo(200);
+
+        code(cm(HttpMethod.DELETE, "/cm/bodyData/race,before-import", null, serial, deviceKey), 200);
+        importError(importReport(qr, "SAVE_WEIGHT_ONLY", winner), 410, "REPORT_DELETED");
+        importError(importReport(sign(body.put("infoId", "before-import"), key), "SAVE_WEIGHT_ONLY", winner),
+            410, "REPORT_DELETED");
+        assertThat(get(USER_REPORTS + "/" + id, winner).getStatusCode().value()).isEqualTo(404);
+    }
+
+    private ObjectNode report(String device, String infoId) {
+        Instant now = Instant.now();
+        ObjectNode report = json.createObjectNode().put("kind", "CM_REPORT").put("version", 1).put("deviceSn", device)
+            .put("infoId", infoId).put("keyId", "qa-1").put("sourceRole", "GUEST").put("resultType", "composition")
+            .put("measuredAt", Instant.parse("2025-06-14T16:30:00Z").toEpochMilli()).put("measurementLocalDate", "2025-06-15")
+            .put("issuedAt", now.minusSeconds(1).toEpochMilli()).put("expiresAt", now.plusSeconds(3600).toEpochMilli())
+            .put("sex", 1).put("ageAtMeasurement", 30).put("heightCm", 175).put("weightKg", 68.4);
+        report.putObject("metrics").put("fat", 18.2).put("bmi", 22.3).put("bodyFatKgLeftArm", 0.8).put("heartRate", 62);
+        return report;
+    }
+
+    private String qrPrefix(ObjectNode report) throws Exception {
+        return "FB-CM-REPORT:v1." + base64(json.writeValueAsBytes(report));
+    }
+
+    private String sign(ObjectNode report, KeyPair key) throws Exception {
+        String signed = qrPrefix(report);
+        Signature signer = Signature.getInstance("Ed25519");
+        signer.initSign(key.getPrivate());
+        signer.update(signed.getBytes(StandardCharsets.US_ASCII));
+        return signed + "." + base64(signer.sign());
+    }
+
+    private static String base64(byte[] bytes) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static String signingKeyPath(String device) {
+        return "/api/v1/admin/cm-devices/" + device + "/report-signing-key";
+    }
+
+    private ResponseEntity<JsonNode> configureSigningKey(String device, String keyId, KeyPair key, String admin) {
+        return call(HttpMethod.PUT, signingKeyPath(device), Map.of("keyId", keyId, "publicKey", base64(key.getPublic().getEncoded())),
+            admin, null, null);
+    }
+
+    private ResponseEntity<JsonNode> importReport(String qr, String mode, String access) {
+        return call(HttpMethod.POST, IMPORT, Map.of("qrPayload", qr, "saveMode", mode, "requestId", UUID.randomUUID()),
+            access, null, null);
+    }
+
+    private static void importError(ResponseEntity<JsonNode> response, int status, String code) {
+        assertThat(response.getStatusCode().value()).as(String.valueOf(response.getBody())).isEqualTo(status);
+        assertThat(response.getBody().path("code").asText()).isEqualTo(code);
+        assertThat(response.getBody().path("message").asText()).isNotBlank();
     }
 
     private record Session(String scanId, String access, String refresh) {}

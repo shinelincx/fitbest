@@ -4,9 +4,11 @@ import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.Objects;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,10 +73,42 @@ public class CmDevices {
     public void disable(String serialNo) {
         validateId(serialNo, 100, "设备 SN");
         if (db.update("""
-            UPDATE cm_devices SET disabled_at = COALESCE(disabled_at, CURRENT_TIMESTAMP)
+            UPDATE cm_devices SET disabled_at = COALESCE(disabled_at, CURRENT_TIMESTAMP),
+                report_signing_key_id = NULL, report_signing_key = NULL
             WHERE serial_no = ?
             """, serialNo) == 0) throw BizException.notFound("设备未登记");
         revokeSessions(serialNo);
+    }
+
+    @Transactional
+    public void setReportKey(String serialNo, String keyId, String encodedKey) {
+        validateId(serialNo, 100, "设备 SN");
+        CmSignedReport.validateKeyId(keyId);
+        PublicKey publicKey = CmSignedReport.readPublicKey(CmSignedReport.decodeBase64(encodedKey, 100));
+        try {
+            if (db.update("""
+                UPDATE cm_devices SET report_signing_key_id = ?, report_signing_key = ?
+                WHERE serial_no = ? AND disabled_at IS NULL
+                """, keyId, publicKey.getEncoded(), serialNo) == 0) throw BizException.notFound("设备未登记或已停用");
+        } catch (DuplicateKeyException e) {
+            throw BizException.conflict("公钥已配置给另一台设备");
+        }
+    }
+
+    @Transactional
+    public void revokeReportKey(String serialNo) {
+        validateId(serialNo, 100, "设备 SN");
+        if (db.update("""
+            UPDATE cm_devices SET report_signing_key_id = NULL, report_signing_key = NULL WHERE serial_no = ?
+            """, serialNo) == 0) throw BizException.notFound("设备未登记");
+    }
+
+    PublicKey lockReportKey(String serialNo, String keyId) {
+        return db.query("""
+            SELECT report_signing_key FROM cm_devices
+            WHERE serial_no = ? AND report_signing_key_id = ? AND registered_at IS NOT NULL AND disabled_at IS NULL
+            FOR UPDATE
+            """, (row, i) -> CmSignedReport.readPublicKey(row.getBytes(1)), serialNo, keyId).stream().findFirst().orElse(null);
     }
 
     private void revokeSessions(String serialNo) {

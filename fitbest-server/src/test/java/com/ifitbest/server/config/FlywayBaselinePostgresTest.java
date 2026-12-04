@@ -275,6 +275,49 @@ class FlywayBaselinePostgresTest {
         }
     }
 
+    @Test
+    void retainsTheDeviceSourceAndDeleteTombstonesWhenUpgradingForMobileReports() throws Exception {
+        String schema = testSchema();
+        try {
+            prepareLegacy(schema, "36");
+            try (var connection = DriverManager.getConnection(url, user, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("set search_path to " + schema);
+                statement.executeUpdate("""
+                    insert into cm_devices(serial_no, name, key_hash, registered_at)
+                    values ('CM-LEGACY', '历史 CM', repeat('0', 64), now())
+                    """);
+                statement.executeUpdate("""
+                    insert into cm_body_measurements(id, device_sn, info_id, cm_uid, result_type, weight_kg, device_data)
+                    values ('30000000-0000-0000-0000-000000000011', 'CM-LEGACY', 'active',
+                            '20000000-0000-0000-0000-000000000011', 'weight_only', 75, '{"weightKg":75}')
+                    """);
+                statement.executeUpdate("""
+                    insert into cm_body_measurements(id, device_sn, info_id, deleted_at)
+                    values ('30000000-0000-0000-0000-000000000012', 'CM-LEGACY', 'deleted', now())
+                    """);
+                prepareLegacy(schema, "37");
+                try (var rows = statement.executeQuery("""
+                    select info_id, source, weight_kg, deleted_at is not null
+                    from cm_body_measurements order by info_id
+                    """)) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("active");
+                    assertThat(rows.getString(2)).isEqualTo("DEVICE_UPLOAD");
+                    assertThat(rows.getInt(3)).isEqualTo(75);
+                    assertThat(rows.getBoolean(4)).isFalse();
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("deleted");
+                    assertThat(rows.getString(2)).isEqualTo("DEVICE_UPLOAD");
+                    assertThat(rows.getBoolean(4)).isTrue();
+                    assertThat(rows.next()).isFalse();
+                }
+            }
+        } finally {
+            dropFixture(schema);
+        }
+    }
+
     private void prepareLegacy(String schema, String version) {
         Flyway.configure().dataSource(url, user, password).defaultSchema(schema)
             .table("fixture_migrations").target(version).load().migrate();
