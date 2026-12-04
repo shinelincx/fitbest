@@ -81,6 +81,7 @@ public class UserAuthInterceptor implements HandlerInterceptor {
             String path = request.getServletPath();
             String method = request.getMethod();
             boolean allowed = ("GET".equals(method) && "/api/v1/me".equals(path))
+                || ("PATCH".equals(method) && "/api/v1/integrations/lefu-cm/member-profile".equals(path))
                 || ("POST".equals(method) && ("/api/v1/integrations/lefu-cm/member-binding".equals(path)
                     || "/api/v1/auth/logout".equals(path)));
             if (!allowed) {

@@ -7,7 +7,9 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ifitbest.server.common.error.BizException;
 import com.ifitbest.server.common.util.Times;
+import com.ifitbest.server.infra.persistence.User;
 import com.ifitbest.server.infra.persistence.UserRepo;
+import com.ifitbest.server.infra.persistence.UserSessionRepo;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
@@ -46,7 +48,7 @@ public class CmMeasurements {
         readTime(row, "deleted_at"));
 
     public record Binding(UUID fitbestUserId, UUID cmUid, String nickname, Integer sex, String birthDate,
-                          BigDecimal heightCm, String avatarUrl, List<String> missingFields) {}
+                          BigDecimal heightCm, String avatarUrl, List<String> missingFields, List<String> fillableFields) {}
     public record Summary(UUID id, String measuredAt, String receivedAt, String resultType,
                           BigDecimal weightKg, BigDecimal fatPercentage, BigDecimal bmi, Integer heartRate) {}
     public record AdminRow(Summary summary, UUID userId, String deviceSn, String infoId, String deletedAt) {}
@@ -59,38 +61,69 @@ public class CmMeasurements {
     private final NamedParameterJdbcTemplate queries;
     private final CmDevices devices;
     private final UserRepo users;
+    private final UserSessionRepo sessions;
     private final ObjectReader deviceJson;
 
     public CmMeasurements(JdbcTemplate db, NamedParameterJdbcTemplate queries, CmDevices devices,
-                          UserRepo users, ObjectMapper json) {
+                          UserRepo users, UserSessionRepo sessions, ObjectMapper json) {
         this.db = db;
         this.queries = queries;
         this.devices = devices;
         this.users = users;
+        this.sessions = sessions;
         deviceJson = json.readerFor(ObjectNode.class).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
             DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
     @Transactional
     public Binding bind(UUID userId, UUID sessionId, String serialNo, String scanId, String memberId, String key) {
-        if (sessionId == null) throw BizException.forbidden("请使用 CM 设备领取的扫码会话");
+        requireCmSession(sessionId);
         if (memberId != null) throw BizException.badRequest("当前仅支持扫码用户本人体测");
-        if (scanId == null || !scanId.matches("[a-f0-9]{32}")) throw BizException.badRequest("scanId 格式不正确");
-        devices.require(serialNo, key, true, false);
-        boolean valid = !db.query("""
-            SELECT id FROM user_sessions
-            WHERE id = ? AND user_id = ? AND cm_device_sn = ? AND cm_scan_id = ?
-                AND revoked_at IS NULL AND expires_at > ?
-            FOR UPDATE
-            """, (row, i) -> row.getObject(1, UUID.class), sessionId, userId, serialNo, scanId, Times.nowUtc()).isEmpty();
-        if (!valid) throw BizException.forbidden("扫码会话与设备不匹配");
-        var user = users.findById(userId).filter(u -> "active".equals(u.getStatus()))
-            .orElseThrow(() -> BizException.unauthorized("账号不可用"));
+        User user = lockAuthorizedUser(userId, sessionId, serialNo, scanId, key);
         UUID uid = db.queryForObject("""
             INSERT INTO cm_members (device_sn, cm_uid, user_id) VALUES (?, ?, ?)
             ON CONFLICT (device_sn, user_id) DO UPDATE SET active = true
             RETURNING cm_uid
             """, UUID.class, serialNo, UUID.randomUUID(), userId);
+        return binding(user, uid);
+    }
+
+    @Transactional
+    public Binding fillProfile(UUID userId, UUID sessionId, String key, byte[] body) {
+        requireCmSession(sessionId);
+        var patch = CmProfilePatch.read(parse(body), LocalDate.now(Times.SHANGHAI));
+        User user = lockAuthorizedUser(userId, sessionId, patch.deviceSn(), patch.scanId(), key);
+        // CM member changes take the same device lock as lockAuthorizedUser.
+        UUID uid = db.query("""
+            SELECT cm_uid FROM cm_members WHERE device_sn = ? AND user_id = ? AND active
+            """, (row, i) -> row.getObject(1, UUID.class), patch.deviceSn(), userId).stream().findFirst()
+            .orElseThrow(() -> BizException.forbidden("扫码用户未绑定有效设备成员"));
+        patch.fill(user);
+        return binding(user, uid);
+    }
+
+    private static void requireCmSession(UUID sessionId) {
+        if (sessionId == null) throw BizException.forbidden("请使用 CM 设备领取的扫码会话");
+    }
+
+    private User lockAuthorizedUser(UUID userId, UUID sessionId, String serialNo, String scanId, String key) {
+        if (scanId == null || !scanId.matches("[a-f0-9]{32}")) throw BizException.badRequest("scanId 格式不正确");
+        devices.require(serialNo, key, true, false);
+        // Account recovery and deletion also lock the user before revoking sessions.
+        User user = users.findForUpdate(userId).filter(u -> "active".equals(u.getStatus()))
+            .orElseThrow(() -> BizException.unauthorized("账号不可用"));
+        var session = sessions.findForUpdate(sessionId).orElse(null);
+        if (session == null || !userId.equals(session.getUserId()) || session.getRevokedAt() != null
+            || !session.getExpiresAt().isAfter(Times.nowUtc())) {
+            throw BizException.unauthorized("设备登录已失效，请重新扫码");
+        }
+        if (!serialNo.equals(session.getCmDeviceSn()) || !scanId.equals(session.getCmScanId())) {
+            throw BizException.forbidden("扫码会话与设备不匹配");
+        }
+        return user;
+    }
+
+    private static Binding binding(User user, UUID uid) {
         Integer sex = switch (Objects.toString(user.getGender(), "")) {
             case "female" -> 0;
             case "male" -> 1;
@@ -105,8 +138,12 @@ public class CmMeasurements {
         if (sex == null) missing.add("sex");
         if (birthDate == null) missing.add("birthDate");
         if (height == null) missing.add("heightCm");
-        return new Binding(userId, uid, user.getNickname(), sex, birthDate == null ? null : birthDate.toString(),
-            height, user.getAvatar(), missing);
+        List<String> fillable = new ArrayList<>();
+        if (user.getGender() == null) fillable.add("sex");
+        if (birthDate == null) fillable.add("birthDate");
+        if (user.getHeightCm() == null) fillable.add("heightCm");
+        return new Binding(user.getId(), uid, user.getNickname(), sex, birthDate == null ? null : birthDate.toString(),
+            height, user.getAvatar(), missing, fillable);
     }
 
     @Transactional

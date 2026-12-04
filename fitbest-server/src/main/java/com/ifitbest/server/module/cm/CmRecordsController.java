@@ -7,13 +7,21 @@ import com.ifitbest.server.common.auth.CurrentUser;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
 import com.ifitbest.server.common.auth.UserAuthInterceptor;
 import com.ifitbest.server.common.error.BizException;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -27,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 @Tag(name = "体测记录")
 public class CmRecordsController {
+    private static final Logger log = LoggerFactory.getLogger(CmRecordsController.class);
     private final CmDevices devices;
     private final CmMeasurements reports;
 
@@ -44,6 +53,27 @@ public class CmRecordsController {
         @Parameter(hidden = true) @RequestAttribute(name = UserAuthInterceptor.ATTR_CM_SESSION_ID, required = false) UUID cmSessionId,
         @RequestHeader(name = CmDevices.KEY_HEADER, required = false) String deviceKey, @RequestBody BindBody body) {
         return privateResponse(reports.bind(userId, cmSessionId, body.deviceSn(), body.scanId(), body.memberId(), deviceKey));
+    }
+
+    @Authed
+    @PatchMapping(value = "/integrations/lefu-cm/member-profile", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "补录 CM 扫码用户的个人档案", description = "至少提供 sex、birthDate、heightCm 中的一项",
+        requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
+            content = @Content(schema = @Schema(implementation = CmProfilePatch.class))))
+    public ResponseEntity<CmMeasurements.Binding> fillProfile(@CurrentUser UUID userId,
+        @Parameter(hidden = true) @RequestAttribute(name = UserAuthInterceptor.ATTR_CM_SESSION_ID, required = false) UUID cmSessionId,
+        @Parameter(required = true) @RequestHeader(name = CmDevices.KEY_HEADER, required = false) String deviceKey,
+        @RequestBody byte[] body, HttpServletResponse response) {
+        String requestId = UUID.randomUUID().toString();
+        response.setHeader("X-Request-Id", requestId);
+        try {
+            var profile = reports.fillProfile(userId, cmSessionId, deviceKey, body);
+            log.info("CM member-profile requestId={} status=200", requestId);
+            return privateResponse(profile);
+        } catch (BizException e) {
+            log.info("CM member-profile requestId={} status={}", requestId, e.getCode());
+            throw e;
+        }
     }
 
     @Authed

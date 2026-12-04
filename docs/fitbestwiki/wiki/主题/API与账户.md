@@ -1,6 +1,6 @@
 ---
 type: topic
-updated: 2026-12-02
+updated: 2026-12-03
 sources:
   - "[[raw/S01-系统设计方案]]"
   - "[[raw/S02-服务端与契约]]"
@@ -12,6 +12,86 @@ sources:
 ---
 
 # API 与账户
+
+## CM 秤端补录个人档案
+
+**2026-12-03 · 实施前确认。** Issue #18 要求用户在秤屏确认后补齐本人 FitBest 个人主档案的性别、完整生日或身高。计划新增 `PATCH /api/v1/integrations/lefu-cm/member-profile`，沿用设备密钥、已领取的 CM 扫码会话和有效的设备成员绑定。补录复用手机修改档案时使用的用户行锁。提交相同值可重试，有不同已有值时整笔冲突。仅实际缺失的字段可补录，只有出生年时可以补同年的完整生日。沿用现有 `missingFields`，新增 `fillableFields` 并复用原 `cmUid`。 [GitHub Issue #18](https://github.com/shinelincx/fitbest/issues/18) · [[wiki/来源/S19 摘要]]
+
+**实施口径。** 业务日沿用 `Asia/Shanghai`，按完整日期算 10–99 周岁。身高范围 90–220 cm，沿用个人档案最多一位有效小数的精度。返回最新主档案，秤端复验后继续原测量会话。旧档案保留，补录部分字段或资料仍无法通过秤端校验时可沿用仅保存体重流程。现有数据库已具备所需字段。 [业务时间工具](../../../../fitbest-server/src/main/java/com/ifitbest/server/common/util/Times.java) · [手机档案更新](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/user/UsersService.java)
+
+**验收范围。** 用隔离 PostgreSQL 和 Redis 运行完整扫码、绑定、补录、手机档案读回、并发写入和重试。
+
+### 秤端补录接口联调
+
+秤端完成扫码领取和 [[wiki/主题/API与账户#CM 体测接口联调|成员绑定]] 后，依据 `fillableFields` 展示补录项。用户确认「保存到 FitBest 并继续体测」后，向 `PATCH /api/v1/integrations/lefu-cm/member-profile` 发送请求。使用本次扫码领取的 access token 和已注册设备的密钥。下面为合成请求，示例仅补生日和身高。 [服务端路由](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmRecordsController.java)
+
+```http
+PATCH /api/v1/integrations/lefu-cm/member-profile
+Authorization: Bearer <本次扫码领取的 access token>
+X-Fitbest-CM-Key: <已登记设备密钥>
+Content-Type: application/json
+
+{
+  "deviceSn": "CM-QA-001",
+  "scanId": "fedcba9876543210fedcba9876543210",
+  "birthDate": "1996-06-15",
+  "heightCm": 174.5
+}
+```
+
+| 字段 | 约定 |
+| --- | --- |
+| `deviceSn` | 必填字符串，与扫码会话绑定的设备 SN 一致。 |
+| `scanId` | 必填字符串，32 位小写十六进制，与扫码会话一致。 |
+| `sex` | 可选整数，`0` 女，`1` 男。 |
+| `birthDate` | 可选字符串，有效的 `YYYY-MM-DD`。使用上海业务日按完整年月日计算周岁，支持 10–99 岁（含边界）。保存时同步出生年。 |
+| `heightCm` | 可选 JSON 数值，90–220 cm（含边界），去掉末尾零后最多一位小数。 |
+
+三个补录字段至少提供一个。省略的字段跳过。显式 `null`、空字符串、未知字段、错误类型和重复键返回参数错误。写入的用户和设备成员由服务端定位。 [请求校验和冲突规则](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmProfilePatch.java)
+
+成功为 HTTP 200，响应头包含 `Cache-Control: no-store`。裸 JSON 示例中的 `sex` 为用户原有档案值。成员绑定和补录响应使用相同结构。
+
+```json
+{
+  "fitbestUserId": "c05a602a-bcae-4c92-8b29-772ae2ca61b2",
+  "cmUid": "be901fca-035b-4ba1-9af1-d57207443e04",
+  "nickname": "联调示例用户",
+  "sex": 1,
+  "birthDate": "1996-06-15",
+  "heightCm": 174.5,
+  "avatarUrl": null,
+  "missingFields": [],
+  "fillableFields": []
+}
+```
+
+`missingFields` 继续反映绑定响应中缺失的测量资料。`fillableFields` 只列出主档案中的空项。已选择 `gender=other` 时，`sex` 仍可出现在 `missingFields`，秤端略过该补录项。手机端已有超出 CM 范围的数值时保留原值，并由秤端决定能否进行完整体测。调用成功后，检查返回的本人、原 `cmUid` 与测量必需字段。仍有缺项或资料超出秤端范围时，可到手机核对或选择仅保存体重。 [共享绑定响应](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmMeasurements.java)
+
+| HTTP | 响应与秤端处理 |
+| --- | --- |
+| 400 | 参数不合规，显示 `message` 并保留表单。非 JSON 请求类型返回 415。 |
+| 401 | access token、用户或会话不可用，重新扫码。停用设备同时撤销会话时，已撤销的会话返回 401。 |
+| 402 | 设备未登记或尚未完成注册，按既有注册流程处理。 |
+| 403 | 缺少 CM 会话、密钥错误、设备停用、设备和扫码会话不匹配或设备成员未绑定，核对设备或重新授权。 |
+| 409 | 已有不同值或完整生日与已有出生年冲突，本次整笔未写入。重新请求 `member-binding` 取得最新值。 |
+
+错误体使用 `{"code":409,"message":"heightCm 已填写，请在手机端核对"}` 的格式。秤端在请求超时后可使用同一有效会话提交相同内容。二维码出码时的有效期仅用于领取，领取后由 access token 和扫码会话有效期决定是否可保存。业务处理日志可凭响应的 `X-Request-Id` 查询状态码。
+
+### 秤端补录实施与验收
+
+**2026-12-03 · 本地实施通过。** 服务端复用设备和扫码会话校验，按设备、用户、会话顺序加锁。设备成员专属校验要求已有有效绑定。补录和手机编辑使用同一用户行锁，共用主档案数据结构，沿用现有数据库结构。兼容 Issue #14 的旧绑定字段。 [服务端实现](../../../../fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmMeasurements.java) · [扫码授权允许列表](../../../../fitbest-server/src/main/java/com/ifitbest/server/common/auth/UserAuthInterceptor.java)
+
+**接口测试通过。** 在 PostgreSQL 16 与 Redis 7 上通过 7 项 CM 体测测试和 8 项原有设备扫码测试。验证三类单缺项、多缺项部分更新、手机档案读取、原 `cmUid` 上报完整体测、年龄与身高边界、坏输入、旧出生年和旧档案保护、设备与会话授权、过期和撤销、手机先持锁写入，以及冲突整笔回滚。以丢弃首次成功响应模拟客户端失去响应，确认同值重试成功且档案更新时间不变。 [CM 体测集成测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/cm/CmPostgresTest.java) · [设备扫码集成测试](../../../../fitbest-server/src/test/java/com/ifitbest/server/module/auth/DeviceLoginPostgresTest.java)
+
+**服务端回归通过。** `mvn -B -q verify` 共 118 项通过，7 项按配套环境条件跳过，涉及真实 OSS、MQTT、浏览器队列和静态站点。首次运行中训练同步未连接到本机 Redis，预约通知的一条时间戳断言失败。基线独立复查该时间戳断言通过，配置 `REDIS_URL` 后全量复跑零失败。
+
+**本机联调环境。** 基础地址为 `http://127.0.0.1:18018`，使用独立本地数据库与缓存。健康检查 `UP`，验证 OpenAPI 包含补录请求、设备密钥和扫码 Bearer、共享绑定响应及 `fillableFields`。匿名 PATCH 返回原生 HTTP 401。 [本机 OpenAPI](http://127.0.0.1:18018/v3/api-docs)
+
+**待验收。** 实际秤屏测量准备页与真机网络超时重试待现场联调。本地验收已覆盖相关后端响应和同一 UID 上报。
+
+### 秤端补录生产发布
+
+**2026-12-03 · 已授权发布。** 用户要求推送并部署 Issue #18。沿用 `main` 的 GitHub Actions 流程完成构建、镜像发布和生产部署。发布前远端主线为 `025f93f0`，该提交上次流水线停在 Java 环境准备，生产仍运行前一次成功交付的版本。已从公网核对健康 `UP`、已发布成员绑定和待发布补录路由。部署后核对部署版本、健康、两个接口的 OpenAPI 和匿名授权拦截。 [前一次生产部署](https://github.com/shinelincx/fitbest/actions/runs/47245091984) · [主线环境准备中断](https://github.com/shinelincx/fitbest/actions/runs/47247016007) · [[wiki/主题/构建发布与部署#CI 与发布]]
 
 ## CM 体测接入与记录查看
 
@@ -39,7 +119,7 @@ Java 本地默认地址为 `http://127.0.0.1:8080`，Fitbest API 路径以 `/api
 
 1. 平台管理员以后台 Bearer 调用 `POST /api/v1/admin/cm-devices`，请求 `{"deviceSn":"CM-QA-001","name":"测试体测仪"}`。服务返回 `deviceSn` 与本次 `deviceKey`，仅存密钥摘要。对同一 SN 再请求会换发凭据并撤销旧设备会话，秤端需重新注册。可用 `DELETE /api/v1/admin/cm-devices/{deviceSn}` 停用。通过团队约定的安全渠道交付设备凭据与测试账号。
 2. CM 调用注册成功后，使用 `serialNo` 和 `X-Fitbest-CM-Key` 申请二维码。手机已登录用户按现有流程预览并主动确认。CM 轮询和取消同时携带扫码申请的 `deviceSecret` 和设备认证头。二维码只展示 `qrPayload`。受控网关先验证设备身份，再按该设备 SN 覆写注入专用认证头。
-3. CM 领取 `signed_in` 后，用本次 Bearer、设备认证头和 `{"deviceSn":"CM-QA-001","scanId":"…"}` 调用 `POST /api/v1/integrations/lefu-cm/member-binding`。响应含 `fitbestUserId`、稳定的 `cmUid`、`nickname`、`sex`、`birthDate`、`heightCm`、`avatarUrl` 和 `missingFields`。完整资料时 `missingFields` 为空。资料只有出生年或性别为保密时，返回对应缺项。省略 `memberId` 或传 JSON `null` 表示本人。设备会话的用户接口范围为 `GET /api/v1/me`、成员绑定和设备会话退出。续期走原有 `POST /api/v1/auth/refresh`。退出携带本次设备最新 refresh token。
+3. CM 领取 `signed_in` 后，用本次 Bearer、设备认证头和 `{"deviceSn":"CM-QA-001","scanId":"…"}` 调用 `POST /api/v1/integrations/lefu-cm/member-binding`。响应含 `fitbestUserId`、稳定的 `cmUid`、`nickname`、`sex`、`birthDate`、`heightCm`、`avatarUrl` 和 `missingFields`。完整资料时 `missingFields` 为空。资料只有出生年或性别为保密时，返回对应缺项。省略 `memberId` 或传 JSON `null` 表示本人。设备会话可读取 `GET /api/v1/me`、绑定成员、调用 [[wiki/主题/API与账户#秤端补录接口联调|Issue #18 的成员档案补录接口]]及退出。续期走原有 `POST /api/v1/auth/refresh`。退出携带本次设备最新 refresh token。
 4. CM 保留测量时取得的 `cmUid`，连同 `infoId` 写入设备待传队列。用户在 Fitbest「我的」→「体测记录」查看历史和详情，可在「编辑资料」补完整生日。后台「体测记录」支持按 `userId`、`deviceSn` 或 `infoId` 查询归属、入库和删除状态。
 
 下例使用合成 SN、昵称和样本。`CM_KEY` 通过安全渠道取得，`CM_UID` 使用成员绑定响应值，`BASE` 设置为本地或联调 CM 根地址。

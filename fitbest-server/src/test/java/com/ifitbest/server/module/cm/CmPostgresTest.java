@@ -4,9 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.ifitbest.server.common.auth.JwtCodec;
+import com.ifitbest.server.common.util.Times;
 import com.ifitbest.server.module.auth.TokenService;
+import com.ifitbest.server.module.user.UsersService;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +33,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @EnabledIfEnvironmentVariable(named = "FITBEST_SYNC_PG_URL", matches = ".+")
@@ -34,6 +42,7 @@ class CmPostgresTest {
     private static final String AUTH = "/api/v1/auth";
     private static final String SCAN = AUTH + "/device-login";
     private static final String BIND = "/api/v1/integrations/lefu-cm/member-binding";
+    private static final String PROFILE = "/api/v1/integrations/lefu-cm/member-profile";
     private static final String USER_REPORTS = "/api/v1/me/body-measurements";
     private static final String ADMIN_REPORTS = "/api/v1/admin/body-measurements";
     private static final long ENCODED_IMPEDANCE = 9_007_199_254_740_993L;
@@ -50,6 +59,8 @@ class CmPostgresTest {
     @Autowired JwtCodec jwt;
     @Autowired TokenService tokens;
     @Autowired TestRestTemplate http;
+    @Autowired UsersService users;
+    @Autowired TransactionTemplate transactions;
 
     private final UUID alice = UUID.randomUUID();
     private final UUID bob = UUID.randomUUID();
@@ -235,6 +246,197 @@ class CmPostgresTest {
         assertThat(db.queryForObject("SELECT active FROM cm_members WHERE device_sn = ?", Boolean.class, serial)).isFalse();
     }
 
+    @Test
+    void profileFillReturnsTheSameMemberAndAllowsPartialAndLostResponseRetries() {
+        clearProfile(alice);
+        String mobile = jwt.signAccess(alice.toString());
+        String key = provisionRegistered(serial);
+        Session session = signIn(serial, key, mobile);
+        JsonNode binding = ok(bind(serial, key, session.scanId(), session.access()));
+        String uid = binding.path("cmUid").asText();
+        assertThat(binding.path("fillableFields").toString()).isEqualTo("[\"sex\",\"birthDate\",\"heightCm\"]");
+
+        db.update("UPDATE device_login_requests SET expires_at = now() - interval '1 minute' WHERE scan_id = ?", session.scanId());
+        // Discard the first response to simulate a client retry after losing it.
+        fill(session, key, Map.of("heightCm", 174.5));
+        LocalDateTime savedAt = db.queryForObject("SELECT updated_at FROM users WHERE id = ?", LocalDateTime.class, alice);
+        var retry = fill(session, key, Map.of("heightCm", 174.50));
+        JsonNode partial = ok(retry);
+        assertThat(retry.getHeaders().getCacheControl()).contains("no-store");
+        assertThat(retry.getHeaders().getFirst("X-Request-Id")).isNotBlank();
+        assertThat(partial.path("cmUid").asText()).isEqualTo(uid);
+        assertThat(partial.path("missingFields").toString()).isEqualTo("[\"sex\",\"birthDate\"]");
+        assertThat(partial.path("fillableFields")).isEqualTo(partial.path("missingFields"));
+        assertThat(db.queryForObject("SELECT updated_at FROM users WHERE id = ?", LocalDateTime.class, alice)).isEqualTo(savedAt);
+
+        assertThat(ok(fill(session, key, Map.of("sex", 1))).path("fillableFields").toString()).isEqualTo("[\"birthDate\"]");
+        JsonNode complete = ok(fill(session, key, Map.of("birthDate", "1996-06-15")));
+        assertThat(complete.path("fitbestUserId").asText()).isEqualTo(alice.toString());
+        assertThat(complete.path("cmUid").asText()).isEqualTo(uid);
+        assertThat(complete.path("missingFields").isEmpty()).isTrue();
+        assertThat(complete.path("fillableFields").isEmpty()).isTrue();
+        assertThat(ok(bind(serial, key, session.scanId(), session.access()))).isEqualTo(complete);
+        assertThat(ok(fill(session, key, Map.of("birthDate", "1996-06-15", "sex", 1)))).isEqualTo(complete);
+        nativeError(fill(session, key, Map.of("birthDate", "1996-06-16")), 409);
+        JsonNode me = ok(get("/api/v1/me", mobile));
+        assertThat(me.path("gender").asText()).isEqualTo("male");
+        assertThat(me.path("birthDate").asText()).isEqualTo("1996-06-15");
+        assertThat(me.path("birthYear").asInt()).isEqualTo(1996);
+        assertThat(me.path("heightCm").asDouble()).isEqualTo(174.5);
+        var measured = measurement(serial, uid, "profile-filled", 66.5);
+        measured.putAll(Map.of("fat", 18.1, "sex", 1, "age", 30, "height", 174.5));
+        code(cm(HttpMethod.POST, "/cm/bodyData", measured, serial, key), 200);
+        assertThat(ok(get(USER_REPORTS, mobile)).path("items").get(0).path("resultType").asText()).isEqualTo("composition");
+
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("clear", List.of("heightCm")), mobile, null, null));
+        assertThat(ok(bind(serial, key, session.scanId(), session.access())).path("fillableFields").toString())
+            .isEqualTo("[\"heightCm\"]");
+        assertThat(ok(fill(session, key, Map.of("heightCm", 174.5)))).isEqualTo(complete);
+    }
+
+    @Test
+    void profileFillValidatesStrictJsonAndInclusiveMeasurementRanges() {
+        clearProfile(alice);
+        clearProfile(bob);
+        String key = provisionRegistered(serial);
+        Session first = signIn(serial, key, jwt.signAccess(alice.toString()));
+        ok(bind(serial, key, first.scanId(), first.access()));
+        LocalDate today = LocalDate.now(Times.SHANGHAI);
+        String prefix = "{\"deviceSn\":\"" + serial + "\",\"scanId\":\"" + first.scanId() + "\"";
+        for (String suffix : List.of("}", ",\"gender\":\"male\"}", ",\"fitbestUserId\":\"x\",\"sex\":0}",
+            ",\"sex\":null}", ",\"sex\":true}", ",\"sex\":1.0}", ",\"sex\":\"1\"}", ",\"sex\":2}", ",\"sex\":-1}",
+            ",\"birthDate\":null}", ",\"birthDate\":\"\"}", ",\"birthDate\":19960615}",
+            ",\"birthDate\":\"1996-6-15\"}", ",\"birthDate\":\"1995-02-29\"}",
+            ",\"birthDate\":\"" + today.plusDays(1) + "\"}", ",\"birthDate\":\"" + today.minusYears(100) + "\"}",
+            ",\"birthDate\":\"" + today.minusYears(10).plusDays(1) + "\"}",
+            ",\"heightCm\":null}", ",\"heightCm\":89.9}", ",\"heightCm\":220.1}", ",\"heightCm\":174.55}",
+            ",\"heightCm\":\"174.5\"}", ",\"heightCm\":1e9999}", ",\"sex\":0,\"sex\":1}", ",\"sex\":0}{}")) {
+            nativeError(call(HttpMethod.PATCH, PROFILE, prefix + suffix, first.access(), null, key), 400);
+        }
+        for (var invalid : List.of(Map.of("deviceSn", serial, "sex", 0), Map.of("scanId", first.scanId(), "sex", 0),
+            Map.of("deviceSn", serial, "scanId", "ABC", "sex", 0), Map.of("deviceSn", "", "scanId", first.scanId(), "sex", 0),
+            Map.of("deviceSn", 123, "scanId", first.scanId(), "sex", 0))) {
+            nativeError(call(HttpMethod.PATCH, PROFILE, invalid, first.access(), null, key), 400);
+        }
+        assertThat(ok(fill(first, key, Map.of("birthDate", today.minusYears(10).toString(), "heightCm", 90, "sex", 0)))
+            .path("fillableFields").isEmpty()).isTrue();
+
+        Session second = signIn(serial, key, jwt.signAccess(bob.toString()));
+        ok(bind(serial, key, second.scanId(), second.access()));
+        assertThat(ok(fill(second, key, Map.of("birthDate", today.minusYears(99).toString(), "heightCm", 220, "sex", 1)))
+            .path("fillableFields").isEmpty()).isTrue();
+    }
+
+    @Test
+    void profileFillPreservesOtherGenderLegacyBirthYearAndOutOfRangeHeight() {
+        db.update("UPDATE users SET height_cm = 225 WHERE id = ?", bob);
+        String mobile = jwt.signAccess(bob.toString());
+        String key = provisionRegistered(serial);
+        Session session = signIn(serial, key, mobile);
+        JsonNode binding = ok(bind(serial, key, session.scanId(), session.access()));
+        assertThat(binding.path("missingFields").toString()).isEqualTo("[\"sex\",\"birthDate\"]");
+        assertThat(binding.path("fillableFields").toString()).isEqualTo("[\"birthDate\"]");
+        assertThat(binding.path("heightCm").asInt()).isEqualTo(225);
+        nativeError(fill(session, key, Map.of("sex", 0, "birthDate", "1995-06-15")), 409);
+        nativeError(fill(session, key, Map.of("heightCm", 175, "birthDate", "1995-06-15")), 409);
+        nativeError(fill(session, key, Map.of("birthDate", "1996-06-15")), 409);
+        assertThat(ok(get("/api/v1/me", mobile)).path("birthDate").isNull()).isTrue();
+        JsonNode updated = ok(fill(session, key, Map.of("birthDate", "1995-06-15")));
+        assertThat(updated.path("birthDate").asText()).isEqualTo("1995-06-15");
+        assertThat(updated.path("fillableFields").isEmpty()).isTrue();
+        assertThat(updated.path("missingFields").toString()).isEqualTo("[\"sex\"]");
+        JsonNode me = ok(get("/api/v1/me", mobile));
+        assertThat(me.path("gender").asText()).isEqualTo("other");
+        assertThat(me.path("birthYear").asInt()).isEqualTo(1995);
+        assertThat(me.path("heightCm").asInt()).isEqualTo(225);
+
+        db.update("UPDATE users SET height_cm = 40 WHERE id = ?", bob);
+        JsonNode oldHeight = ok(bind(serial, key, session.scanId(), session.access()));
+        assertThat(oldHeight.path("heightCm").isNull()).isTrue();
+        assertThat(oldHeight.path("missingFields").toString()).isEqualTo("[\"sex\",\"heightCm\"]");
+        assertThat(oldHeight.path("fillableFields").isEmpty()).isTrue();
+    }
+
+    @Test
+    void profileFillRequiresTheExactAuthorizedSessionAndAnActiveBinding() {
+        clearProfile(alice);
+        clearProfile(bob);
+        String mobile = jwt.signAccess(alice.toString());
+        String key = provisionRegistered(serial);
+        String otherKey = provision(secondSerial);
+        Session session = signIn(serial, key, mobile);
+        var body = Map.of("deviceSn", serial, "scanId", session.scanId(), "sex", 0);
+        nativeError(call(HttpMethod.PATCH, PROFILE, body, null, null, key), 401);
+        nativeError(call(HttpMethod.PATCH, PROFILE, body, mobile, null, key), 403);
+        nativeError(fill(session, key, Map.of("sex", 0)), 403);
+        String uid = ok(bind(serial, key, session.scanId(), session.access())).path("cmUid").asText();
+        nativeError(call(HttpMethod.PATCH, "/api/v1/me", Map.of("gender", "female"), session.access(), null, null), 403);
+        nativeError(fill(session, null, Map.of("sex", 0)), 403);
+        nativeError(fill(session, otherKey, Map.of("sex", 0)), 403);
+        nativeError(call(HttpMethod.PATCH, PROFILE, Map.of("deviceSn", secondSerial, "scanId", session.scanId(), "sex", 0),
+            session.access(), null, otherKey), 402);
+        code(cm(HttpMethod.POST, "/cm/register", Map.of("accountId", secondSerial), secondSerial, otherKey), 200);
+        nativeError(call(HttpMethod.PATCH, PROFILE, Map.of("deviceSn", secondSerial, "scanId", session.scanId(), "sex", 0),
+            session.access(), null, otherKey), 403);
+        Session anotherScan = signIn(serial, key, mobile);
+        nativeError(call(HttpMethod.PATCH, PROFILE, body, anotherScan.access(), null, key), 403);
+        Session otherUser = signIn(serial, key, jwt.signAccess(bob.toString()));
+        nativeError(call(HttpMethod.PATCH, PROFILE, body, otherUser.access(), null, key), 403);
+        nativeError(fill(otherUser, key, Map.of("sex", 0)), 403);
+
+        db.update("UPDATE cm_devices SET disabled_at = now() WHERE serial_no = ?", serial);
+        nativeError(fill(session, key, Map.of("sex", 0)), 403);
+        db.update("UPDATE cm_devices SET disabled_at = NULL WHERE serial_no = ?", serial);
+        code(cm(HttpMethod.DELETE, "/cm/user/" + uid, null, serial, key), 200);
+        nativeError(fill(session, key, Map.of("sex", 0)), 403);
+        ok(bind(serial, key, session.scanId(), session.access()));
+        db.update("UPDATE user_sessions SET expires_at = now() AT TIME ZONE 'UTC' - interval '1 second' WHERE cm_scan_id = ?",
+            session.scanId());
+        nativeError(fill(session, key, Map.of("sex", 0)), 401);
+        ok(call(HttpMethod.POST, AUTH + "/logout", Map.of("refreshToken", anotherScan.refresh()), anotherScan.access(), null, null));
+        nativeError(fill(anotherScan, key, Map.of("sex", 0)), 401);
+        db.update("UPDATE users SET status = 'deleted' WHERE id = ?", bob);
+        nativeError(fill(otherUser, key, Map.of("sex", 0)), 401);
+        assertThat(ok(get("/api/v1/me", mobile)).path("gender").isNull()).isTrue();
+    }
+
+    @Test
+    void profileFillChecksTheLatestMobileWriteAndRollsBackEveryFieldOnConflict() throws Exception {
+        clearProfile(alice);
+        String mobile = jwt.signAccess(alice.toString());
+        String key = provisionRegistered(serial);
+        Session session = signIn(serial, key, mobile);
+        ok(bind(serial, key, session.scanId(), session.access()));
+        var pending = transactions.execute(status -> {
+            users.updateMe(alice, null, null, null, null, null, new BigDecimal("176.5"), null, Set.of());
+            var attempt = CompletableFuture.supplyAsync(() -> fill(session, key,
+                Map.of("heightCm", 175.5, "sex", 0, "birthDate", "1995-06-15")));
+            int blocker = db.queryForObject("SELECT pg_backend_pid()", Integer.class);
+            boolean waiting = CompletableFuture.supplyAsync(() -> {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (System.nanoTime() < deadline) {
+                    if (Boolean.TRUE.equals(db.queryForObject("""
+                        SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
+                        """, Boolean.class, blocker))) return true;
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25));
+                }
+                return false;
+            }).join();
+            assertThat(waiting).as("CM request waits for the mobile profile transaction").isTrue();
+            return attempt;
+        });
+        nativeError(pending.get(10, TimeUnit.SECONDS), 409);
+        JsonNode me = ok(get("/api/v1/me", mobile));
+        assertThat(me.path("heightCm").asDouble()).isEqualTo(176.5);
+        assertThat(me.path("birthDate").isNull()).isTrue();
+        assertThat(me.path("gender").isNull()).isTrue();
+        assertThat(ok(bind(serial, key, session.scanId(), session.access())).path("fillableFields").toString())
+            .isEqualTo("[\"sex\",\"birthDate\"]");
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("birthDate", "1995-06-15"), mobile, null, null));
+        assertThat(ok(bind(serial, key, session.scanId(), session.access())).path("fillableFields").toString()).isEqualTo("[\"sex\"]");
+        assertThat(ok(fill(session, key, Map.of("heightCm", 176.5, "sex", 0))).path("fillableFields").isEmpty()).isTrue();
+    }
+
     private record Session(String scanId, String access, String refresh) {}
 
     private Session signIn(String device, String key, String phoneAccess) {
@@ -273,6 +475,22 @@ class CmPostgresTest {
             platform, null, null)).path("deviceKey").asText();
     }
 
+    private String provisionRegistered(String device) {
+        String key = provision(device);
+        code(cm(HttpMethod.POST, "/cm/register", Map.of("accountId", device), device, key), 200);
+        return key;
+    }
+
+    private void clearProfile(UUID user) {
+        db.update("UPDATE users SET gender = NULL, birth_year = NULL, birth_date = NULL, height_cm = NULL WHERE id = ?", user);
+    }
+
+    private ResponseEntity<JsonNode> fill(Session session, String key, Map<String, Object> fields) {
+        var body = new LinkedHashMap<String, Object>(Map.of("deviceSn", serial, "scanId", session.scanId()));
+        body.putAll(fields);
+        return call(HttpMethod.PATCH, PROFILE, body, session.access(), null, key);
+    }
+
     private static Map<String, Object> measurement(String device, String uid, String infoId, double weight) {
         return new LinkedHashMap<>(Map.of("accountId", device, "uid", uid, "infoId", infoId, "weightKg", weight));
     }
@@ -298,6 +516,13 @@ class CmPostgresTest {
         JsonNode body = ok(response);
         assertThat(body.path("code").asInt()).as(body.toString()).isEqualTo(code);
         assertThat(body.has("data")).isTrue();
+    }
+
+    private static void nativeError(ResponseEntity<JsonNode> response, int code) {
+        assertThat(response.getStatusCode().value()).as(String.valueOf(response.getBody())).isEqualTo(code);
+        assertThat(response.getBody().path("code").asInt()).isEqualTo(code);
+        assertThat(response.getBody().path("message").asText()).isNotBlank();
+        assertThat(response.getBody().has("data")).isFalse();
     }
 
     private static JsonNode ok(ResponseEntity<JsonNode> response) {

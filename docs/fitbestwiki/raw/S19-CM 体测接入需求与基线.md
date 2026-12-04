@@ -28,3 +28,8 @@
 - `main` 提交 `64853de2f84c907a2a9b39a0a70f37ff37ede581` 的构建、镜像发布和生产部署均通过。部署日志在太平洋时间 19:44:40 标记目标版本已验证，任务在 19:44:43 完成。 [部署流水线](https://github.com/shinelincx/fitbest/actions/runs/46802859677) · [部署日志](https://github.com/shinelincx/fitbest/actions/runs/46802859677/job/143196776183)
 - 19:45 公网健康返回 `UP`。OpenAPI 包含全部六个根路径乐福接口、成员绑定及用户端和后台查询。裸请求的双端查询各返回 401，后台兼容前缀同样返回 401。合成设备注册在缺凭据时返回业务 403，携带合成凭据但未登记时返回业务 402，未写入数据。 [健康探针](https://cloud.thinkfiter.com/actuator/health) · [线上 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs)
 - 用户端入口加载 `index-Cu6jdGVy.js`，后台加载 `index-CmXJmwd8.js` 和 `body-measurements-CH6N1Kqj.js`。Firefox 对手机和后台体测路由分别观察到登录跳转。 [手机入口](https://cloud.thinkfiter.com/fitbest/#/profile/body-measurements) · [后台入口](https://cloud.thinkfiter.com/fit-best/body-measurements)
+
+## 2026-12-03 · 秤端补录需求
+
+- Issue #18 的可见版本更新时间为 `2026-12-04T01:41:35Z`（太平洋时间 12 月 3 日），状态为开放，检索时无评论。后端提供专用 PATCH，按字段补齐本人主档案，保持绑定 UID 并返回可补项。 [GitHub Issue #18](https://github.com/shinelincx/fitbest/issues/18)
+- 实施基线为 `025f93f01f2da1bb66130bd5db2f77b8cb8038df`。手机档案更新和扫码领取已使用用户行锁。既有成员绑定复用设备、会话和档案数据。 [成员绑定源码](https://github.com/shinelincx/fitbest/blob/025f93f01f2da1bb66130bd5db2f77b8cb8038df/fitbest-server/src/main/java/com/ifitbest/server/module/cm/CmMeasurements.java) · [手机档案服务源码](https://github.com/shinelincx/fitbest/blob/025f93f01f2da1bb66130bd5db2f77b8cb8038df/fitbest-server/src/main/java/com/ifitbest/server/module/user/UsersService.java)
