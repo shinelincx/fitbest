@@ -196,7 +196,7 @@ class DoorAccessPostgresTest {
             """, UUID.randomUUID(), user, testPhone(user));
         String token = admin(actor, org, "org_admin", null, testPhone(actor));
         String path = "/api/v1/admin/door-access/gyms/" + gym + "/members";
-        var response = call(HttpMethod.POST, path, token, Map.of("name", "会员姓名", "cardNo", "000042"));
+        var response = call(HttpMethod.POST, path, token, Map.of("name", "会员姓名", "cardNo", "000042", "contactPhone", "021-12345678"));
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         JsonNode profile = new ObjectMapper().readTree(response.getBody());
         assertThat(profile.path("card_no").asText()).isEqualTo("000042");
@@ -208,6 +208,7 @@ class DoorAccessPostgresTest {
         JsonNode associated = new ObjectMapper().readTree(linked.getBody());
         assertThat(associated.path("user_id").asText()).isEqualTo(user.toString());
         assertThat(associated.path("name").asText()).isEqualTo("会员姓名");
+        assertThat(associated.path("contact_phone").asText()).isEqualTo("021-12345678");
 
         var duplicate = call(HttpMethod.POST, path, token, Map.of("name", "另一会员", "cardNo", "000043", "phone", testPhone(user), "accountId", user));
         assertThat(duplicate.getStatusCode().value()).isEqualTo(409);
@@ -336,15 +337,27 @@ class DoorAccessPostgresTest {
             assertThat(call(HttpMethod.PUT, configPath, platform, Map.of(
                 "enabled", true, "deviceId", device, "daysAhead", 7, "cutoffMinutes", 15,
                 "earlyMinutes", 0, "weekly", List.of(Map.of("day", tomorrow.getDayOfWeek().getValue(),
-                    "start", "18:00", "end", "19:00", "capacity", 1)), "exceptions", List.of()))
+                    "start", "18:00", "end", "19:00", "capacity", 1),
+                    Map.of("day", tomorrow.getDayOfWeek().getValue(),"start","13:00","end","14:00","capacity",1),
+                    Map.of("day", tomorrow.getDayOfWeek().getValue(),"start","15:00","end","16:00","capacity",1)), "exceptions", List.of()))
                 .getStatusCode().value()).isEqualTo(200);
 
-            String first = reservationUser(org);
-            String second = reservationUser(org);
+            checkLastVisitAndLockedPrice(org, gym, start, platform);
+            UUID firstUser = UUID.randomUUID(), secondUser = UUID.randomUUID();
+            String first = reservationUser(org, firstUser);
+            String second = reservationUser(org, secondUser);
             String root = "/api/v1/me/store-reservations";
             var body = Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString());
-            var a = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, first, body));
-            var b = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, second, body));
+            assertThat(call(HttpMethod.POST, root, first, body).getStatusCode().value())
+                .as("verified phone and a door credential alone do not confer an admission entitlement").isEqualTo(409);
+            var firstOrder = new java.util.HashMap<String,Object>(body);
+            firstOrder.put("benefitId", visitCard(org,gym,firstUser));
+            firstOrder.put("quotedAmount", 1);
+            var secondOrder = new java.util.HashMap<String,Object>(body);
+            secondOrder.put("benefitId", visitCard(org,gym,secondUser));
+            secondOrder.put("quotedAmount", 1);
+            var a = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, first, firstOrder));
+            var b = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(HttpMethod.POST, root, second, secondOrder));
             assertThat(List.of(a.join().getStatusCode().value(), b.join().getStatusCode().value())).containsExactlyInAnyOrder(200, 409);
             boolean firstWon = a.join().getStatusCode().is2xxSuccessful();
             String winner = firstWon ? first : second;
@@ -353,11 +366,40 @@ class DoorAccessPostgresTest {
             String id = confirmed.path("id").asText();
             var duplicate = call(HttpMethod.POST, root, winner, body);
             assertThat(new ObjectMapper().readTree(duplicate.getBody()).path("id").asText()).isEqualTo(id);
+            UUID replacement = visitCard(org,gym,firstWon ? firstUser : secondUser);
+            String swap = root + "/" + id + "/change-card";
+            var wrongQuote = call(HttpMethod.POST, swap, winner, Map.of("benefitId", replacement, "quotedAmount", 2));
+            assertThat(wrongQuote.getStatusCode().value()).as("failed swap retains original hold").isEqualTo(409);
+            assertThat(db.queryForObject("SELECT held FROM membership_benefits WHERE id=?", Integer.class,
+                (firstWon ? firstOrder : secondOrder).get("benefitId"))).isOne();
+            var changed = call(HttpMethod.POST, swap, winner, Map.of("benefitId", replacement, "quotedAmount", 1));
+            assertThat(new ObjectMapper().readTree(changed.getBody()).path("benefit_id").asText()).isEqualTo(replacement.toString());
             assertThat(call(HttpMethod.POST, root + "/" + id + "/cancel", loser, null).getStatusCode().value()).isEqualTo(404);
             var cancelled = call(HttpMethod.POST, root + "/" + id + "/cancel", winner, null);
             assertThat(cancelled.getStatusCode().value()).isEqualTo(200);
             assertThat(new ObjectMapper().readTree(cancelled.getBody()).path("state").asText()).isEqualTo("cancelled");
-            assertThat(call(HttpMethod.POST, root, loser, body).getStatusCode().value()).isEqualTo(200);
+            var next = call(HttpMethod.POST, root, loser, firstWon ? secondOrder : firstOrder);
+            assertThat(next.getStatusCode().value()).isEqualTo(200);
+            UUID lateId = UUID.fromString(new ObjectMapper().readTree(next.getBody()).path("id").asText());
+            var lateStart = start.minusDays(5);
+            db.update("UPDATE store_reservations SET starts_at=?,opens_at=?,ends_at=? WHERE id=?",
+                lateStart,lateStart,lateStart.plusHours(1),lateId);
+            events.monitor();
+            String adminPath = "/api/v1/admin/store-reservations/" + lateId;
+            UUID staffId = UUID.randomUUID();
+            String staff = admin(staffId, org, "gym_admin", gym, testPhone(staffId));
+            assertThat(call(HttpMethod.POST, adminPath + "/billing-evidence", staff, Map.of("evidence","补传的当次入场凭据",
+                "occurredAt",lateStart.plusMinutes(3).toString())).getStatusCode().value()).isEqualTo(200);
+            assertThat(call(HttpMethod.POST, adminPath + "/billing-review", staff, Map.of("approved",true)).getStatusCode().value()).isEqualTo(403);
+            assertThat(call(HttpMethod.POST, adminPath + "/billing-review", platform, Map.of("approved",true)).getStatusCode().value()).isEqualTo(200);
+            assertThat(db.queryForObject("SELECT count(*) FROM membership_entries WHERE operation_id=?", Integer.class, lateId)).isZero();
+            String confirmation = root + "/" + lateId + "/billing-confirmation";
+            assertThat(call(HttpMethod.POST, confirmation, winner, Map.of("confirmed", true)).getStatusCode().value()).isEqualTo(404);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                var result = call(HttpMethod.POST, confirmation, loser, Map.of("confirmed", true));
+                assertThat(new ObjectMapper().readTree(result.getBody()).path("review_state").asText()).isEqualTo("settled");
+            }
+            assertThat(db.queryForObject("SELECT count(*) FROM membership_entries WHERE operation_id=?", Integer.class, lateId)).isOne();
         } finally {
             db.update("DELETE FROM door_access_application WHERE id=1");
             clearReservationFixture(org, gym);
@@ -406,7 +448,9 @@ class DoorAccessPostgresTest {
             assertThat(call(HttpMethod.POST, "/api/v1/admin/door-access/gyms/" + gym + "/members", platform,
                 Map.of("name", "预约会员", "cardNo", "000735", "phone", testPhone(user), "accountId", user)).getStatusCode().value()).isEqualTo(200);
             var root = "/api/v1/me/store-reservations";
-            String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(), "endsAt", start.plusHours(1).toString())));
+            UUID visit = visitCard(org,gym,user);
+            String id = receipt(call(HttpMethod.POST, root, token, Map.of("gymId", gym, "startsAt", start.toString(),
+                "endsAt", start.plusHours(1).toString(),"benefitId",visit,"quotedAmount",1)));
             FAKE.rows.set(List.of(Map.of("personNo", "OTHER-PERSON", "deviceSerial", doorSerial,
                 "dataType", 2, "operateType", 1, "sendStatus", 1)));
             step(user);
@@ -480,6 +524,9 @@ class DoorAccessPostgresTest {
             var bookings = new ObjectMapper().readTree(call(HttpMethod.GET, root, token, null).getBody());
             assertThat(bookings.path(0).path("state").asText()).isEqualTo("confirmed");
             assertThat(bookings.path(0).path("entered_at").isNull()).isFalse();
+            assertThat(bookings.path(0).path("billing_state").asText()).isEqualTo("settled");
+            events.monitor();
+            assertThat(call(HttpMethod.GET, "/api/v1/me/notifications", token, null).getBody()).containsOnlyOnce("预约入场扣费");
 
             db.update("UPDATE door_access_grants SET expires_at=now()-interval '1 second' WHERE reservation_id=?", UUID.fromString(id));
             FAKE.rows.set(List.of(Map.of("personNo", "PERSON-TEST", "deviceSerial", doorSerial,
@@ -524,7 +571,13 @@ class DoorAccessPostgresTest {
         db.update("DELETE FROM door_access_activity WHERE org_id=?", org);
         db.update("DELETE FROM audit_logs WHERE org_id=?", org);
         db.update("DELETE FROM door_access_grants WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_late_reviews WHERE booking_id IN (SELECT id FROM store_reservations WHERE gym_id=?)", gym);
         db.update("DELETE FROM store_reservations WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_entries WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_gym_prices WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_benefits WHERE card_id IN (SELECT id FROM membership_cards WHERE gym_id=?)", gym);
+        db.update("DELETE FROM membership_cards WHERE gym_id=?", gym);
+        db.update("DELETE FROM membership_products WHERE org_id=?", org);
         db.update("DELETE FROM store_reservation_rules WHERE gym_id=?", gym);
         db.update("DELETE FROM store_reservation_device_checks WHERE device_id IN (SELECT id FROM door_access_devices WHERE gym_id=?)", gym);
         db.update("DELETE FROM door_access_points WHERE device_id IN (SELECT id FROM door_access_devices WHERE gym_id=?)", gym);
@@ -545,8 +598,51 @@ class DoorAccessPostgresTest {
         db.update("DELETE FROM orgs WHERE id=?", org);
     }
 
-    private String reservationUser(UUID org) {
+    private void checkLastVisitAndLockedPrice(UUID org, UUID gym, java.time.OffsetDateTime evening, String platform) throws Exception {
         UUID user = UUID.randomUUID();
+        String token = reservationUser(org,user);
+        String root = "/api/v1/me/store-reservations";
+        UUID benefit = visitCard(org,gym,user);
+        var first = evening.minusHours(5);
+        var second = evening.minusHours(3);
+        var requests = List.of(first,second).stream().map(start -> java.util.concurrent.CompletableFuture.supplyAsync(() ->
+            call(HttpMethod.POST,root,token,Map.of("gymId",gym,"startsAt",start.toString(),"endsAt",start.plusHours(1).toString(),
+                "benefitId",benefit,"quotedAmount",1)))).toList();
+        var replies = requests.stream().map(java.util.concurrent.CompletableFuture::join).toList();
+        assertThat(replies).extracting(response -> response.getStatusCode().value()).containsExactlyInAnyOrder(200,409);
+        String confirmed = receipt(replies.stream().filter(response -> response.getStatusCode().is2xxSuccessful()).findFirst().orElseThrow());
+        assertThat(call(HttpMethod.POST,root+"/"+confirmed+"/cancel",token,null).getStatusCode().value()).isEqualTo(200);
+
+        db.update("UPDATE membership_benefits SET kind='stored',balance=50 WHERE id=?",benefit);
+        db.update("INSERT INTO membership_gym_prices(gym_id,price) VALUES(?,12.50)",gym);
+        var order = Map.of("gymId",gym,"startsAt",first.toString(),"endsAt",first.plusHours(1).toString(),"benefitId",benefit,"quotedAmount",12.50);
+        UUID id = UUID.fromString(receipt(call(HttpMethod.POST,root,token,order)));
+        db.update("UPDATE membership_gym_prices SET price=35 WHERE gym_id=?",gym);
+        var late = first.minusDays(5);
+        db.update("UPDATE store_reservations SET starts_at=?,opens_at=?,ends_at=? WHERE id=?",late,late,late.plusHours(1),id);
+        events.monitor();
+        String path = "/api/v1/admin/store-reservations/"+id;
+        assertThat(call(HttpMethod.POST,path+"/billing-evidence",platform,Map.of("evidence","门店核对的迟到事件","occurredAt",late.toString()))
+            .getStatusCode().value()).isEqualTo(200);
+        assertThat(call(HttpMethod.POST,path+"/billing-review",platform,Map.of("approved",true)).getStatusCode().value()).isEqualTo(200);
+        assertThat(call(HttpMethod.POST,root+"/"+id+"/billing-confirmation",token,Map.of("confirmed",true)).getBody()).contains("\"review_state\":\"settled\"");
+        assertThat(db.queryForObject("SELECT balance FROM membership_benefits WHERE id=?",java.math.BigDecimal.class,benefit)).isEqualByComparingTo("37.50");
+    }
+
+    private UUID visitCard(UUID org, UUID gym, UUID user) {
+        UUID product = UUID.randomUUID(), card = UUID.randomUUID(), benefit = UUID.randomUUID();
+        db.update("INSERT INTO door_member_profiles(id,name,org_id,gym_id,user_id) VALUES(?,'试点会员',?,?,?) ON CONFLICT(org_id,user_id) DO NOTHING",
+            UUID.randomUUID(),org,gym,user);
+        db.update("INSERT INTO membership_products(id,org_id,name,price,gym_ids,benefits) VALUES(?,?,'一次入场',20,ARRAY[?]::uuid[],'[{\"kind\":\"visit\",\"amount\":1}]')",product,org,gym);
+        db.update("""
+            INSERT INTO membership_cards(id,product_id,org_id,gym_id,member_id,name,gym_ids,starts_on)
+            SELECT ?,?,?,?,id,'一次入场',ARRAY[?]::uuid[],current_date-1 FROM door_member_profiles WHERE org_id=? AND user_id=?
+            """,card,product,org,gym,gym,org,user);
+        db.update("INSERT INTO membership_benefits(id,card_id,kind,balance) VALUES(?,?,'visit',1)",benefit,card);
+        return benefit;
+    }
+
+    private String reservationUser(UUID org, UUID user) {
         UUID credential = UUID.randomUUID();
         db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'预约账号',now())", user);
         db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())",

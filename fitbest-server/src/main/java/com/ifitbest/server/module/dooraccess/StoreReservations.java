@@ -6,6 +6,7 @@ import static com.ifitbest.server.common.error.BizException.forbidden;
 import static com.ifitbest.server.common.error.BizException.notFound;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -40,11 +41,17 @@ class StoreReservations {
         b.id,b.gym_id,b.starts_at,b.ends_at,b.opens_at,b.timezone,b.cutoff_minutes,b.entered_at,
         CASE WHEN b.state='confirmed' AND b.ends_at<=now() THEN 'finished' ELSE b.state END AS state,
         b.cancel_reason,s.name AS gym_name,d.name AS entrance_name,g.state AS door_state,
-        g.face_state,g.card_state,g.failure,b.notified_at
+        g.face_state,g.card_state,g.failure,b.notified_at,h.benefit_id,h.amount AS booked_amount,
+        h.state AS billing_state,mc.name AS membership_name,mb.kind AS benefit_kind,lr.state AS review_state,
+        lr.occurred_at AS evidence_time
         """;
     private static final String BOOKING_FROM = """
         FROM store_reservations b JOIN gyms s ON s.id=b.gym_id JOIN door_access_devices d ON d.id=b.device_id
         JOIN door_access_grants g ON g.reservation_id=b.id
+        LEFT JOIN membership_reservations h ON h.booking_id=b.id
+        LEFT JOIN membership_cards mc ON mc.id=h.card_id
+        LEFT JOIN membership_benefits mb ON mb.id=h.benefit_id
+        LEFT JOIN membership_late_reviews lr ON lr.booking_id=b.id
         """;
     private static final String BOOKING = "SELECT " + BOOKING_FIELDS + BOOKING_FROM;
     private static final String ADMIN_BOOKING = """
@@ -59,8 +66,11 @@ class StoreReservations {
     private final DoorAccessService access;
     private final DoorAccessCloud cloud;
     private final StoreReservationEvents events;
+    private final ReservationBilling billing;
 
-    StoreReservations(JdbcTemplate db, ObjectMapper json, DoorAccessService access, DoorAccessCloud cloud, StoreReservationEvents events) {
+    StoreReservations(JdbcTemplate db, ObjectMapper json, DoorAccessService access, DoorAccessCloud cloud, StoreReservationEvents events,
+                      ReservationBilling billing) {
+        this.billing = billing;
         this.access = access;
         this.cloud = cloud;
         this.events = events;
@@ -128,9 +138,9 @@ class StoreReservations {
     }
 
 
-    record Selection(UUID gymId, OffsetDateTime startsAt, OffsetDateTime endsAt) {}
+    record Selection(UUID gymId, OffsetDateTime startsAt, OffsetDateTime endsAt, UUID benefitId, BigDecimal quotedAmount) {}
     record Slot(OffsetDateTime startsAt, OffsetDateTime endsAt, OffsetDateTime opensAt,
-                OffsetDateTime cutoffAt, int remaining, boolean bookable) {}
+                OffsetDateTime cutoffAt, int remaining, boolean bookable, List<ReservationBilling.Option> cards, String cardIssue) {}
     record SlotRange(OffsetDateTime start, OffsetDateTime end, int capacity) {}
     record Availability(String eligibility, List<Slot> slots) {}
 
@@ -168,16 +178,57 @@ class StoreReservations {
             """, (rs, row) -> new SlotRange(rs.getObject(1, OffsetDateTime.class),
                 rs.getObject(2, OffsetDateTime.class), rs.getInt(3)), gymId, now);
         String eligibility = eligibility(user, gym.orgId());
+        var options = billing.options(user, gymId, null);
+        String unavailable = options.isEmpty() ? billing.missingEntitlement(user,gymId) : null;
         return new Availability(eligibility, slots.stream().filter(slot -> slot.start().isAfter(now)).map(slot -> {
             int remaining = remaining(slot, occupied);
             var deadline = slot.start().minusMinutes(rule.cutoffMinutes());
+            var cards = ReservationBilling.covering(options, slot.start(), slot.end(), gym.timezone());
             return new Slot(slot.start(), slot.end(), slot.start().minusMinutes(rule.earlyMinutes()), deadline,
-                remaining, remaining > 0 && now.isBefore(deadline) && "ready".equals(eligibility));
+                remaining, remaining > 0 && now.isBefore(deadline) && "ready".equals(eligibility) && !cards.isEmpty(), cards,
+                cards.isEmpty() ? (unavailable != null ? unavailable : ReservationBilling.shortfall(options,slot.start(),slot.end(),gym.timezone())) : null);
         }).toList());
     }
 
     List<Map<String, Object>> mine(UUID user) {
         return db.queryForList(BOOKING + " WHERE b.user_id=? ORDER BY b.starts_at DESC LIMIT 100", user);
+    }
+
+    record CardSelection(UUID benefitId, BigDecimal quotedAmount) {}
+
+    private Map<String,Object> changeableBooking(UUID user, UUID id) {
+        var row = access.first("""
+            SELECT b.*,h.benefit_id,h.amount,h.state AS billing_state FROM store_reservations b
+            LEFT JOIN membership_reservations h ON h.booking_id=b.id WHERE b.id=? AND b.user_id=? FOR UPDATE OF b
+            """,id,user);
+        if (row==null) throw notFound("预约不存在");
+        if (!"confirmed".equals(row.get("state")) || !"held".equals(row.get("billing_state"))
+            || !time(row,"opens_at").isAfter(OffsetDateTime.now())) throw conflict("仅可在入场窗口开启前更换已预占的会员卡");
+        return row;
+    }
+
+    @Transactional
+    public List<ReservationBilling.Option> replacementCards(UUID user, UUID id) {
+        var row = changeableBooking(user,id);
+        return ReservationBilling.covering(billing.options(user,(UUID)row.get("gym_id"),null), time(row,"starts_at"),
+            time(row,"ends_at"), (String)row.get("timezone")).stream()
+            .filter(option -> !option.benefitId().equals(row.get("benefit_id"))).toList();
+    }
+
+    @Transactional
+    public Map<String,Object> changeCard(UUID user, UUID id, CardSelection selection) {
+        lockUser(user);
+        var row = changeableBooking(user,id);
+        if (row.get("benefit_id").equals(selection.benefitId())) {
+            if (selection.quotedAmount()==null || selection.quotedAmount().compareTo((BigDecimal)row.get("amount"))!=0)
+                throw conflict("入场报价已更新，请重新确认");
+            return booking(id);
+        }
+        billing.release(id,false);
+        db.update("DELETE FROM membership_reservations WHERE booking_id=? AND state='released'",id);
+        billing.hold(id,user,(UUID)row.get("gym_id"),time(row,"starts_at"),time(row,"ends_at"),(String)row.get("timezone"),
+            selection.benefitId(),selection.quotedAmount());
+        return booking(id);
     }
 
     @Transactional
@@ -221,6 +272,7 @@ class StoreReservations {
             """, id, user, gym.id(), rule.deviceId(), start, slot.end(), start.minusMinutes(rule.earlyMinutes()),
             gym.timezone(), rule.cutoffMinutes());
         access.attachReservationCredentials(gym.orgId(), user, credentials);
+        billing.hold(id,user,gym.id(),slot.start(),slot.end(),gym.timezone(),selection.benefitId(),selection.quotedAmount());
         db.update("""
             INSERT INTO door_access_grants(id,user_id,gym_id,device_id,reservation_id,allowed,expires_at,face_state,card_state)
             VALUES (?,?,?,?,?,true,?,?,?)
@@ -243,6 +295,7 @@ class StoreReservations {
             db.update("UPDATE store_reservations SET state='cancel_pending',cancellation_requested_at=now() WHERE id=?", id);
         } else {
             db.update("UPDATE store_reservations SET state='cancelled',cancelled_at=now(),cancel_reason='用户取消' WHERE id=?", id);
+            billing.release(id, false);
         }
         revoke(id);
         return booking(id);
@@ -253,7 +306,7 @@ class StoreReservations {
             + " WHERE reservation_id=? AND (allowed OR state NOT IN ('revoking','revoked'))", id);
     }
 
-    private Map<String, Object> booking(UUID id) {
+    Map<String, Object> booking(UUID id) {
         return access.first(BOOKING + " WHERE b.id=?", id);
     }
 
@@ -459,7 +512,7 @@ class StoreReservations {
         return booking(id);
     }
 
-    private Map<String, Object> adminBooking(AdminPayload actor, UUID id) {
+    Map<String, Object> adminBooking(AdminPayload actor, UUID id) {
         var row = access.first("SELECT * FROM store_reservations WHERE id=? FOR UPDATE", id);
         if (row == null) throw notFound("预约不存在");
         scopedGym(actor, (UUID) row.get("gym_id"), false, false);
@@ -488,10 +541,11 @@ class StoreReservations {
         access.record(actor, gym.orgId(), gym.id(), "reservation.retry", id, Map.of());
     }
 
-    private boolean finishCancellation(Map<String, Object> row, String reason) {
+    boolean finishCancellation(Map<String, Object> row, String reason) {
         UUID id = (UUID) row.get("id");
         if ("cancelled".equals(row.get("state"))) return false;
         db.update("UPDATE store_reservations SET state='cancelled',cancelled_at=now(),cancel_reason=? WHERE id=?", reason, id);
+        billing.release(id, false);
         revoke(id);
         notifyUser(db, (UUID) row.get("user_id"), id, "预约已取消", reason);
         return true;
@@ -504,12 +558,28 @@ class StoreReservations {
             """, UUID.randomUUID(), user, title, body, "/profile/store-reservations?reservation=" + id);
     }
 
+    @Transactional
+    public Map<String,Object> noEntry(AdminPayload actor, UUID id, String reason) {
+        reason = requiredReason(reason);
+        var row = adminBooking(actor,id);
+        if ("cancelled".equals(row.get("state"))) return booking(id);
+        if (row.get("entered_at")!=null || time(row,"ends_at").isAfter(OffsetDateTime.now())
+            || access.first("SELECT booking_id FROM membership_late_reviews WHERE booking_id=?",id)!=null)
+            throw conflict("仅可确认已结束、尚无入场或补扣凭据的预约");
+        if (events.markEntered(row)) return booking(id);
+        finishCancellation(row,reason);
+        db.update("UPDATE membership_reservations SET state='released' WHERE booking_id=? AND state='unverified'",id);
+        var gym = gym((UUID)row.get("gym_id"),false);
+        access.record(actor,gym.orgId(),gym.id(),"reservation.no_entry",id,Map.of("reason",reason));
+        return booking(id);
+    }
+
     private static String requiredReason(String value) {
         if (value == null || value.isBlank() || value.length() > 240) throw badRequest("请填写不超过 240 字的理由或验收记录");
         return value.strip();
     }
 
-    private Gym scopedGym(AdminPayload actor, UUID id, boolean write, boolean lock) {
+    Gym scopedGym(AdminPayload actor, UUID id, boolean write, boolean lock) {
         if (!List.of("super", "org_admin", "gym_admin").contains(actor.role())
             || (write && "gym_admin".equals(actor.role()))) throw forbidden("无权管理预约规则");
         var gym = gym(id, lock);

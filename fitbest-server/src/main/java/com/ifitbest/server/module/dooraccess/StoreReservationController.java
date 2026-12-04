@@ -17,8 +17,26 @@ import org.springframework.web.bind.annotation.*;
 class StoreReservationController {
     private final StoreReservations reservations;
 
-    StoreReservationController(StoreReservations reservations) {
+    private final ReservationBillingReviews billingReviews;
+
+    StoreReservationController(StoreReservations reservations, ReservationBillingReviews billingReviews) {
+        this.billingReviews = billingReviews;
         this.reservations = reservations;
+    }
+
+    @GetMapping("/gyms/{gym}/billing-reviews")
+    List<Map<String,Object>> billingQueue(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym) {
+        return billingReviews.queue(actor,gym);
+    }
+
+    @PostMapping("/{id}/billing-evidence")
+    Map<String,Object> evidence(@CurrentAdmin AdminPayload actor, @PathVariable UUID id, @RequestBody ReservationBillingReviews.Evidence input) {
+        return billingReviews.submit(actor,id,input);
+    }
+
+    @PostMapping("/{id}/billing-review")
+    Map<String,Object> review(@CurrentAdmin AdminPayload actor, @PathVariable UUID id, @RequestBody ReservationBillingReviews.Review input) {
+        return billingReviews.review(actor,id,input);
     }
 
     @GetMapping("/gyms/{gym}")
@@ -81,6 +99,14 @@ class StoreReservationController {
     void retry(@CurrentAdmin AdminPayload actor, @PathVariable UUID id) {
         reservations.retry(actor, id);
     }
+
+    @PostMapping("/{id}/no-entry")
+    Map<String,Object> noEntry(@CurrentAdmin AdminPayload actor, @PathVariable UUID id,
+                               @RequestBody StoreReservations.Cancellation input) {
+        var result = reservations.noEntry(actor,id,input.reason());
+        if (result.get("entered_at")!=null) throw com.ifitbest.server.common.error.BizException.conflict("已查到当次入场记录，请核对入场凭据");
+        return result;
+    }
 }
 
 
@@ -90,8 +116,26 @@ class StoreReservationController {
 class StoreReservationUserController {
     private final StoreReservations reservations;
 
-    StoreReservationUserController(StoreReservations reservations) {
+    private final ReservationBillingReviews billingReviews;
+
+    StoreReservationUserController(StoreReservations reservations, ReservationBillingReviews billingReviews) {
+        this.billingReviews = billingReviews;
         this.reservations = reservations;
+    }
+
+    @GetMapping("/{id}/cards")
+    List<ReservationBilling.Option> cards(@CurrentUser UUID user, @PathVariable UUID id) {
+        return reservations.replacementCards(user,id);
+    }
+
+    @PostMapping("/{id}/change-card")
+    Map<String,Object> changeCard(@CurrentUser UUID user, @PathVariable UUID id, @RequestBody StoreReservations.CardSelection input) {
+        return reservations.changeCard(user,id,input);
+    }
+
+    @PostMapping("/{id}/billing-confirmation")
+    Map<String,Object> confirmBilling(@CurrentUser UUID user, @PathVariable UUID id, @RequestBody ReservationBillingReviews.Confirmation input) {
+        return billingReviews.confirm(user,id,input);
     }
 
     @GetMapping("/gyms")

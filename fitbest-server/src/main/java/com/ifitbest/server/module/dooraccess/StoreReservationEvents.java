@@ -21,9 +21,11 @@ class StoreReservationEvents {
     private final DoorAccessService access;
     private final DoorAccessCloud cloud;
     private final TransactionTemplate transactions;
+    private final ReservationBilling billing;
 
     StoreReservationEvents(JdbcTemplate db, DoorAccessService access, DoorAccessCloud cloud,
-                           TransactionTemplate transactions) {
+                           TransactionTemplate transactions, ReservationBilling billing) {
+        this.billing = billing;
         this.db = db;
         this.access = access;
         this.cloud = cloud;
@@ -77,6 +79,7 @@ class StoreReservationEvents {
                         UPDATE store_reservations SET entered_at=?,entry_reference=?,state='confirmed'
                         WHERE id=? AND state<>'cancelled' AND entered_at IS NULL
                         """, time, reference, id);
+                    billing.settle(id, time, false);
                     if ("cancel_pending".equals(booking.get("state")) && ends.isAfter(now)) {
                         db.update("UPDATE door_access_grants g SET allowed=true,state='queued'," + DoorAccessService.RESET
                             + " WHERE reservation_id=? AND NOT allowed AND EXISTS (SELECT 1 FROM users WHERE id=g.user_id AND status='active')"
@@ -96,6 +99,7 @@ class StoreReservationEvents {
     @Scheduled(fixedDelayString = "${FITBEST_RESERVATION_MONITOR_MS:15000}",
                initialDelayString = "${FITBEST_RESERVATION_MONITOR_MS:15000}")
     void monitor() {
+        transactions.executeWithoutResult(tx -> billing.expireUnverified());
         transactions.executeWithoutResult(tx -> {
             var row = access.first("""
                 SELECT b.id,b.user_id,s.name,b.starts_at,b.timezone,n.available_method
