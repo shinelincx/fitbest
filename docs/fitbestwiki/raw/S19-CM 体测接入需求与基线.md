@@ -47,3 +47,8 @@
 ## 2026-12-04 · 手机扫码导入后端验收
 
 - 隔离 PostgreSQL 16 与 Redis 7 完成 27 项 CM、设备扫码和 Flyway 专项测试。V36 升级至 V37 保留既有回传来源、旧记录和删除占位。覆盖手机 Token、码签名、资料冲突、仅称重、跨账号竞争、同账号重试和后台查询。相同代码的 `mvn -B -q verify` 复跑共 132 项通过、7 项跳过。秤端与 App 真机链路待联调。 [[wiki/主题/API与账户#手机扫码导入实施与验收]]
+
+## 2026-12-04 · 手机扫码导入生产结果
+
+- 主线提交 `f5f034ad3dd597b4b49261abd2ce5ac138505f4f` 的首轮构建和测试、镜像发布及生产部署成功。服务端与浏览器客户端集成 137 项通过、3 项按环境条件跳过。太平洋时间 01:35:44 确认目标镜像，01:35:47 部署任务结束。 [发布流水线](https://github.com/shinelincx/fitbest/actions/runs/47303470001) · [部署任务](https://github.com/shinelincx/fitbest/actions/runs/47303470001/job/144948785433)
+- 01:36:22 公网健康为 `UP`。OpenAPI 包含导入、设备公钥管理、来源筛选值 `DEVICE_UPLOAD` 和 `MOBILE_QR_IMPORT`。匿名导入返回 401 与 `LOGIN_REQUIRED`，响应含 `no-store`。匿名后台查询返回 401。01:36:35 只读任务确认服务镜像版本、V37 成功与校验值 `901856573`，并验证报告来源、公钥字段及相关约束。 [生产 OpenAPI](https://cloud.thinkfiter.com/v3/api-docs) · [只读核对任务](https://github.com/shinelincx/fitbest/actions/runs/47308080068/job/144956103844)
