@@ -3,6 +3,7 @@ package com.ifitbest.server.infra.persistence;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -41,7 +42,19 @@ public class User {
     @Column(name = "weight_kg", precision = 5, scale = 1)
     private BigDecimal weightKg;
 
-    private java.time.OffsetDateTime weightEnteredAt;
+    private OffsetDateTime heightEnteredAt;
+
+    private OffsetDateTime weightEnteredAt;
+
+    @Column(columnDefinition = "numeric")
+    private BigDecimal fatPercentage;
+
+    private OffsetDateTime fatEnteredAt;
+
+    @Column(columnDefinition = "numeric")
+    private BigDecimal muscleKg;
+
+    private OffsetDateTime muscleEnteredAt;
 
     private String fitnessSetup = "pending";
 

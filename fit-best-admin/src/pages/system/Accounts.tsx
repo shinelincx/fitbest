@@ -188,8 +188,8 @@ export default function Accounts() {
             </Space>
           )}
           {platform && selectedRole && selectedRole !== 'super' && (
-            <><Form.Item label="会员身体摘要" name="bodySummaryViewer" valuePropName="checked"
-              extra="允许跨门店查看会员当前身高、体重、体脂率和肌肉量。"><Switch /></Form.Item>
+            <><Form.Item label="身体与健身资料" name="bodySummaryViewer" valuePropName="checked"
+              extra="允许在账号管理中跨门店查看身体指标和健身习惯。"><Switch /></Form.Item>
             <Form.Item label="意见反馈菜单" name="feedbackManager" valuePropName="checked"
               extra="可查看和处理三个应用的反馈，包括访客反馈和附件。">
               <Switch />

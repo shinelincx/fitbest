@@ -90,7 +90,10 @@ record CmProfilePatch(
             user.setBirthDate(birthDate);
             user.setBirthYear(birthDate.getYear());
         }
-        if (addHeight) user.setHeightCm(heightCm);
+        if (addHeight) {
+            user.setHeightCm(heightCm);
+            user.setHeightEnteredAt(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
+        }
         if (addGender || addBirthday || addHeight) user.setUpdatedAt(Times.nowUtc());
     }
 }

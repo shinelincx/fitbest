@@ -65,8 +65,8 @@ export default function App() {
             <Route path="/pins" element={<Pins />} />
             <Route path="/records" element={<Records />} />
             <Route path="/profile" element={<Profile />} />
-            <Route path="/profile/fitness-setup" element={<AccountPage cloudOnly><FitnessProfile onboarding /></AccountPage>} />
-            <Route path="/profile/fitness" element={<AccountPage cloudOnly><FitnessProfile /></AccountPage>} />
+            <Route path="/profile/fitness-setup" element={<AccountPage cloudOnly><FitnessProfile /></AccountPage>} />
+            <Route path="/profile/fitness" element={<Navigate to="/profile/edit" replace />} />
             <Route path="/profile/edit" element={<AccountPage><EditProfile /></AccountPage>} />
             <Route path={CM_REPORT_IMPORT_PATH} element={<BodyReportImport />} />
             <Route path="/profile/body-measurements/:id?" element={<AccountPage><BodyMeasurements /></AccountPage>} />

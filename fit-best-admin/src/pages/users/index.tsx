@@ -1,16 +1,35 @@
 import { useEffect, useState } from 'react'
-import { Alert, Avatar, Button, Empty, Input, Pagination, Select, Space, Spin, Table, Tag, Typography, message } from 'antd'
+import { Alert, Avatar, Button, Empty, Input, Pagination, Select, Space, Spin, Table, Tabs, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { DownloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 import { adminApi, type AdminUserRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 import { identityLabel } from './identityLabel'
+import { useAdminStore } from '@/store/admin'
+import { canViewBodyAndFitness } from '@/utils/adminPermissions'
+import BodyAndFitness from './BodyAndFitness'
 import { brandOptions, readBrandFilter, type BrandFilter } from '@/utils/brand'
 
 const { Text } = Typography
 
 export default function Users() {
+  const allowed = useAdminStore(s => canViewBodyAndFitness(s.admin))
+  const [params, setParams] = useSearchParams()
+  if (!allowed) return <AccountList />
+  const view = params.get('view') === 'body-and-fitness' ? 'body-and-fitness' : 'accounts'
+  return <Tabs activeKey={view} destroyOnHidden items={[
+    { key: 'accounts', label: '账号列表', children: <AccountList /> },
+    { key: 'body-and-fitness', label: '身体与健身资料', children: <BodyAndFitness /> },
+  ]} onChange={key => {
+    const next = new URLSearchParams(params)
+    if (key === 'accounts') next.delete('view')
+    else next.set('view', key)
+    setParams(next)
+  }} />
+}
+
+function AccountList() {
   const [params, setParams] = useSearchParams()
   const appliedBrand = readBrandFilter(params.get('brand'))
   const app = appliedBrand === 'all' ? undefined : appliedBrand

@@ -142,7 +142,7 @@ public class SystemAdminService {
             throw BizException.forbidden("仅平台管理员可以授予意见反馈菜单权限");
         }
         boolean bodySummaryViewer = input.bodySummaryViewer() == null ? target.isBodySummaryViewer() : input.bodySummaryViewer();
-        if (bodySummaryViewer && !platform(actor)) throw BizException.forbidden("仅平台管理员可以授予跨店身体摘要查看权限");
+        if (bodySummaryViewer && !platform(actor)) throw BizException.forbidden("仅平台管理员可以授予跨店身体与健身资料查看权限");
         requireActiveOrg(orgId);
         UUID gymId = input.gymId();
         if (ORG_ROLES.contains(input.role())) {

@@ -1,5 +1,7 @@
 package com.ifitbest.server.module.user;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -163,12 +165,16 @@ public class UsersService {
             user.getBirthDate().getYear(), user.getBirthYear())) {
             user.setBirthDate(null);
         }
-        if (heightCm != null || clear.contains(MeController.ProfileField.heightCm)) {
+        var savedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        if ((heightCm != null || clear.contains(MeController.ProfileField.heightCm))
+            && (user.getHeightEnteredAt() == null || !savedAt.isBefore(user.getHeightEnteredAt()))) {
             user.setHeightCm(clear.contains(MeController.ProfileField.heightCm) ? null : heightCm);
+            user.setHeightEnteredAt(savedAt);
         }
-        if (weightKg != null || clear.contains(MeController.ProfileField.weightKg)) {
+        if ((weightKg != null || clear.contains(MeController.ProfileField.weightKg))
+            && (user.getWeightEnteredAt() == null || !savedAt.isBefore(user.getWeightEnteredAt()))) {
             user.setWeightKg(clear.contains(MeController.ProfileField.weightKg) ? null : weightKg);
-            user.setWeightEnteredAt(user.getWeightKg() == null ? null : java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
+            user.setWeightEnteredAt(savedAt);
         }
         user.setUpdatedAt(Times.nowUtc());
         users.save(user);

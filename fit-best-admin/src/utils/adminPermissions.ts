@@ -15,7 +15,7 @@ export const canManageAccounts = (admin: AdminInfo | null) => isPlatform(admin) 
 export const canEditWebsite = (admin: AdminInfo | null) => isPlatform(admin) || admin?.siteEditor === true
 export const canPublishWebsite = (admin: AdminInfo | null) => isPlatform(admin) || admin?.sitePublisher === true
 export const canAccessWebsite = (admin: AdminInfo | null) => canEditWebsite(admin) || canPublishWebsite(admin)
-export const canViewBodySummary = (admin: AdminInfo | null) => isPlatform(admin) || admin?.bodySummaryViewer === true
+export const canViewBodyAndFitness = (admin: AdminInfo | null) => isPlatform(admin) || admin?.bodySummaryViewer === true
 export const canAccessFeedback = (admin: AdminInfo | null) => isPlatform(admin) || admin?.feedbackManager === true
 export const canManageDoorAccess = (admin: AdminInfo | null) =>
   admin !== null && ['super', 'org_admin', 'gym_admin'].includes(admin.role)

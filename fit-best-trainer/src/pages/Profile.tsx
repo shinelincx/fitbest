@@ -18,7 +18,6 @@ import {
   Target,
   Trophy,
 } from 'lucide-react'
-import { CurrentBodySummary } from './profile/FitnessProfile'
 import Avatar from '../components/Avatar'
 import WeeklyShareSheet from '../components/WeeklyShareSheet'
 import { useAuth } from '../context/AuthContext'
@@ -119,7 +118,7 @@ export default function Profile() {
                 to="/profile/edit"
                 className="shrink-0 rounded-full border border-border px-3 py-1.5 text-[13px] text-text-sub hd:lg:px-4 hd:lg:py-2 hd:lg:text-sm"
               >
-                {t('编辑')}
+                {t('编辑资料')}
               </Link>
               </div>
               <ProfileShortcuts />
@@ -145,8 +144,6 @@ export default function Profile() {
               </Link>
             </>
           )}
-
-          {user && isCloudAccount() && !sessionExpired && <CurrentBodySummary key={user.id} userId={user.id} />}
 
           {/* 本周目标 */}
           {user && (

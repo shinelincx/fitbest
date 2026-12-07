@@ -1,5 +1,5 @@
 import type { AdminInfo } from '@/api/admin'
-import { canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, canViewBodySummary, isPlatform } from '@/utils/adminPermissions'
+import { canAccessFeedback, canAccessWebsite, canManageAccounts, canManageDoorAccess, isPlatform } from '@/utils/adminPermissions'
 import type { Catalog } from '@/pages/assets/data'
 
 type Access = (admin: AdminInfo | null) => boolean
@@ -19,7 +19,7 @@ export const navigation: { key: string; label: string; pages: MenuPage[] }[] = [
   { key: 'workspace', label: '工作台', pages: [page('/dashboard', '运营概览')] },
   { key: 'members', label: '用户管理', pages: [
     page('/users', '账号管理'), door('/door-members', '会员档案'),
-    page('/member-body-summaries', '会员身体摘要', canViewBodySummary), platform('/body-measurements', '体测记录'),
+    platform('/body-measurements', '体测记录'),
   ] },
   { key: 'membership', label: '会员卡管理', pages: [
     door('/membership', '会员卡台账'), door('/membership/products', '会员卡产品'),

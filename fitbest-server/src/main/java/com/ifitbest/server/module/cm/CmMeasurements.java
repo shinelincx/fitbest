@@ -203,12 +203,13 @@ public class CmMeasurements {
             if (!existing.get(0)) throw BizException.conflict("infoId 已用于不同测量数据");
             return;
         }
-        var owner = db.query("""
-            SELECT m.user_id FROM cm_members m JOIN users u ON u.id = m.user_id
-            WHERE m.device_sn = ? AND m.cm_uid = ? AND m.active AND u.status = 'active'
+        User user = db.query("""
+            SELECT user_id FROM cm_members WHERE device_sn = ? AND cm_uid = ? AND active
             """, (row, i) -> row.getObject(1, UUID.class), serialNo, measured.uid()).stream().findFirst()
+            .flatMap(users::findForUpdate).filter(account -> "active".equals(account.getStatus()))
             .orElseThrow(() -> BizException.notFound("设备成员未绑定或已停用"));
-        insert(serialNo, owner, measured, Source.DEVICE_UPLOAD, null);
+        insert(serialNo, user.getId(), measured, Source.DEVICE_UPLOAD, null);
+        measured.applyTo(user);
     }
 
     UUID insert(String serialNo, UUID owner, CmBodyData measured, Source source, String fingerprint) {

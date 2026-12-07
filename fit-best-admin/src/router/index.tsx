@@ -16,7 +16,6 @@ const UserDetail = lazy(() => import('@/pages/users/Detail'))
 const Sessions = lazy(() => import('@/pages/sessions'))
 const TrainingRecords = lazy(() => import('@/pages/training-records'))
 const BodyMeasurements = lazy(() => import('@/pages/body-measurements'))
-const BodySummaries = lazy(() => import('@/pages/body-measurements/BodySummaries'))
 const DeviceSessions = lazy(() => import('@/pages/device-sessions'))
 const Machines = lazy(() => import('@/pages/machines'))
 const MachineModels = lazy(() => import('@/pages/machines/Models'))
@@ -105,7 +104,7 @@ export const router = createBrowserRouter(
           screen('sessions', <Sessions />),
           screen('training-records', <TrainingRecords />),
           screen('body-measurements', <BodyMeasurements />),
-          screen('member-body-summaries', <BodySummaries />),
+          { path: 'member-body-summaries', element: <Navigate to="/users?view=body-and-fitness" replace /> },
           screen('device-sessions', <DeviceSessions />),
           screen('machines', <Machines />),
           screen('equipment-assets', <EquipmentAssets key="ledger" />),

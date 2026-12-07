@@ -3,11 +3,13 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { Camera, Check, ChevronRight } from 'lucide-react'
 import Avatar from '../../components/Avatar'
+import { BodyComposition, SportPreferences } from '../../components/FitnessFields'
 import PageHeader from '../../components/PageHeader'
 import { useToast } from '../../components/Toast'
 import { useAuth } from '../../context/AuthContext'
 import { isCloudAccount, type Account, type ProfilePatch } from '../../utils/auth'
 import { fileToAvatar } from '../../utils/image'
+import { bodyNumbers, habitNumbers, profileNumbers } from '../../utils/profileNumbers'
 
 const inputClass =
   'mt-1.5 min-h-11 w-full rounded-md border border-border bg-surface px-4 py-3 text-base outline-none placeholder:text-text-sub/70 focus:border-text'
@@ -163,10 +165,9 @@ const genderOptions = [
   { value: 'other', label: '保密' },
 ] as const
 
-const bodyFields = [
-  { id: 'heightCm', label: '身高（cm）', min: 50, max: 250, integer: false, example: 175.5 },
-  { id: 'weightKg', label: '体重（kg）', min: 20, max: 300, integer: false, example: 68.5 },
-] as const
+function numberDraft(user: Account) {
+  return Object.fromEntries(profileNumbers.map(({ id }) => [id, String(user[id] ?? '')]))
+}
 
 const goalFields = [
   { id: 'goalSessions', label: '训练次数', max: 100 },
@@ -183,16 +184,15 @@ function EditDetails({ user: initial }: { user: Account }) {
   const [nickname, setNickname] = useState(user.nickname)
   const [gender, setGender] = useState<NonNullable<Account['gender']> | ''>(user.gender ?? '')
   const [birthDate, setBirthDate] = useState(user.birthDate ?? '')
-  const [body, setBody] = useState({
-    heightCm: String(user.heightCm ?? ''),
-    weightKg: String(user.weightKg ?? ''),
-  })
+  const [numbers, setNumbers] = useState(() => numberDraft(user))
+  const [preferences, setPreferences] = useState(user.sportPreferences ?? [])
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<FieldError | null>(null)
   const today = new Intl.DateTimeFormat('sv-SE').format(new Date())
-  const dirty = nickname !== user.nickname || avatar !== (user.avatar ?? '') || gender !== (user.gender ?? '')
-    || birthDate !== (user.birthDate ?? '') || bodyFields.some(({ id }) => body[id] !== String(user[id] ?? ''))
+  const preferencesChanged = JSON.stringify(preferences) !== JSON.stringify(user.sportPreferences ?? [])
+  const dirty = preferencesChanged || nickname !== user.nickname || avatar !== (user.avatar ?? '') || gender !== (user.gender ?? '')
+    || birthDate !== (user.birthDate ?? '') || profileNumbers.some(({ id }) => numbers[id] !== String(user[id] ?? ''))
 
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const picker = event.currentTarget
@@ -235,20 +235,21 @@ function EditDetails({ user: initial }: { user: Account }) {
         return setError({ field: 'birthDate', message: t('请填写有效的出生日期') })
       } else patch.birthDate = birthDate
     }
-    for (const { id, label, min, max, integer } of bodyFields) {
-      const raw = body[id].trim().normalize('NFKC').replace(',', '.')
+    if (preferencesChanged) patch.sportPreferences = preferences
+    for (const { id, label, min, max, step } of profileNumbers) {
+      const raw = numbers[id].trim().normalize('NFKC').replace(',', '.')
       if (raw === String(user[id] ?? '')) continue
       if (!raw) {
         clear.push(id)
         continue
       }
       const value = Number(raw)
-      const exact = integer ? Number.isInteger(value) : Number(value.toFixed(1)) === value
+      const exact = step === 1 ? Number.isInteger(value) : Number(value.toFixed(1)) === value
       if (!/^\d+(?:\.\d+)?$/.test(raw) || value < min || value > max || !exact) {
-        return setError({ field: id, message: t(integer ? '{{label}}需填写 {{min}}–{{max}} 范围内的整数'
+        return setError({ field: id, message: t(step === 1 ? '{{label}}需填写 {{min}}–{{max}} 范围内的整数'
           : '{{label}}需填写 {{min}}–{{max}} 范围内的数值，最多一位小数', { label: t(label), min, max }) })
       }
-      patch[id] = value
+      if (value !== user[id]) patch[id] = value
     }
     setError(null)
     setBusy(true)
@@ -259,13 +260,24 @@ function EditDetails({ user: initial }: { user: Account }) {
       setAvatar(saved.avatar ?? '')
       setGender(saved.gender ?? '')
       setBirthDate(saved.birthDate ?? '')
-      setBody({ heightCm: String(saved.heightCm ?? ''), weightKg: String(saved.weightKg ?? '') })
+      setNumbers(numberDraft(saved))
+      setPreferences(saved.sportPreferences ?? [])
       toast(t('资料已保存'))
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : t('保存失败，请重试') })
     } finally {
       setBusy(false)
     }
+  }
+
+  function numberField({ id, label, step, example }: typeof profileNumbers[number]) {
+    return <ProfileField key={id} label={t(label)} value={numbers[id]}
+      error={error?.field === id ? error.message : undefined} onApply={value => {
+        setNumbers(previous => ({ ...previous, [id]: value }))
+        setError(null)
+      }} render={(value, change) => <input aria-label={t(label)} type="text" inputMode={step === 1 ? 'numeric' : 'decimal'}
+        value={value} onChange={event => change(event.target.value)} className={profileInputClass}
+        placeholder={t('如 {{example}}', { example: example.toLocaleString(i18n.language, { useGrouping: false }) })} />} />
   }
 
   return (
@@ -296,13 +308,15 @@ function EditDetails({ user: initial }: { user: Account }) {
               setBirthDate(date)
               setError(null)
             }} render={(v, change) => <BirthdayPicker value={v} today={today} onChange={change} />} />
-          {bodyFields.map(({ id, label, integer, example }) => <ProfileField key={id} label={t(label)} value={body[id]}
-            error={error?.field === id ? error.message : undefined} onApply={v => {
-              setBody(previous => ({ ...previous, [id]: v }))
-              setError(null)
-            }} render={(v, change) => <input aria-label={t(label)} type="text" inputMode={integer ? 'numeric' : 'decimal'}
-              value={v} onChange={e => change(e.target.value)} className={profileInputClass}
-              placeholder={t('如 {{example}}', { example: example.toLocaleString(i18n.language, { useGrouping: false }) })} />} />)}
+          {bodyNumbers.map(numberField)}
+          {isCloudAccount() && <BodyComposition userId={user.id} />}
+        </div>
+      </section>
+      <section className="px-1">
+        <h2 className="mb-2 text-sm font-semibold">{t('运动习惯')}</h2>
+        <div className="rounded-xl border border-border bg-surface px-4">
+          {habitNumbers.map(numberField)}
+          <div className="py-4"><SportPreferences value={preferences} onChange={setPreferences} /></div>
         </div>
       </section>
     </ProfileForm>

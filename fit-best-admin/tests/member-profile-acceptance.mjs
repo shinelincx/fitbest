@@ -11,6 +11,7 @@ for (const address of [web, api]) assert.ok(['localhost', '127.0.0.1'].includes(
 const browser = await firefox.launch()
 const phone = '139' + String(randomInt(10000000, 100000000))
 const email = 'fitness-' + Date.now() + '@example.invalid'
+const nextVerification = new Map()
 
 async function session() {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'zh-CN' })
@@ -27,11 +28,15 @@ async function session() {
 async function verify(page, type, target) {
   if (type === 'email') await page.getByRole('button', { name: '邮箱', exact: true }).click()
   await page.locator(type === 'email' ? '#email' : '#phone').fill(target)
+  const wait = (nextVerification.get(target) ?? 0) - Date.now()
+  if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   const delivery = page.waitForResponse(response => response.url().endsWith('/' + type + '/send'))
   await page.getByRole('button', { name: '获取验证码', exact: true }).click()
   const delivered = await delivery
-  assert.equal(delivered.status(), 200)
-  const code = (await delivered.json()).devCode
+  const receipt = await delivered.json()
+  assert.equal(delivered.status(), 200, receipt.message)
+  nextVerification.set(target, Date.now() + receipt.cooldown * 1000)
+  const code = receipt.devCode
   assert.ok(code, 'Use an isolated development verification provider')
   await page.locator(type === 'email' ? '#email-code' : '#sms-code').fill(code)
   await page.locator('#auth-agreement').check()
@@ -48,18 +53,56 @@ try {
   await first.page.getByRole('button', { name: '保存资料' }).click()
   await expect(first.page).toHaveURL(/#\/profile\/membership$/)
   await first.page.goto(web.href + '#/profile')
-  await expect(first.page.getByText('68.5 kg', { exact: true })).toBeVisible()
+  await first.page.getByRole('link', { name: '编辑资料', exact: true }).click()
+  await expect(first.page.getByRole('button', { name: /体重（kg）.*68\.5/ })).toBeVisible()
+  for (const name of ['体脂率', '肌肉量']) {
+    await expect(first.page.getByLabel(name, { exact: true })).toHaveText('未测量')
+    await expect(first.page.getByRole('button', { name: new RegExp(name) })).toHaveCount(0)
+    for (const role of ['textbox', 'spinbutton']) {
+      await expect(first.page.getByRole(role, { name: new RegExp(name) })).toHaveCount(0)
+    }
+  }
   await first.context.close()
 
   const second = await session()
   await second.page.goto(web.href + '#/login')
   await verify(second.page, 'sms', phone)
   await expect(second.page).toHaveURL(/#\/profile$/)
-  await expect(second.page.getByText('68.5 kg', { exact: true })).toBeVisible()
-  await second.page.getByRole('link', { name: '编辑健身资料' }).click()
+  await expect(second.page.getByRole('link', { name: '编辑健身资料' })).toHaveCount(0)
+  await second.page.getByRole('link', { name: '编辑资料', exact: true }).click()
+  await expect(second.page.getByRole('button', { name: /体重（kg）.*68\.5/ })).toBeVisible()
   await expect(second.page.getByLabel('跑步', { exact: true })).toBeChecked()
+  await second.page.getByRole('button', { name: /每周运动次数/ }).click()
+  const edit = second.page.getByRole('dialog', { name: '每周运动次数' })
+  await edit.getByRole('textbox', { name: '每周运动次数' }).fill('4')
+  await edit.getByRole('button', { name: '确定' }).click()
+  const updated = second.page.waitForResponse(response => response.url().endsWith('/me') && response.request().method() === 'PATCH')
+  await second.page.getByRole('button', { name: '保存资料' }).click()
+  const result = await updated
+  assert.equal(result.status(), 200)
+  assert.deepEqual(result.request().postDataJSON(), { habitSessions: 4 })
+  await expect(second.page.getByText('资料已保存')).toBeVisible()
+  await second.page.reload()
+  await expect(second.page.getByRole('button', { name: /每周运动次数.*4/ })).toBeVisible()
+  await expect(second.page.getByRole('button', { name: /体重（kg）.*68\.5/ })).toBeVisible()
+  await expect(second.page.getByLabel('跑步', { exact: true })).toBeChecked()
+  await second.page.getByRole('button', { name: '返回' }).click()
+  await second.page.getByRole('link', { name: /本周目标/ }).click()
+  await expect(second.page.getByLabel('训练次数', { exact: true })).toHaveValue('')
+  await second.page.getByLabel('训练次数', { exact: true }).fill('2')
+  await second.page.getByRole('button', { name: '保存目标' }).click()
+  await expect(second.page).toHaveURL(/#\/profile$/)
+  await second.page.getByRole('link', { name: /本周目标/ }).click()
+  await expect(second.page.getByLabel('训练次数', { exact: true })).toHaveValue('2')
+  await second.page.getByRole('button', { name: '返回' }).click()
+  await second.page.getByRole('link', { name: '体测记录', exact: true }).click()
+  await expect(second.page.getByRole('heading', { name: '体测记录' })).toBeVisible()
+  await expect(second.page.getByText('暂无体测记录')).toBeVisible()
+  await second.page.goto(web.href + '#/profile/fitness')
+  await expect(second.page).toHaveURL(/#\/profile\/edit$/)
+  await expect(second.page.getByRole('button', { name: /每周运动次数.*4/ })).toBeVisible()
   await second.context.close()
-  console.log('PASS · 手机注册部分保存、返回会员卡、第二设备恢复')
+  console.log('PASS · 手机注册部分保存、返回会员卡、统一页只读指标、第二设备独立修改并重开')
 
   const third = await session()
   const response = await third.page.request.post(new URL('/api/v1/auth/device-login/start', api).href,
@@ -91,6 +134,26 @@ try {
   await expect(fourth.page).toHaveURL(/#\/profile$/)
   await fourth.context.close()
   console.log('PASS · 邮箱注册跳过、返回原设备并确认、第二设备保持已跳过')
+
+  if (process.env.FITBEST_PROFILE_MEASURED_PHONE) {
+    // The upgrade fixture owns a bound-device report with these measurements.
+    const measured = await session()
+    await measured.page.goto(web.href + '#/login')
+    await verify(measured.page, 'sms', process.env.FITBEST_PROFILE_MEASURED_PHONE)
+    await measured.page.getByRole('link', { name: '编辑资料', exact: true }).click()
+    await expect(measured.page.getByRole('button', { name: /身高（cm）.*173\.5/ })).toBeVisible()
+    await expect(measured.page.getByRole('button', { name: /体重（kg）.*69\.2/ })).toBeVisible()
+    await expect(measured.page.getByLabel('体脂率', { exact: true })).toHaveText('23.8 %')
+    await expect(measured.page.getByLabel('肌肉量', { exact: true })).toHaveText('32.3 kg')
+    await expect(measured.page.getByRole('button', { name: /每周运动次数.*3/ })).toBeVisible()
+    await expect(measured.page.getByRole('button', { name: /每次运动时长（分钟）.*45/ })).toBeVisible()
+    for (const sport of ['跑步', '游泳']) await expect(measured.page.getByLabel(sport, { exact: true })).toBeChecked()
+    if (process.env.FITBEST_PROFILE_SCREENSHOT) {
+      await measured.page.screenshot({ path: process.env.FITBEST_PROFILE_SCREENSHOT, fullPage: true })
+    }
+    await measured.context.close()
+    console.log('PASS · 已绑定设备测量后的统一资料及两个只读指标')
+  }
 } finally {
   await browser.close()
 }

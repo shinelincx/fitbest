@@ -421,18 +421,7 @@ class CmPostgresTest {
             users.updateMe(alice, null, null, null, null, null, new BigDecimal("176.5"), null, Set.of());
             var attempt = CompletableFuture.supplyAsync(() -> fill(session, key,
                 Map.of("heightCm", 175.5, "sex", 0, "birthDate", "1995-06-15")));
-            int blocker = db.queryForObject("SELECT pg_backend_pid()", Integer.class);
-            boolean waiting = CompletableFuture.supplyAsync(() -> {
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while (System.nanoTime() < deadline) {
-                    if (Boolean.TRUE.equals(db.queryForObject("""
-                        SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
-                        """, Boolean.class, blocker))) return true;
-                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25));
-                }
-                return false;
-            }).join();
-            assertThat(waiting).as("CM request waits for the mobile profile transaction").isTrue();
+            assertCmRequestWaitsForAccountLock();
             return attempt;
         });
         nativeError(pending.get(10, TimeUnit.SECONDS), 409);
@@ -454,7 +443,7 @@ class CmPostgresTest {
         Session session = signIn(serial, key, mobile);
         String uid = ok(bind(serial, key, session.scanId(), session.access())).path("cmUid").asText();
         var monday = measurement(serial, uid, "monday", 70);
-        monday.putAll(Map.of("timestamp", 1733097600000L, "fat", 20, "height", 180));
+        monday.putAll(Map.of("timestamp", 1733097600000L, "fat", 20, "height", 180, "sex", 0, "age", 60));
         var wednesday = measurement(serial, uid, "wednesday", 69);
         wednesday.put("timestamp", 1733270400000L);
         var tuesday = measurement(serial, uid, "tuesday", 71);
@@ -464,14 +453,116 @@ class CmPostgresTest {
         }
         String url = "/api/v1/me/body-summary";
         JsonNode current = ok(get(url, mobile));
-        assertThat(current.path("heightCm").asDouble()).isEqualTo(174.5);
+        assertThat(current.path("heightCm").asDouble()).isEqualTo(180);
+        var me = ok(get("/api/v1/me", mobile));
+        assertThat(me.path("heightCm").asDouble()).isEqualTo(180);
+        assertThat(me.path("gender").asText()).isEqualTo("male");
+        assertThat(me.path("birthYear").asInt()).isEqualTo(1995);
+        assertThat(me.has("muscleKg")).isFalse();
+        assertThat(me.has("fatPercentage")).isFalse();
         assertThat(current.path("weightKg").asDouble()).isEqualTo(69);
         assertThat(current.path("fatPercentage").asDouble()).isEqualTo(20);
         assertThat(current.path("muscleKg").asDouble()).isEqualTo(30);
         code(cm(HttpMethod.DELETE, "/cm/bodyData/wednesday", null, serial, key), 200);
         code(cm(HttpMethod.POST, "/cm/bodyData", wednesday, serial, key), 200);
-        assertThat(ok(get(url, mobile)).path("weightKg").asDouble()).isEqualTo(71);
+        assertThat(ok(get(url, mobile))).isEqualTo(current);
         assertThat(ok(get(url, jwt.signAccess(bob.toString()))).path("weightKg").isNull()).isTrue();
+    }
+
+    @Test
+    void boundUploadCompetingWithManualEditsRespectsEachFieldTimeAndManualTies() throws Exception {
+        String mobile = jwt.signAccess(alice.toString());
+        String key = provisionRegistered(serial);
+        Session session = signIn(serial, key, mobile);
+        String uid = ok(bind(serial, key, session.scanId(), session.access())).path("cmUid").asText();
+        String url = "/api/v1/me/body-summary";
+
+        var delayed = measurement(serial, uid, "competing-upload", 69);
+        delayed.putAll(Map.of("timestamp", Instant.now().minusSeconds(30).toEpochMilli(),
+            "height", 179, "fat", 21.5, "muscleKg", 31.5));
+        var pending = transactions.execute(status -> {
+            users.updateMe(alice, null, null, null, null, null, new BigDecimal("175"), new BigDecimal("70"), Set.of());
+            var upload = CompletableFuture.supplyAsync(() -> cm(HttpMethod.POST, "/cm/bodyData", delayed, serial, key));
+            assertCmRequestWaitsForAccountLock();
+            return upload;
+        });
+        code(pending.get(10, TimeUnit.SECONDS), 200);
+        var current = ok(get(url, mobile));
+        assertThat(current.path("heightCm").asDouble()).isEqualTo(175);
+        assertThat(current.path("weightKg").asDouble()).isEqualTo(70);
+        assertThat(current.path("fatPercentage").asDouble()).isEqualTo(21.5);
+        assertThat(current.path("muscleKg").asDouble()).isEqualTo(31.5);
+
+        // Align the manual fixture to the CM wire format's millisecond precision.
+        long saved = db.queryForObject("""
+            UPDATE users SET weight_entered_at=date_trunc('milliseconds',weight_entered_at)
+            WHERE id=? RETURNING (extract(epoch FROM weight_entered_at)*1000)::bigint
+            """, Long.class, alice);
+        var tie = measurement(serial, uid, "equal-time", 68);
+        tie.put("timestamp", saved);
+        code(cm(HttpMethod.POST, "/cm/bodyData", tie, serial, key), 200);
+        assertThat(ok(get(url, mobile))).isEqualTo(current);
+
+        var newer = measurement(serial, uid, "newer-weight", 69.25);
+        newer.put("timestamp", Instant.now().toEpochMilli());
+        code(cm(HttpMethod.POST, "/cm/bodyData", newer, serial, key), 200);
+        assertThat(ok(get(url, mobile)).path("weightKg").asDouble()).isEqualTo(69.3);
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("clear", List.of("weightKg")), mobile, null, null));
+        var late = measurement(serial, uid, "late-after-clear", 68);
+        late.put("timestamp", saved);
+        code(cm(HttpMethod.POST, "/cm/bodyData", late, serial, key), 200);
+        assertThat(ok(get(url, mobile)).path("weightKg").isNull()).isTrue();
+    }
+
+    @Test
+    void onlyValidFieldsOfTimedBoundReportsUpdateTheProfile() {
+        clearProfile(alice);
+        String mobile = jwt.signAccess(alice.toString());
+        String key = provisionRegistered(serial);
+        Session session = signIn(serial, key, mobile);
+        String uid = ok(bind(serial, key, session.scanId(), session.access())).path("cmUid").asText();
+        String url = "/api/v1/me/body-summary";
+        var before = ok(get(url, mobile));
+        var untimed = measurement(serial, uid, "no-measurement-time", 70);
+        untimed.putAll(Map.of("sex", 1, "fat", 23, "height", 169));
+        var failed = measurement(serial, uid, "failed-measurement", 0);
+        failed.putAll(Map.of("timestamp", 1733097600000L, "sex", 1, "fat", 23, "height", 169));
+        var future = measurement(serial, uid, "incorrect-device-clock", 75);
+        future.putAll(Map.of("timestamp", Instant.now().plusSeconds(600).toEpochMilli(), "sex", 1, "fat", 23));
+        for (var report : List.of(untimed, failed, future)) code(cm(HttpMethod.POST, "/cm/bodyData", report, serial, key), 200);
+        assertThat(ok(get(url, mobile))).isEqualTo(before);
+
+        var weightOnly = measurement(serial, uid, "scale-only", 72);
+        weightOnly.putAll(Map.of("timestamp", 1733097600000L, "sex", 1, "height", 183));
+        code(cm(HttpMethod.POST, "/cm/bodyData", weightOnly, serial, key), 200);
+        assertThat(ok(get(url, mobile)).path("weightKg").asDouble()).isEqualTo(72);
+        assertThat(ok(get("/api/v1/me", mobile)).path("gender").isNull()).isTrue();
+        assertThat(ok(get(url, mobile)).path("heightCm").isNull()).isTrue();
+
+        var partial = measurement(serial, uid, "unsupported-values", 123456);
+        partial.putAll(Map.of("timestamp", 1733184000000L, "sex", 8, "age", 27,
+            "height", 9999, "fat", 21, "muscleKg", "unavailable"));
+        code(cm(HttpMethod.POST, "/cm/bodyData", partial, serial, key), 200);
+        var current = ok(get(url, mobile));
+        assertThat(current.path("weightKg").asDouble()).isEqualTo(72);
+        assertThat(current.path("fatPercentage").asDouble()).isEqualTo(21);
+        assertThat(current.path("heightCm").isNull()).isTrue();
+        assertThat(current.path("muscleKg").isNull()).isTrue();
+        assertThat(ok(get("/api/v1/me", mobile)).path("gender").isNull()).isTrue();
+
+        var complete = measurement(serial, uid, "verified-owner", 72.5);
+        complete.putAll(Map.of("timestamp", 1733270400000L, "sex", 0, "age", 27,
+            "height", 179.5, "fat", 20, "muscleKg", 31.2));
+        code(cm(HttpMethod.POST, "/cm/bodyData", complete, serial, key), 200);
+        var me = ok(get("/api/v1/me", mobile));
+        assertThat(me.path("gender").asText()).isEqualTo("female");
+        assertThat(me.path("birthDate").isNull()).isTrue();
+        assertThat(me.path("birthYear").isNull()).isTrue();
+        assertThat(ok(get(url, mobile)).path("muscleKg").asDouble()).isEqualTo(31.2);
+        ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("clear", List.of("gender")), mobile, null, null));
+        code(cm(HttpMethod.POST, "/cm/bodyData", complete, serial, key), 200);
+        assertThat(ok(get("/api/v1/me", mobile)).path("gender").isNull()).isTrue();
+        assertThat(ok(get(USER_REPORTS, mobile)).path("total").asInt()).isEqualTo(6);
     }
 
     @Test
@@ -501,8 +592,21 @@ class CmPostgresTest {
             firstGym, org, firstGym.toString(), secondGym, org, secondGym.toString());
         db.update("INSERT INTO door_member_profiles(id,org_id,gym_id,user_id,name) VALUES(?,?,?,?,'体测会员')",
             member, org, secondGym, alice);
-        String endpoint = "/api/v1/admin/member-body-summaries?keyword=" + member;
+        String endpoint = "/api/v1/admin/users/body-and-fitness?keyword=" + alice;
         try {
+            String mobile = jwt.signAccess(alice.toString());
+            String key = provisionRegistered(serial);
+            Session session = signIn(serial, key, mobile);
+            String uid = ok(bind(serial, key, session.scanId(), session.access())).path("cmUid").asText();
+            var measured = measurement(serial, uid, "shared-current-values", 72.5);
+            measured.putAll(Map.of("timestamp", Instant.now().toEpochMilli(), "fat", 20.4, "muscleKg", 31.2));
+            code(cm(HttpMethod.POST, "/cm/bodyData", measured, serial, key), 200);
+            ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("habitSessions", 3, "habitMinutes", 45), mobile, null, null));
+            var current = ok(get("/api/v1/me/body-summary", mobile));
+            var scaleProfile = ok(get("/api/v1/me", session.access()));
+            assertThat(scaleProfile.has("fatPercentage")).isFalse();
+            assertThat(scaleProfile.has("muscleKg")).isFalse();
+            assertThat(get("/api/v1/me/body-summary", session.access()).getStatusCode().value()).isEqualTo(403);
             assertThat(get(endpoint, viewer).getStatusCode().value()).isEqualTo(403);
             var actorId = db.queryForObject("SELECT id FROM admin_users WHERE org_id=? AND role='viewer'", UUID.class, org);
             var settings = Map.of("name","分析员","phone","139" + String.format("%08d", Math.floorMod(actorId.hashCode(), 100000000)),
@@ -511,13 +615,22 @@ class CmPostgresTest {
             var version = db.queryForObject("SELECT session_version FROM admin_users WHERE id=?", Long.class, actorId);
             var reader = jwt.signAdmin(new JwtCodec.AdminPayload(actorId.toString(),"viewer",org.toString(),firstGym.toString(),version));
             var summary = ok(get(endpoint, reader)).get(0);
-            assertThat(summary.path("name").asText()).isEqualTo("体测会员");
-            assertThat(summary.path("heightCm").asDouble()).isEqualTo(174.5);
+            assertThat(summary.path("nickname").asText()).isEqualTo("同昵称");
+            assertThat(summary.path("id").asText()).isEqualTo(alice.toString());
+            for (String field : List.of("heightCm", "weightKg", "fatPercentage", "muscleKg")) {
+                assertThat(summary.path(field).decimalValue()).isEqualByComparingTo(current.path(field).decimalValue());
+            }
+            assertThat(summary.path("habitSessions").asInt()).isEqualTo(3);
+            assertThat(summary.path("habitMinutes").asInt()).isEqualTo(45);
             assertThat(get(ADMIN_REPORTS, reader).getStatusCode().value()).isEqualTo(403);
             var revoked = new LinkedHashMap<String,Object>(settings);
             revoked.put("bodySummaryViewer",false);
             ok(call(HttpMethod.PUT,"/api/v1/admin/system/accounts/" + actorId,revoked,platform,null,null));
             assertThat(get(endpoint, reader).getStatusCode().is4xxClientError()).isTrue();
+            var newVersion = db.queryForObject("SELECT session_version FROM admin_users WHERE id=?", Long.class, actorId);
+            var fresh = jwt.signAdmin(new JwtCodec.AdminPayload(actorId.toString(), "viewer", org.toString(),
+                firstGym.toString(), newVersion));
+            assertThat(get(endpoint, fresh).getStatusCode().value()).isEqualTo(403);
         } finally {
             db.update("UPDATE admin_users SET gym_id=NULL WHERE org_id=?", org);
             db.update("DELETE FROM door_member_profiles WHERE id=?", member);
@@ -607,15 +720,13 @@ class CmPostgresTest {
             .put("measuredAt", Instant.parse("2025-06-14T12:30:00Z").toEpochMilli()).put("weightKg", 70);
         ((ObjectNode) corrected.path("metrics")).put("fat", 20.1).put("muscleKg", 31.5);
         ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("gender", "male", "birthDate", "1995-06-15"), mobile, null, null));
+        var beforeImport = ok(get("/api/v1/me/body-summary", mobile));
         assertThat(ok(importReport(sign(corrected, key), "SAVE_FULL", mobile)).path("resultType").asText()).isEqualTo("composition");
         importError(importReport(qr, "SAVE_FULL", mobile), 409, "PROFILE_REVIEW_REQUIRED");
         JsonNode weight = ok(importReport(qr, "SAVE_WEIGHT_ONLY", mobile));
         assertThat(weight.path("resultType").asText()).isEqualTo("weight_only");
         var current = ok(get("/api/v1/me/body-summary", mobile));
-        assertThat(current.path("weightKg").asDouble()).isEqualTo(68.4);
-        assertThat(current.path("muscleKg").asDouble()).isEqualTo(31.5);
-        assertThat(current.path("fatPercentage").asDouble()).isEqualTo(20.1);
-        assertThat(current.path("heightCm").asDouble()).isEqualTo(175);
+        assertThat(current).isEqualTo(beforeImport);
         String id = weight.path("reportId").asText();
         JsonNode detail = ok(get(USER_REPORTS + "/" + id, mobile));
         assertThat(detail.path("summary").path("weightKg").asDouble()).isEqualTo(68.4);
@@ -803,6 +914,21 @@ class CmPostgresTest {
         var body = new LinkedHashMap<String, Object>(Map.of("deviceSn", serial, "scanId", session.scanId()));
         body.putAll(fields);
         return call(HttpMethod.PATCH, PROFILE, body, session.access(), null, key);
+    }
+
+    private void assertCmRequestWaitsForAccountLock() {
+        int blocker = db.queryForObject("SELECT pg_backend_pid()", Integer.class);
+        boolean waiting = CompletableFuture.supplyAsync(() -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                if (Boolean.TRUE.equals(db.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
+                    """, Boolean.class, blocker))) return true;
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25));
+            }
+            return false;
+        }).join();
+        assertThat(waiting).as("CM request waits for the mobile profile transaction").isTrue();
     }
 
     private static Map<String, Object> measurement(String device, String uid, String infoId, double weight) {

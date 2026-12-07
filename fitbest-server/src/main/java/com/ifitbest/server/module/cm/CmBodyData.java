@@ -3,7 +3,10 @@ package com.ifitbest.server.module.cm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ifitbest.server.common.error.BizException;
+import com.ifitbest.server.common.util.Times;
+import com.ifitbest.server.infra.persistence.User;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -62,6 +65,47 @@ record CmBodyData(String infoId, UUID uid, OffsetDateTime measuredAt, Integer se
             : composition ? "composition" : error != null && error != 0 ? "failed" : "weight_only";
         return new CmBodyData(infoId, uid, measuredAt, sex, age, height, weight, fat, bmi,
             heartRate == null || heartRate <= 0 ? null : heartRate, result, input);
+    }
+
+    void applyTo(User user) {
+        if (measuredAt == null || measuredAt.isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(5))
+            || "failed".equals(result)) return;
+        boolean composition = "composition".equals(result);
+        var rawMuscle = data.path("muscleKg");
+        BigDecimal muscle = rawMuscle.isNumber() ? positive(rawMuscle.decimalValue()) : null;
+        // Keep the device precision in history; height and weight in the profile have one decimal place.
+        BigDecimal profileWeight = weight.setScale(1, RoundingMode.HALF_UP);
+        boolean applyWeight = profileWeight.signum() > 0 && weight.compareTo(BigDecimal.valueOf(500)) <= 0
+            && newerThan(user.getWeightEnteredAt());
+        boolean applyHeight = composition && height != null && height.compareTo(BigDecimal.valueOf(50)) >= 0
+            && height.compareTo(BigDecimal.valueOf(250)) <= 0
+            && newerThan(user.getHeightEnteredAt());
+        boolean applyFat = composition && fat != null && newerThan(user.getFatEnteredAt());
+        boolean applyMuscle = composition && muscle != null && muscle.compareTo(BigDecimal.valueOf(500)) <= 0
+            && newerThan(user.getMuscleEnteredAt());
+        boolean fillSex = composition && user.getGender() == null && sex != null && (sex == 0 || sex == 1);
+        if (applyWeight) {
+            user.setWeightKg(profileWeight);
+            user.setWeightEnteredAt(measuredAt);
+        }
+        if (applyHeight) {
+            user.setHeightCm(height.setScale(1, RoundingMode.HALF_UP));
+            user.setHeightEnteredAt(measuredAt);
+        }
+        if (applyFat) {
+            user.setFatPercentage(fat);
+            user.setFatEnteredAt(measuredAt);
+        }
+        if (applyMuscle) {
+            user.setMuscleKg(muscle);
+            user.setMuscleEnteredAt(measuredAt);
+        }
+        if (fillSex) user.setGender(sex == 0 ? "female" : "male");
+        if (applyWeight || applyHeight || applyFat || applyMuscle || fillSex) user.setUpdatedAt(Times.nowUtc());
+    }
+
+    private boolean newerThan(OffsetDateTime current) {
+        return current == null || measuredAt.isAfter(current);
     }
 
     static String text(JsonNode body, String field) {
