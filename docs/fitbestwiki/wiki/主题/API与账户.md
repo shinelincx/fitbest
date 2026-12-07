@@ -347,7 +347,7 @@ Java Controller 使用 `/api/v1`，分享落地页由 `/s/{code}` 提供。发�
 
 用户、会员档案及发卡结算的完整关联见[[wiki/主题/用户与会员数据表]]。
 
-**V39 的读写规则。** 两个编辑入口合并为「编辑资料」。`GET /me` 读取 `users` 已有档案及当前身高和体重，`GET /me/body-summary` 同样从 `users` 读取当前身体指标。新接口 `GET /admin/users/body-and-fitness` 按配置的菜单权限提供身体与健身资料。V39 已在隔离库验证，移除 `member_body_summaries`。删除历史报告后，账号当前值保留。[[wiki/主题/会员管理#Issue 37 实施、验证与发布]]
+**V39 的读写规则。** 两个编辑入口合并为「编辑资料」。`GET /me` 读取 `users` 已有档案及当前身高和体重，`GET /me/body-summary` 同样从 `users` 读取当前身体指标。新接口 `GET /admin/users/body-and-fitness` 按配置的菜单权限提供身体与健身资料。V39 移除 `member_body_summaries`，已在隔离库核对迁移和留存。生产版本 `6bdfeaeb` 已部署并通过公网复验。删除历史报告后，账号当前值保留。[[wiki/主题/会员管理#Issue 37 实施、验证与发布]]
 
 以下表格及示例记录 V38.36.6 基线，文献链接保留旧实现的证据。升级后体测及当前资料的适用规则见[[wiki/主题/会员管理#资料合并实施方案与验收]]。
 
