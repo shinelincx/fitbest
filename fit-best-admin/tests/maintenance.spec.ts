@@ -877,48 +877,73 @@ test('门店预约规则按店保存最晚预约分钟数', async ({ page }) => 
   })
 })
 
-test('储物柜锁状态缺失时仍可同步箱格并查看双来源记录', async ({ page }) => {
+test('储物柜同步、资料修改、单箱操作与合并记录沿用同一箱号', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
   await page.route('**/admin/gyms', route => route.fulfill({ json: [{ id: 'gym-1', name: '试点门店', orgName: '测试组织' }] }))
+  const cabinet = { id: 'cabinet-1', name: '试点柜', device_key: '000000', enabled: false, verified: true,
+    free_state: '0', contact: '门店值班', lockTelemetry: false, availableActions: ['OPEN'] }
   let synced = false
   await page.route('**/admin/lockers/gyms/gym-1?*', route => route.fulfill({ json: {
-    mqttConfigured: true, vendorProtocol: true, writesConfigured: false,
-    cabinets: [{ id: 'cabinet-1', name: '真机柜', device_key: '000000', online: synced, enabled: false,
-      device_state: synced ? '开启' : null, lock_state_error: synced ? '当前固件未提供该接口' : null }],
-    boxes: synced ? [{ id: 'box-1', cabinet_id: 'cabinet-1', cabinet_name: '真机柜', lock_no: 1, present: true,
-      dedicated: false, vendor_box_name: '一号格', online: true, vendor_state: '0' }] : [],
-    operations: [],
-    deviceRecords: synced ? [{ record_id: 'record-1', cabinet_id: 'cabinet-1', cabinet_name: '真机柜', lock_no: 1,
-      kind: '存入', verification: '人脸', reported_time: '2026-12-02 15:00:00' }] : [],
-    controlAudit: [],
+    mqttConfigured: true, vendorProtocol: true, writesConfigured: false, timezone: 'Asia/Shanghai',
+    cabinets: [{ ...cabinet, online: synced, last_seen_at: synced ? '2026-12-02T07:00:00Z' : null }],
+    boxes: synced ? [{ id: 'box-1', cabinet_id: cabinet.id, cabinet_name: cabinet.name, lock_no: 1,
+      present: true, dedicated: true, vendor_box_name: '一号格', online: true, vendor_state: '0' }] : [],
   } }))
+  await page.route('**/admin/lockers/gyms/gym-1/cabinets/cabinet-1', route => {
+    expect(route.request().method()).toBe('PUT')
+    const input = route.request().postDataJSON()
+    expect(input).toEqual({ name: '试点柜', deviceKey: '000000', freeState: '0', contact: '新值班方式' })
+    cabinet.contact = input.contact
+    return route.fulfill({ status: 204 })
+  })
   await page.route('**/admin/lockers/gyms/gym-1/cabinets/cabinet-1/sync', route => {
     synced = true
     return route.fulfill({ json: { connected: true, boxes: true, locks: false, state: true, records: true } })
   })
-  await page.route('**/admin/lockers/gyms/gym-1/cabinets/cabinet-1/actions', route => route.fulfill({ json: [
-    { id: 'OPEN', label: '开箱', readOnly: false, lockSelection: true, enabled: false, photo: false, example: '' },
-  ] }))
+  await page.route('**/admin/lockers/gyms/gym-1/cabinets/cabinet-1/actions', route => {
+    expect(route.request().method()).toBe('POST')
+    const input = route.request().postDataJSON()
+    expect(input).toMatchObject({ action: 'OPEN', locks: [1], note: '箱格管理 · 开箱' })
+    return route.fulfill({ json: { requestId: input.requestId, state: 'acknowledged', vendorCode: 0 } })
+  })
+  await page.route('**/admin/lockers/gyms/gym-1/operations?*', route => {
+    const search = new URL(route.request().url()).searchParams
+    expect(search.get('cabinet')).toBe(cabinet.id)
+    expect(search.get('box')).toBe('1')
+    const common = { cabinet_id: cabinet.id, cabinet_name: cabinet.name, box_no: '1', occurred_at: '2026-12-02 15:00:00' }
+    return route.fulfill({ json: { hasMore: false, items: [
+      { ...common, source: 'storage', record_id: 'storage-1', kind: 'pickup', state: 'opened' },
+      { ...common, source: 'device', record_id: 'record-1', kind: '存入', state: 'recorded' },
+      { ...common, source: 'control', record_id: 'control-1', kind: 'OPEN', state: 'acknowledged' },
+    ] } })
+  })
 
   await page.goto('/fit-best/store-lockers')
-  await page.getByRole('button', { name: '测试连接并同步' }).click()
-  await expect(page.getByText('当前固件未提供该接口')).toBeVisible()
-  await expect(page.getByText('一号格')).toHaveCount(0)
+  await page.getByRole('button', { name: '新增设备' }).click()
+  const add = page.getByRole('dialog', { name: '新增设备' })
+  await expect(add.getByText('Fitbest 专用锁号')).toHaveCount(0)
+  await add.getByRole('button', { name: /取\s*消/ }).click()
+  await page.getByRole('button', { name: '修改', exact: true }).click()
+  const edit = page.getByRole('dialog', { name: '修改柜机' })
+  await expect(edit.getByText('Fitbest 专用锁号')).toHaveCount(0)
+  await edit.getByLabel('门店协助联系方式').fill('新值班方式')
+  await edit.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(page.getByText('修改已保存')).toBeVisible()
+  await page.getByRole('button', { name: '同步刷新' }).click()
+  await expect(page.getByText('2026-12-02 15:00:00')).toBeVisible()
   await expect(page.getByRole('button', { name: '确认并开放存物' })).toBeDisabled()
-  await page.getByRole('menuitem', { name: '箱格监控' }).click()
-  await expect(page.getByText('一号格')).toBeVisible()
-  await page.getByRole('menuitem', { name: '储物存取与处置记录' }).click()
-  await expect(page.getByRole('heading', { name: '储物存取与处置记录' })).toBeVisible()
-  await expect(page.getByText('record-1')).toHaveCount(0)
-  await page.getByRole('menuitem', { name: '柜机开箱记录' }).click()
-  await expect(page.getByText('record-1')).toBeVisible()
-  await page.getByRole('menuitem', { name: '柜机管理' }).click()
-  await page.getByRole('button', { name: '设备操作', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '设备操作 · 真机柜' })
-  await dialog.getByRole('combobox').click()
-  await page.getByText('开箱 · 待验收或配置').click()
-  await expect(dialog.getByRole('button', { name: '提交指令' })).toBeDisabled()
+  await page.getByRole('link', { name: '箱格管理' }).click()
+  const box = page.getByRole('row').filter({ hasText: '一号格' })
+  await expect(box.getByRole('button', { name: '锁定', exact: true })).toBeDisabled()
+  await box.getByRole('button', { name: '开箱', exact: true }).click()
+  await expect(page.getByText('试点柜 · 1 号箱 · 开箱 · 设备报告成功')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await box.getByRole('link', { name: '日志' }).click()
+  await expect(page.getByRole('heading', { name: '柜机操作记录' })).toBeVisible()
+  for (const evidence of ['Fitbest 存取', '柜机记录', '后台操作']) {
+    await expect(page.getByText(evidence, { exact: true })).toBeVisible()
+  }
 })
 
 test('会员可以先录卡，再通过已验证手机号关联 Fitbest 账号', async ({ page }) => {

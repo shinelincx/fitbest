@@ -73,6 +73,11 @@ function screen(path: string, component: React.ReactNode) {
   return { path, handle: menu?.label, element: allowed ? <Restricted allowed={allowed}>{component}</Restricted> : withSuspense(component) }
 }
 
+function LegacyLockerHistory() {
+  const { search } = useLocation()
+  return <Navigate replace to={'/store-lockers/operations' + search} />
+}
+
 function LegacyDoorAccess() {
   const { search } = useLocation()
   const view = new URLSearchParams(search).get('view')
@@ -141,7 +146,7 @@ export const router = createBrowserRouter(
           screen('store-lockers', <StoreLockers key="cabinets" />),
           screen('store-lockers/boxes', <StoreLockers key="boxes" view="boxes" />),
           screen('store-lockers/operations', <StoreLockers key="operations" view="operations" />),
-          screen('store-lockers/history', <StoreLockers key="history" view="history" />),
+          { path: 'store-lockers/history', element: <LegacyLockerHistory /> },
           screen('store-lockers/audit', <StoreLockers key="audit" view="audit" />),
           screen('door-members', <DoorMembers />),
           screen('membership', <Membership key="cards" />),

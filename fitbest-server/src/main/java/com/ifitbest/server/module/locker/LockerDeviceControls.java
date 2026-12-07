@@ -73,13 +73,23 @@ class LockerDeviceControls {
     }
 
     List<Map<String,Object>> audit(UUID gym, int offset) {
+        return audit(gym,null,null,offset,30);
+    }
+
+    List<Map<String,Object>> audit(UUID gym, UUID cabinet, String state, int offset, int limit) {
         return db.queryForList("""
-            SELECT d.id,d.kind,CASE WHEN d.state='pending' AND d.expires_at<=clock_timestamp() THEN 'unknown' ELSE d.state END state,
-              d.lock_numbers,d.note,d.admin_id,d.started_at,d.completed_at,d.vendor_code,d.reconciled_at,
-              d.reconciliation_note,c.id cabinet_id,c.name cabinet_name
+            SELECT d.id,d.kind,result.state,d.lock_numbers,d.note,d.admin_id,d.started_at,d.completed_at,
+              d.vendor_code,d.reconciled_at,d.reconciliation_note,c.id cabinet_id,c.name cabinet_name,
+              to_char(d.started_at AT TIME ZONE g.timezone,'YYYY-MM-DD HH24:MI:SS') local_time
             FROM locker_device_operations d JOIN locker_cabinets c ON c.id=d.cabinet_id
-            WHERE c.gym_id=? ORDER BY d.started_at DESC,d.id DESC LIMIT 30 OFFSET ?
-            """,gym,Math.max(0,offset));
+            JOIN gyms g ON g.id=c.gym_id
+            CROSS JOIN LATERAL (SELECT
+              CASE WHEN d.state='pending' AND d.expires_at<=clock_timestamp() THEN 'unknown' ELSE d.state END state
+            ) result
+            WHERE c.gym_id=? AND (CAST(? AS uuid) IS NULL OR c.id=?)
+              AND (CAST(? AS text) IS NULL OR result.state=?)
+            ORDER BY d.started_at DESC,d.id DESC LIMIT ? OFFSET ?
+            """,gym,cabinet,cabinet,state,state,limit,Math.max(0,offset));
     }
 
     Result execute(UUID admin, UUID gym, UUID cabinet, Input input, LockerDevicePhoto.Image image) {

@@ -55,8 +55,8 @@ export const navigation: { key: string; label: string; pages: MenuPage[] }[] = [
     door('/door-access/passages', '人员通行记录'), door('/door-access/logs', '门禁操作日志'),
   ] },
   { key: 'lockers', label: '储物柜', pages: [
-    door('/store-lockers', '柜机管理'), door('/store-lockers/boxes', '箱格监控'),
-    door('/store-lockers/operations', '储物存取与处置记录'), door('/store-lockers/history', '柜机开箱记录'),
+    door('/store-lockers', '柜机管理'), door('/store-lockers/boxes', '箱格管理'),
+    door('/store-lockers/operations', '柜机操作记录'),
     door('/store-lockers/audit', '柜机操作审计'),
   ] },
   { key: 'content', label: '训练内容', pages: [

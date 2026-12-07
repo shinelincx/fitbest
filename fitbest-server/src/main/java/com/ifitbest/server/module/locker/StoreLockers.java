@@ -8,6 +8,7 @@ import static com.ifitbest.server.common.error.BizException.notFound;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -304,6 +305,11 @@ class StoreLockers {
     }
 
     Map<String,Object> adminView(AdminPayload admin, UUID gym, int offset, int deviceOffset, int auditOffset) {
+        return adminView(admin,gym,offset,deviceOffset,auditOffset,true);
+    }
+
+    Map<String,Object> adminView(AdminPayload admin, UUID gym, int offset, int deviceOffset, int auditOffset,
+                                 boolean includeHistory) {
         scope(admin,gym,false);
         var cabinets = db.queryForList("""
             SELECT c.id,c.name,c.device_key,c.free_state,c.contact,c.enabled,c.verified,c.last_seen_at,
@@ -311,9 +317,19 @@ class StoreLockers {
                 c.lock_state_at,c.lock_state_error,c.records_at,c.records_error,coalesce(%s,false) online
             FROM locker_cabinets c WHERE c.gym_id=? ORDER BY c.name,c.id
             """.formatted(ONLINE),gym);
-        cabinets.forEach(cabinet -> cabinet.put("lockTelemetry", !gateway.skipsLockTelemetry(cabinet.get("device_key").toString())));
+        for (var cabinet : cabinets) {
+            String device = cabinet.get("device_key").toString();
+            cabinet.put("lockTelemetry", !gateway.skipsLockTelemetry(device));
+            cabinet.put("availableActions", controls.actions(device).stream()
+                .filter(LockerDeviceControls.ActionInfo::enabled).map(LockerDeviceControls.ActionInfo::id).toList());
+        }
         var boxes = db.queryForList(BOXES + " ORDER BY c.name,c.id,b.lock_no",gym);
         boxes.forEach(box -> box.put("ready",boxReady(box)));
+        var overview = new HashMap<String,Object>(Map.of(
+            "mqttConfigured",gateway.configured(),"vendorProtocol",gateway.vendorProtocol(),
+            "writesConfigured",remoteWritesConfigured(),"cabinets",cabinets,"boxes",boxes,
+            "timezone",db.queryForObject("SELECT timezone FROM gyms WHERE id=?",String.class,gym)));
+        if (!includeHistory) return overview;
         var operations = db.queryForList("""
             SELECT o.id,o.use_id,o.kind,
               CASE WHEN o.state='pending' AND o.expires_at<=clock_timestamp() THEN 'unknown' ELSE o.state END state,
@@ -335,9 +351,76 @@ class StoreLockers {
             WHERE c.gym_id=?
             ORDER BY r.reported_time DESC NULLS LAST,r.imported_at DESC,c.id,r.record_id LIMIT 30 OFFSET ?
             """, gym, Math.max(0,deviceOffset));
-        return Map.of("mqttConfigured",gateway.configured(),"vendorProtocol",gateway.vendorProtocol(),
-            "writesConfigured",remoteWritesConfigured(),"cabinets",cabinets,"boxes",boxes,
-            "operations",operations,"deviceRecords",deviceRecords,"controlAudit",controls.audit(gym,auditOffset));
+        overview.put("operations",operations);
+        overview.put("deviceRecords",deviceRecords);
+        overview.put("controlAudit",controls.audit(gym,auditOffset));
+        return overview;
+    }
+
+    record ActivityPage(List<Map<String,Object>> items, boolean hasMore) {
+        private static final int LIMIT = 30;
+
+        static ActivityPage from(List<Map<String,Object>> rows) {
+            return new ActivityPage(rows.subList(0,Math.min(rows.size(),LIMIT)),rows.size() > LIMIT);
+        }
+    }
+
+    ActivityPage activities(AdminPayload admin, UUID gym, UUID cabinet, Integer box, int offset) {
+        scope(admin,gym,false);
+        String target = box == null ? null : box.toString();
+        return ActivityPage.from(db.queryForList("""
+            WITH requested AS (
+              SELECT id,timezone,CAST(? AS uuid) cabinet_id,CAST(? AS text) target FROM gyms WHERE id=?
+            ), cabinets AS (
+              SELECT c.id,c.name,g.timezone,g.target FROM locker_cabinets c
+              JOIN requested g ON g.id=c.gym_id WHERE g.cabinet_id IS NULL OR c.id=g.cabinet_id
+            ), device_records AS (
+              SELECT r.*,c.name,c.timezone,coalesce(r.lock_no,b.lock_no)::text box_no,
+                CASE
+                  WHEN r.reported_time ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+                    AND pg_input_is_valid(r.reported_time,'timestamp with time zone')
+                    THEN r.reported_time::timestamptz
+                  WHEN r.reported_time ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'
+                    AND pg_input_is_valid(r.reported_time,'timestamp without time zone')
+                    THEN r.reported_time::timestamp AT TIME ZONE c.timezone
+                END occurred_at
+              FROM cabinets c JOIN locker_device_records r ON r.cabinet_id=c.id
+              LEFT JOIN LATERAL (
+                SELECT min(lock_no) lock_no FROM locker_compartments b
+                WHERE b.cabinet_id=c.id AND b.vendor_box_id=r.vendor_box_id AND r.lock_no IS NULL HAVING count(*)=1
+              ) b ON true
+              WHERE c.target IS NULL OR coalesce(r.lock_no,b.lock_no)::text=c.target
+            ), events AS (
+              SELECT 'storage' source,o.id::text record_id,c.id cabinet_id,c.name cabinet_name,b.lock_no::text box_no,
+                p.nickname actor,o.kind,
+                CASE WHEN o.state='pending' AND o.expires_at<=clock_timestamp() THEN 'unknown' ELSE o.state END state,
+                o.note detail,o.admin_id,o.started_at occurred_at,o.started_at sort_at,c.timezone
+              FROM cabinets c JOIN locker_compartments b ON b.cabinet_id=c.id
+              JOIN locker_uses u ON u.compartment_id=b.id JOIN locker_operations o ON o.use_id=u.id
+              JOIN users p ON p.id=u.user_id
+              WHERE c.target IS NULL OR b.lock_no::text=c.target
+              UNION ALL
+              SELECT 'device',r.record_id,r.cabinet_id,r.name,coalesce(r.box_no,r.box_name,r.vendor_box_id),
+                r.vendor_user_name,r.kind,'recorded',r.verification,NULL,r.occurred_at,
+                coalesce(r.occurred_at,r.imported_at),r.timezone
+              FROM device_records r
+              UNION ALL
+              SELECT 'control',d.id::text,c.id,c.name,d.lock_numbers,NULL,d.kind,
+                CASE WHEN d.state='pending' AND d.expires_at<=clock_timestamp() THEN 'unknown' ELSE d.state END,
+                d.note,d.admin_id,d.started_at,d.started_at,c.timezone
+              FROM cabinets c JOIN locker_device_operations d ON d.cabinet_id=c.id
+              WHERE nullif(d.lock_numbers,'') IS NOT NULL
+                AND (c.target IS NULL OR c.target=ANY(string_to_array(d.lock_numbers,',')))
+            )
+            SELECT source,record_id,cabinet_id,cabinet_name,box_no,actor,kind,state,detail,admin_id,
+              to_char(occurred_at AT TIME ZONE timezone,'YYYY-MM-DD HH24:MI:SS') occurred_at
+            FROM events ORDER BY sort_at DESC,source,cabinet_id,record_id LIMIT ? OFFSET ?
+            """,cabinet,target,gym,ActivityPage.LIMIT+1,Math.max(0,offset)));
+    }
+
+    ActivityPage deviceAudit(AdminPayload admin, UUID gym, UUID cabinet, String state, int offset) {
+        scope(admin,gym,false);
+        return ActivityPage.from(controls.audit(gym,cabinet,state,offset,ActivityPage.LIMIT+1));
     }
 
     UUID register(AdminPayload admin, UUID gym, CabinetInput input) {
@@ -371,25 +454,24 @@ class StoreLockers {
             if (yes(current.get("enabled")) && !config.freeState().equals(current.get("free_state"))) {
                 throw conflict("修改空闲状态值前请暂停存物");
             }
-            for (var row : db.queryForList("""
-                SELECT b.lock_no FROM locker_compartments b JOIN locker_uses u ON u.compartment_id=b.id
-                WHERE b.cabinet_id=? AND u.ended_at IS NULL
-                """,cabinet)) {
-                if (!config.locks().contains(row.get("lock_no"))) throw conflict("不能移出正在使用的专用箱格");
-            }
-            var prior = db.queryForList("""
-                SELECT lock_no FROM locker_compartments WHERE cabinet_id=? AND dedicated ORDER BY lock_no
-                """,Integer.class,cabinet);
-            if (yes(current.get("enabled")) && !prior.equals(config.locks())) {
-                throw conflict("调整专用箱格前请暂停存物");
+            if (input.locks() != null) {
+                var prior = db.queryForList("""
+                    SELECT lock_no FROM locker_compartments WHERE cabinet_id=? AND dedicated ORDER BY lock_no
+                    """,Integer.class,cabinet);
+                if (!prior.equals(config.locks())) {
+                    var inUse = db.queryForList("""
+                        SELECT b.lock_no FROM locker_compartments b JOIN locker_uses u ON u.compartment_id=b.id
+                        WHERE b.cabinet_id=? AND u.ended_at IS NULL
+                        """,Integer.class,cabinet);
+                    if (!config.locks().containsAll(inUse)) throw conflict("不能移出正在使用的专用箱格");
+                    if (yes(current.get("enabled"))) throw conflict("调整专用箱格前请暂停存物");
+                    db.update("UPDATE locker_cabinets SET verified=false WHERE id=?",cabinet);
+                    db.update("UPDATE locker_compartments SET dedicated=false WHERE cabinet_id=?",cabinet);
+                    saveDedicated(cabinet,config.locks());
+                }
             }
             db.update("UPDATE locker_cabinets SET name=?,device_key=?,free_state=?,contact=? WHERE id=? AND gym_id=?",
                 config.name(),config.deviceKey(),config.freeState(),config.contact(),cabinet,gym);
-            if (!prior.equals(config.locks())) {
-                db.update("UPDATE locker_cabinets SET verified=false WHERE id=?",cabinet);
-                db.update("UPDATE locker_compartments SET dedicated=false WHERE cabinet_id=?",cabinet);
-                saveDedicated(cabinet,config.locks());
-            }
             return null;
         });
     }

@@ -369,6 +369,69 @@ class LockerPostgresTest {
     }
 
     @Test
+    void editingCabinetMetadataKeepsDedicatedBoxesAndVerificationWithoutLocksInRequest() {
+        openReply(0,true);
+        var deposit = lockers.deposit(user,gym,box,UUID.randomUUID());
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(jwt.signAdmin(admin));
+        var input = Map.of("name","Updated Cabinet","deviceKey",device,"freeState","F","contact","20086");
+        var saved = http.exchange("/api/v1/admin/lockers/gyms/"+gym+"/cabinets/"+cabinet,
+            HttpMethod.PUT,new HttpEntity<>(input,headers),String.class);
+        assertThat(saved.getStatusCode().value()).isEqualTo(204);
+        assertThat(db.queryForMap("SELECT name,verified,enabled,contact FROM locker_cabinets WHERE id=?",cabinet))
+            .containsEntry("name","Updated Cabinet").containsEntry("contact","20086")
+            .containsEntry("verified",true).containsEntry("enabled",true);
+        assertThat(db.queryForList("SELECT id FROM locker_compartments WHERE cabinet_id=? AND dedicated ORDER BY lock_no",
+            UUID.class,cabinet)).containsExactly(box,second);
+        assertThat(active(deposit.useId())).isTrue();
+        assertThatThrownBy(() -> lockers.edit(admin,gym,cabinet,
+            new StoreLockers.CabinetInput("Updated Cabinet",device,"F","20086",List.of(2))))
+            .isInstanceOf(BizException.class).hasMessageContaining("不能移出正在使用的专用箱格");
+    }
+
+    @Test
+    void mergedActivityFiltersExactCabinetAndBoxBeforePagingAcrossSources() {
+        openReply(0,true);
+        lockers.deposit(user,gym,box,UUID.randomUUID());
+        UUID another = lockers.register(admin,gym,new StoreLockers.CabinetInput("Cabinet B",device+"-B","F","10086",null));
+        assertThat(db.queryForObject("SELECT count(*) FROM locker_compartments WHERE cabinet_id=?",Long.class,another)).isZero();
+        db.update("UPDATE locker_compartments SET vendor_box_id='V1' WHERE id=?",box);
+        db.update("""
+            INSERT INTO locker_device_records(cabinet_id,record_id,vendor_box_id,lock_no,kind,reported_time)
+            VALUES (?,'imported','V1',NULL,'存物','2024-01-02 18:31:05'),
+                   (?,'invalid-time','V1',NULL,'手动开箱','2024-02-31 18:31:05'),
+                   (?,'other-box',NULL,2,'存物','2024-01-02T10:32:05Z'),
+                   (?,'other-cabinet',NULL,1,'存物','2024-01-02T10:33:05Z')
+            """,cabinet,cabinet,cabinet,another);
+        db.update("UPDATE locker_device_records SET imported_at='2024-01-02T10:00:00Z' WHERE cabinet_id=?",cabinet);
+        db.update("""
+            INSERT INTO locker_device_operations(id,cabinet_id,kind,state,admin_id,lock_numbers,note,started_at,expires_at)
+            SELECT gen_random_uuid(),?,'UNLOCK','acknowledged',?,'1,2','箱格管理',
+              now()+n*interval '1 second',now() FROM generate_series(1,29) n
+            """,cabinet,actor);
+        var first = lockers.activities(admin,gym,cabinet,1,0);
+        assertThat(first.hasMore()).isTrue();
+        assertThat(first.items()).hasSize(30).extracting(row -> row.get("source"))
+            .contains("control","storage");
+        var pageTwo = lockers.activities(admin,gym,cabinet,1,30);
+        assertThat(pageTwo.hasMore()).isFalse();
+        assertThat(pageTwo.items()).anySatisfy(row -> assertThat(row).containsEntry("record_id","imported")
+            .containsEntry("occurred_at","2024-01-02 18:31:05").containsEntry("box_no","1"));
+        assertThat(pageTwo.items()).anySatisfy(row -> assertThat(row).containsEntry("record_id","invalid-time")
+            .containsEntry("occurred_at",null));
+        assertThat(java.util.stream.Stream.concat(first.items().stream(),pageTwo.items().stream()))
+            .hasSize(32).allSatisfy(row -> assertThat(row).containsEntry("cabinet_id",cabinet))
+            .noneSatisfy(row -> assertThat(row.get("record_id")).isIn("other-box","other-cabinet"));
+        assertThat(lockers.activities(admin,gym,cabinet,2,0).items()).anySatisfy(row ->
+            assertThat(row).containsEntry("record_id","other-box").containsEntry("occurred_at","2024-01-02 18:32:05"));
+        assertThat(lockers.deviceAudit(admin,gym,cabinet,"acknowledged",0).items()).hasSize(29);
+        assertThat(lockers.deviceAudit(admin,gym,cabinet,"unknown",0).items()).isEmpty();
+        assertThat(lockers.deviceAudit(admin,gym,another,null,0).items()).isEmpty();
+        var otherScope=new AdminPayload(actor.toString(),"org_admin",UUID.randomUUID().toString(),null);
+        assertThatThrownBy(() -> lockers.activities(otherScope,gym,cabinet,1,0)).isInstanceOf(BizException.class);
+    }
+
+    @Test
     void httpAuthorizationAndAvailabilityRespectsScopeAndOfflineState() {
         assertThat(http.getForEntity("/api/v1/me/lockers",String.class).getStatusCode().value()).isEqualTo(401);
         var userHeaders=new HttpHeaders();

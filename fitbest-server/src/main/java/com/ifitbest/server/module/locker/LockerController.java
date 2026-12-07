@@ -75,8 +75,25 @@ class LockerAdminController {
     Map<String,Object> view(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
                             @RequestParam(defaultValue="0") int offset,
                             @RequestParam(defaultValue="0") int deviceOffset,
-                            @RequestParam(defaultValue="0") int auditOffset) {
-        return lockers.adminView(admin,gym,offset,deviceOffset,auditOffset);
+                            @RequestParam(defaultValue="0") int auditOffset,
+                            @RequestParam(defaultValue="true") boolean includeHistory) {
+        return lockers.adminView(admin,gym,offset,deviceOffset,auditOffset,includeHistory);
+    }
+
+    @GetMapping("/operations")
+    StoreLockers.ActivityPage activities(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
+                                        @RequestParam(required=false) UUID cabinet,
+                                        @RequestParam(required=false) Integer box,
+                                        @RequestParam(defaultValue="0") int offset) {
+        return lockers.activities(admin,gym,cabinet,box,offset);
+    }
+
+    @GetMapping("/audit")
+    StoreLockers.ActivityPage audit(@CurrentAdmin AdminPayload admin, @PathVariable UUID gym,
+                                   @RequestParam(required=false) UUID cabinet,
+                                   @RequestParam(required=false) String state,
+                                   @RequestParam(defaultValue="0") int offset) {
+        return lockers.deviceAudit(admin,gym,cabinet,state,offset);
     }
 
     @PostMapping("/cabinets")

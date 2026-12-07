@@ -7,18 +7,18 @@ type Action = {
   id: string; label: string; readOnly: boolean; lockSelection: boolean; photo: boolean
   example: string; enabled: boolean
 }
-type Result = { requestId: string; state: string; vendorCode: number | null; data: unknown }
+export type DeviceActionResult = { requestId: string; state: string; vendorCode: number | null; data: unknown }
 type Choice = { value: number; label: string }
 export type DeviceAudit = {
   id: string; cabinet_id: string; cabinet_name: string; kind: string; state: string; lock_numbers: string
   admin_id: string; note: string; started_at: string; completed_at: string | null
-  vendor_code: number | null; reconciled_at: string | null; reconciliation_note: string | null
+  local_time: string; vendor_code: number | null; reconciled_at: string | null; reconciliation_note: string | null
 }
 
-const labels: Record<string, string> = {
+export const deviceResultLabels: Record<string, string> = {
   pending: '待设备回包', acknowledged: '设备报告成功', rejected: '设备报告失败', unknown: '结果待核实',
 }
-const kinds: Record<string, string> = {
+export const deviceActionLabels: Record<string, string> = {
   OPEN: '开箱', LOCK: '锁定箱格', UNLOCK: '解锁箱格', CLEAR: '清箱', REBOOT: '重启柜机',
   CABINET_PROFILE: '设置柜机资料', CABINET_STATE: '启用或禁用柜机', SET_TIME: '校准时间',
   DEVICE_PASSWORD: '更改柜机本地登录凭据', ADD_HOURS: '增加柜机可用时间', DELETE_HOURS: '删除柜机可用时间',
@@ -34,8 +34,10 @@ const fieldLabels: Record<string, string> = {
   isOpen: '可用状态', id: '可用时间 ID', boxCount: '箱格数量',
 }
 
-export function DeviceActionsDialog({ cabinet, endpoint, boxes, singleBox, onClose, onChanged }: {
-  cabinet: string; endpoint: string; boxes: Choice[]; singleBox?: boolean; onClose: () => void; onChanged: () => void
+export const boxActionLabels = { OPEN: '开箱', LOCK: '锁定', UNLOCK: '解锁' } as const
+
+export function DeviceActionsDialog({ cabinet, endpoint, boxes, initialLock, onClose, onChanged }: {
+  cabinet: string; endpoint: string; boxes: Choice[]; initialLock: number; onClose: () => void; onChanged: () => void
 }) {
   const [actions, setActions] = useState<Action[]>([])
   const [selected, select] = useState<Action>()
@@ -47,11 +49,11 @@ export function DeviceActionsDialog({ cabinet, endpoint, boxes, singleBox, onClo
   const [requestId, setRequestId] = useState('')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<Result>()
+  const [result, setResult] = useState<DeviceActionResult>()
 
   useEffect(() => {
     const controller = new AbortController()
-    http.get<Action[]>(endpoint, { signal: controller.signal }).then(setActions).catch(() => {
+    http.get<Action[]>(endpoint, { signal: controller.signal }).then(items => setActions(items.filter(action => !Object.hasOwn(boxActionLabels, action.id)))).catch(() => {
       if (!controller.signal.aborted) setError('设备操作加载失败')
     }).finally(() => {
       if (!controller.signal.aborted) setBusy(false)
@@ -63,7 +65,7 @@ export function DeviceActionsDialog({ cabinet, endpoint, boxes, singleBox, onClo
     const action = actions.find(item => item.id === id)
     select(action)
     setRequestId('')
-    setTargets([])
+    setTargets(action?.lockSelection ? [initialLock] : [])
     setPayload(action?.id === 'SET_TIME' ? JSON.stringify({ date: Date.now() }) : action?.example || '{}')
     setNote('')
     setConfirmed(false)
@@ -102,9 +104,9 @@ export function DeviceActionsDialog({ cabinet, endpoint, boxes, singleBox, onClo
         const body = new FormData()
         body.append('input', new Blob([JSON.stringify(input)], { type: 'application/json' }))
         body.append('file', image)
-        setResult(await http.post<Result>(endpoint + '/photo', body))
+        setResult(await http.post<DeviceActionResult>(endpoint + '/photo', body))
       } else {
-        setResult(await http.post<Result>(endpoint, input))
+        setResult(await http.post<DeviceActionResult>(endpoint, input))
       }
       onChanged()
     } catch {
@@ -126,10 +128,8 @@ export function DeviceActionsDialog({ cabinet, endpoint, boxes, singleBox, onClo
       }))} />
     </label>
     {selected?.lockSelection && <label style={field}>目标锁号
-      {singleBox ? <Select options={boxes} value={targets[0]} disabled={busy || Boolean(result)}
-        onChange={value => { setTargets([value]); setConfirmed(false); setRequestId('') }} />
-        : <Select mode="multiple" options={boxes} value={targets} disabled={busy || Boolean(result)}
-          onChange={value => { setTargets(value); setConfirmed(false); setRequestId('') }} />}
+      <Select mode="multiple" options={boxes} value={targets} disabled={busy || Boolean(result)}
+        onChange={value => { setTargets(value); setConfirmed(false); setRequestId('') }} />
     </label>}
     {objectPayload && Object.entries(objectPayload).map(([key, value]) => <label key={key} style={field}>
       {fieldLabels[key] || key}
@@ -157,13 +157,13 @@ export function DeviceActionsDialog({ cabinet, endpoint, boxes, singleBox, onClo
       </label>
       <Checkbox checked={confirmed} disabled={busy || !selected.enabled || Boolean(result)}
         onChange={event => setConfirmed(event.target.checked)}>
-        {singleBox ? '已核对柜机和锁号，并确认目标箱格空置' : '已核对柜机、目标和现场影响'}
+        已核对柜机、目标和现场影响
       </Checkbox>
     </>}
     {error && <Alert type="error" title={error} />}
     {result && <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
       <Alert type={result.state === 'acknowledged' ? 'success' : 'warning'}
-        title={labels[result.state] || result.state}
+        title={deviceResultLabels[result.state] || result.state}
         description={result.vendorCode == null ? result.requestId : '设备结果码 ' + result.vendorCode + ' · ' + result.requestId} />
       {result.data != null && <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 260, overflow: 'auto' }}>
         {JSON.stringify(result.data, null, 2)}
@@ -196,26 +196,28 @@ export function DeviceAuditTable({ rows, loading, canConfigure, base, onChanged 
   }
 
   const columns: TableColumnsType<DeviceAudit> = [
-    { title: '时间', render: (_, row) => new Date(row.started_at).toLocaleString() },
-    { title: '柜机 / 锁号', render: (_, row) => row.cabinet_name + (row.lock_numbers ? ' / ' + row.lock_numbers : '') },
-    { title: '操作', render: (_, row) => kinds[row.kind] || row.kind },
+    { title: '操作时间', dataIndex: 'local_time', width: 176 },
+    { title: '柜机', dataIndex: 'cabinet_name' },
+    { title: '箱格', render: (_, row) => row.lock_numbers || '—' },
+    { title: '操作', render: (_, row) => deviceActionLabels[row.kind] || row.kind },
     { title: '结果', render: (_, row) => <Tag color={row.state === 'unknown' ? 'orange' : undefined}>
-      {labels[row.state] || row.state}{row.reconciled_at ? ' · 已现场核实' : ''}
+      {deviceResultLabels[row.state] || row.state}{row.reconciled_at ? ' · 已现场核实' : ''}
     </Tag> },
-    { title: '原因', dataIndex: 'note' },
-    { title: '操作者', dataIndex: 'admin_id' },
+    { title: '操作说明', render: (_, row) => row.note || '—' },
+    { title: '操作人 ID', dataIndex: 'admin_id' },
+    { title: '设备回执码', render: (_, row) => row.vendor_code ?? '—' },
     { title: '核实说明', render: (_, row) => row.reconciliation_note || '—' },
-    { title: '处置', render: (_, row) => canConfigure && row.state === 'unknown' && !row.reconciled_at &&
-      <Button onClick={() => { setReconciling(row); setNote(''); setVerified(false) }}>登记核实</Button> },
+    { title: '操作', fixed: 'right', width: 104, render: (_, row) => canConfigure && row.state === 'unknown' && !row.reconciled_at &&
+      <Button type="link" size="small" onClick={() => { setReconciling(row); setNote(''); setVerified(false) }}>登记核实</Button> },
   ]
 
   return <>
-    <Table<DeviceAudit> aria-label="后台设备操作审计" columns={columns} rowKey="id" loading={loading}
-      dataSource={rows} scroll={{ x: 1050 }} pagination={false} />
+    <Table<DeviceAudit> aria-label="柜机操作审计" columns={columns} rowKey="id" loading={loading}
+      dataSource={rows} size="middle" scroll={{ x: 1250 }} pagination={false} locale={{ emptyText: '暂无柜机操作审计' }} />
     {reconciling && <Modal title="登记设备操作核实结果" open onCancel={() => setReconciling(undefined)}
       okText="保存" confirmLoading={busy} okButtonProps={{ disabled: !verified || !note.trim() }}
       onOk={() => void reconcile()}>
-      <p>{reconciling.cabinet_name} · {kinds[reconciling.kind] || reconciling.kind}</p>
+      <p>{reconciling.cabinet_name} · {deviceActionLabels[reconciling.kind] || reconciling.kind}</p>
       <label style={field}>核实说明<Input.TextArea maxLength={300} value={note} onChange={event => setNote(event.target.value)} /></label>
       <Checkbox checked={verified} onChange={event => setVerified(event.target.checked)}>已现场核实设备状态和影响范围</Checkbox>
     </Modal>}
