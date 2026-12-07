@@ -42,12 +42,10 @@ export const navigation: { key: string; label: string; pages: MenuPage[] }[] = [
     asset('parts', '配件库存', undefined, context => channelOperations(context) || Boolean(context?.parts?.length)),
   ] },
   { key: 'stores', label: '门店与预约', pages: [
-    page('/gyms', '门店管理'), door('/store-reservations', '预约记录'),
+    page('/gyms', '门店管理'),
     door('/store-reservations/rules', '预约规则', assetManager),
-    door('/store-reservations/schedule', '每周排班', assetManager),
-    door('/store-reservations/exceptions', '日期例外', assetManager),
-    door('/store-reservations/closures', '临时闭店', assetManager),
-    platform('/store-reservations/verification', '预约入口验收'),
+    door('/store-reservations/schedule', '排班管理', assetManager),
+    door('/store-reservations', '预约记录'),
   ] },
   { key: 'access', label: '门禁管理', pages: [
     door('/door-access/hik-setup', '海康初始化配置', assetManager),

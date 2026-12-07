@@ -32,7 +32,12 @@ class StoreLockers {
         g.status='active' AND NOT EXISTS (
           SELECT 1 FROM store_reservation_rules rule CROSS JOIN LATERAL jsonb_array_elements(rule.exceptions) e(item)
           WHERE rule.gym_id=g.id AND e.item->>'date'=to_char(clock_timestamp() AT TIME ZONE g.timezone,'YYYY-MM-DD')
-            AND e.item->'periods'='[]'::jsonb)
+            AND e.item->>'closed' IS NULL AND e.item->'periods'='[]'::jsonb)
+        AND NOT EXISTS (
+          SELECT 1 FROM store_reservation_rules rule CROSS JOIN LATERAL jsonb_array_elements(rule.closures) c(item)
+          WHERE rule.gym_id=g.id
+            AND clock_timestamp() AT TIME ZONE g.timezone >= (c.item->>'start')::timestamp
+            AND clock_timestamp() AT TIME ZONE g.timezone < (c.item->>'end')::timestamp)
         """.strip();
 
     private static final String BOXES = """

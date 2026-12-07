@@ -32,6 +32,8 @@ class StoreReservationEvents {
         this.transactions = transactions;
     }
 
+    private record Passage(OffsetDateTime time, String reference) {}
+
     boolean markEntered(Map<String, Object> booking) {
         UUID id = (UUID) booking.get("id");
         var target = access.first("""
@@ -46,10 +48,35 @@ class StoreReservationEvents {
         var to = ends.isBefore(now) ? ends : now;
         if (!to.isAfter(opens)) return false;
         var zone = ZoneId.of((String) booking.get("timezone"));
+        var devices = db.queryForList("SELECT device_id FROM door_access_grants WHERE reservation_id=? ORDER BY device_id",
+            UUID.class,id);
+        Passage earliest = null;
+        for (UUID device : devices) {
+            var match = passage(booking, target, device, opens, ends, to, zone);
+            if (match != null && (earliest == null || match.time().isBefore(earliest.time()))) earliest = match;
+        }
+        if (earliest == null) return false;
+        if (db.update("""
+            UPDATE store_reservations SET entered_at=?,entry_reference=?,state='confirmed'
+            WHERE id=? AND state<>'cancelled' AND entered_at IS NULL
+            """, earliest.time(), earliest.reference(), id) == 1) {
+            billing.settle(id, earliest.time(), false);
+            if ("cancel_pending".equals(booking.get("state")) && ends.isAfter(now)) {
+                db.update("UPDATE door_access_grants g SET allowed=true,state='queued'," + DoorAccessService.RESET
+                    + " WHERE reservation_id=? AND NOT allowed AND EXISTS (SELECT 1 FROM users WHERE id=g.user_id AND status='active')"
+                    + " AND EXISTS(SELECT 1 FROM gyms s JOIN door_access_members m ON m.org_id=s.org_id WHERE s.id=g.gym_id"
+                    + " AND m.user_id=g.user_id AND (m.face_id IS NOT NULL OR m.card_id IS NOT NULL))", id);
+            }
+        }
+        return true;
+    }
+
+    private Passage passage(Map<String, Object> booking, Map<String, Object> target, UUID device,
+                            OffsetDateTime opens, OffsetDateTime ends, OffsetDateTime to, ZoneId zone) {
+        Passage earliest = null;
         try {
-            var site = cloud.site((UUID) booking.get("gym_id"), (UUID) target.get("org_id"),
-                (UUID) booking.get("device_id"), null);
-            if (!site.authTeamNo().equals(target.get("remote_team"))) return false;
+            var site = cloud.site((UUID) booking.get("gym_id"), (UUID) target.get("org_id"), device, null);
+            if (!site.authTeamNo().equals(target.get("remote_team"))) return null;
             String door = cloud.permissionTarget(site);
             String entrance = door.equals(site.deviceSerial()) ? door + "-1" : door;
             String person = (String) target.get("remote_person");
@@ -58,7 +85,7 @@ class StoreReservationEvents {
             for (int page = 1; page <= 5; page++) {
                 var response = cloud.reservationEvents(site, door, person, from, until, page);
                 var events = response.path("data");
-                if (!events.isArray()) return false;
+                if (!events.isArray()) break;
                 for (var event : events) {
                     String serial = event.path("deviceSerial").asText();
                     int kind = event.path("accessType").asInt();
@@ -68,32 +95,22 @@ class StoreReservationEvents {
                         || event.path("authResult").asInt() != 1 || (kind != 2 && kind != 4)
                         || reference.isBlank() || reference.length() > 128) continue;
                     var time = eventTime(event.path("gmtCreate").asText(), zone);
-                    if (time == null || time.isBefore(opens) || !time.isBefore(ends) || time.isAfter(now)) continue;
+                    if (time == null || time.isBefore(opens) || !time.isBefore(ends) || time.isAfter(to)) continue;
+                    if (earliest != null && !time.isBefore(earliest.time())) continue;
                     var owner = access.first("""
-                        SELECT id FROM store_reservations WHERE user_id=? AND device_id=?
-                          AND (state<>'cancelled' OR entered_at IS NOT NULL) AND opens_at<=? AND ends_at>?
-                        ORDER BY (starts_at<=?) DESC,starts_at,id LIMIT 1
-                        """, booking.get("user_id"), booking.get("device_id"), time, time, time);
-                    if (owner == null || !id.equals(owner.get("id"))) continue;
-                    db.update("""
-                        UPDATE store_reservations SET entered_at=?,entry_reference=?,state='confirmed'
-                        WHERE id=? AND state<>'cancelled' AND entered_at IS NULL
-                        """, time, reference, id);
-                    billing.settle(id, time, false);
-                    if ("cancel_pending".equals(booking.get("state")) && ends.isAfter(now)) {
-                        db.update("UPDATE door_access_grants g SET allowed=true,state='queued'," + DoorAccessService.RESET
-                            + " WHERE reservation_id=? AND NOT allowed AND EXISTS (SELECT 1 FROM users WHERE id=g.user_id AND status='active')"
-                            + " AND EXISTS(SELECT 1 FROM gyms s JOIN door_access_members m ON m.org_id=s.org_id WHERE s.id=g.gym_id"
-                            + " AND m.user_id=g.user_id AND (m.face_id IS NOT NULL OR m.card_id IS NOT NULL))", id);
-                    }
-                    return true;
+                        SELECT b.id FROM store_reservations b JOIN door_access_grants g ON g.reservation_id=b.id
+                        WHERE b.user_id=? AND g.device_id=? AND (b.state<>'cancelled' OR b.entered_at IS NOT NULL)
+                          AND b.opens_at<=? AND b.ends_at>?
+                        ORDER BY (b.starts_at<=?) DESC,b.starts_at,b.id LIMIT 1
+                        """, booking.get("user_id"), device, time, time, time);
+                    if (owner != null && booking.get("id").equals(owner.get("id"))) earliest = new Passage(time, reference);
                 }
                 if (events.size() < 20 || page * 20 >= response.path("count").asInt(Integer.MAX_VALUE)) break;
             }
         } catch (DoorAccessCloud.Failure | IllegalStateException e) {
-            // The vendor's eventual-consistency API cannot establish that an event did not occur.
+            // A failure on one entrance does not discard verified passages on the others.
         }
-        return false;
+        return earliest;
     }
 
     @Scheduled(fixedDelayString = "${FITBEST_RESERVATION_MONITOR_MS:15000}",
@@ -104,7 +121,7 @@ class StoreReservationEvents {
             var row = access.first("""
                 SELECT b.id,b.user_id,s.name,b.starts_at,b.timezone,n.available_method
                 FROM store_reservations b JOIN gyms s ON s.id=b.gym_id
-                JOIN door_access_grants g ON g.reservation_id=b.id
+                """ + StoreReservations.BOOKING_GRANTS + """
                 CROSS JOIN LATERAL (
                     SELECT CASE
                         WHEN g.face_state='active' AND g.card_state IN ('queued','syncing','failed')

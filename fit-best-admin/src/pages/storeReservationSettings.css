@@ -1,0 +1,257 @@
+.reservation-rule-panel {
+  padding: 24px;
+}
+
+.reservation-rule-fields {
+  display: grid;
+  grid-template-columns: minmax(135px, max-content) minmax(180px, 460px);
+  align-items: start;
+  column-gap: 20px;
+  row-gap: 18px;
+}
+
+.reservation-rule-fields > label {
+  padding-block: 6px;
+  color: #45454e;
+}
+
+.reservation-rule-fields > .ant-switch {
+  justify-self: start;
+  margin-top: 5px;
+}
+
+.reservation-rule-fields .ant-input-number {
+  width: 140px;
+}
+
+.reservation-rule-save {
+  grid-column: 2;
+}
+
+.reservation-field-help {
+  color: #595959;
+  font-size: 13px;
+  margin: 6px 0 0;
+}
+
+.reservation-schedule-actions {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reservation-schedule-panel {
+  min-width: 0;
+}
+
+.reservation-week-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  color: #45454e;
+  border-bottom: 1px solid var(--admin-line);
+}
+
+.reservation-week-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reservation-week-legend span:last-child {
+  margin-inline-start: auto;
+}
+
+.reservation-week-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.reservation-week-count-label { font-weight: 600; }
+
+.reservation-week-legend .open { background: #23824d; }
+.reservation-week-legend .unavailable { background: #6c6e78; }
+.reservation-week-legend .closed { background: #ce292e; }
+
+.reservation-week-scroll { overflow-x: auto; }
+
+.reservation-week {
+  display: grid;
+  grid-template-columns: 62px repeat(7, minmax(116px, 1fr));
+  min-width: 875px;
+  padding-bottom: 13px;
+}
+
+.reservation-week-clock > :first-child,
+.reservation-week-day {
+  height: 54px;
+  background: #fafafb;
+  border-bottom: 1px solid var(--admin-line);
+  padding: 8px 10px;
+  color: #45454e;
+}
+
+.reservation-week-clock > :first-child { display: grid; place-items: center; }
+
+.reservation-week-day {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  gap: 3px 7px;
+  border-inline-start: 1px solid var(--admin-line);
+}
+
+.reservation-week-day .ant-tag { margin-inline-end: 0; }
+
+.reservation-week-today {
+  background: #fff1ef;
+  color: #a51d22;
+}
+
+.reservation-week-lane {
+  position: relative;
+  height: var(--reservation-grid-height, 620px);
+  border-inline-start: 1px solid var(--admin-line);
+  border-bottom: 1px solid var(--admin-line);
+  background: #fff;
+}
+
+.reservation-week-clock .reservation-week-lane {
+  background: #fff;
+  border-inline-start: 0;
+}
+
+.reservation-week-clock .reservation-week-lane span {
+  position: absolute;
+  inset-inline: 0 8px;
+  transform: translateY(-50%);
+  text-align: end;
+  font-size: 12px;
+  color: #595959;
+}
+
+.reservation-week-clock .reservation-week-lane span:first-child { transform: none; }
+.reservation-week-clock .reservation-week-lane span:last-child { transform: translateY(-100%); }
+
+.reservation-week-hour-line {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid #f0eff1;
+}
+
+.reservation-week-slot,
+.reservation-week-closed {
+  position: absolute;
+  inset-inline: 3px;
+  overflow: hidden;
+  border-radius: 4px;
+  border-inline-start: 3px solid;
+  padding-inline: 5px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.reservation-week-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: #f0f0f2;
+  color: #45454e;
+  border-color: #82838c;
+}
+
+.reservation-week-slot.open {
+  background: #e0f4e8;
+  color: #134d30;
+  border-color: #23824d;
+}
+
+.reservation-week-slot.closed {
+  inset-inline-end: 44%;
+  background: #f9e9e9;
+  color: #8b1c25;
+  border-color: #d05c64;
+}
+
+.reservation-week-slot.compact { flex-direction: row; align-items: center; justify-content: flex-start; gap: 3px; }
+.reservation-week-slot.compact span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.reservation-week-closed {
+  z-index: 1;
+  inset-inline-start: 57%;
+  background: #ffdfe2;
+  color: #8b1c25;
+  border-color: #ce292e;
+  display: grid;
+  align-content: center;
+  text-align: center;
+  padding-inline: 1px;
+  white-space: nowrap;
+}
+
+.reservation-week-all-day {
+  inset-inline: 3px;
+  z-index: 0;
+}
+
+.reservation-week-lane:has(.reservation-week-all-day) .reservation-week-slot { z-index: 1; }
+
+.reservation-inline-field { display: flex; align-items: center; gap: 12px; }
+
+.reservation-field-error { color: var(--ant-color-error, #b82026); margin: 0; font-size: 13px; }
+
+.reservation-editor, .reservation-periods {
+  display: grid;
+  gap: 12px;
+}
+
+.reservation-editor { margin-top: 12px; }
+
+.reservation-weekday-picker {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.reservation-weekday-picker legend { margin-bottom: 6px; }
+
+.reservation-weekday-picker .ant-checkbox-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.reservation-week-slot span { font-variant-numeric: tabular-nums; }
+
+.reservation-editor label, .reservation-periods label, .reservation-periods > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reservation-periods > div { flex-wrap: wrap; }
+.reservation-periods > button { justify-self: start; }
+.reservation-periods .ant-input-number { width: 76px; }
+
+@media (max-width: 520px) {
+  .reservation-rule-panel { padding: 16px; }
+  .reservation-rule-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .reservation-rule-save { grid-column: 1; margin-top: 8px; }
+  .reservation-editor > label { align-items: flex-start; flex-direction: column; }
+}
+
+.reservation-record-pages {
+  justify-content: flex-end;
+  padding: 12px 16px;
+}
+
+.reservation-booking-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 10px 0 14px;
+}

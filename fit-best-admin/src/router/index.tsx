@@ -31,6 +31,7 @@ const DoorLogs = lazy(() => import('@/pages/door-access/Operations').then(module
 const DoorMembers = lazy(() => import('@/pages/door-access/Members'))
 const Membership = lazy(() => import('@/pages/membership'))
 const StoreReservations = lazy(() => import('@/pages/StoreReservations'))
+const StoreReservationSettings = lazy(() => import('@/pages/StoreReservationSettings'))
 const StoreLockers = lazy(() => import('@/pages/StoreLockers'))
 const Audit = lazy(() => import('@/pages/audit'))
 const Accounts = lazy(() => import('@/pages/system/Accounts'))
@@ -71,6 +72,11 @@ function screen(path: string, component: React.ReactNode) {
   const menu = menuPages.get('/' + path)
   const allowed = menu?.allowed
   return { path, handle: menu?.label, element: allowed ? <Restricted allowed={allowed}>{component}</Restricted> : withSuspense(component) }
+}
+
+function LegacyReservationSettings({ target }: { target: 'rules' | 'schedule' }) {
+  const { search } = useLocation()
+  return <Navigate replace to={'/store-reservations/' + target + search} />
 }
 
 function LegacyLockerHistory() {
@@ -138,11 +144,11 @@ export const router = createBrowserRouter(
           screen('feedback', <Feedback />),
           screen('message-records', <MessageRecords />),
           screen('store-reservations', <StoreReservations key="bookings" />),
-          screen('store-reservations/rules', <StoreReservations key="rules" view="rules" />),
-          screen('store-reservations/schedule', <StoreReservations key="schedule" view="schedule" />),
-          screen('store-reservations/exceptions', <StoreReservations key="exceptions" view="exceptions" />),
-          screen('store-reservations/closures', <StoreReservations key="closures" view="closures" />),
-          screen('store-reservations/verification', <StoreReservations key="verification" view="verification" />),
+          screen('store-reservations/rules', <StoreReservationSettings key="rules" view="rules" />),
+          screen('store-reservations/schedule', <StoreReservationSettings key="schedule" view="schedule" />),
+          { path: 'store-reservations/exceptions', element: <LegacyReservationSettings target="schedule" /> },
+          { path: 'store-reservations/closures', element: <LegacyReservationSettings target="schedule" /> },
+          { path: 'store-reservations/verification', element: <LegacyReservationSettings target="rules" /> },
           screen('store-lockers', <StoreLockers key="cabinets" />),
           screen('store-lockers/boxes', <StoreLockers key="boxes" view="boxes" />),
           screen('store-lockers/operations', <StoreLockers key="operations" view="operations" />),

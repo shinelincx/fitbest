@@ -355,6 +355,76 @@ class DoorAccessPostgresTest {
     }
 
     @Test
+    void businessHoursHolidayCalendarAndDateOverridesShareTheSchedule() throws Exception {
+        UUID org = UUID.randomUUID(), gym = UUID.randomUUID(), actor = UUID.randomUUID();
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?,'排班例外验收',?)", org, org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code,timezone) VALUES (?,?,'排班例外门店',?,'Asia/Shanghai')",
+            gym, org, gym.toString());
+        String token = admin(actor, org, "org_admin", null, testPhone(actor));
+        String path = "/api/v1/admin/store-reservations/gyms/" + gym;
+        String datePath = path + "/date-exception/";
+        var mapper = new ObjectMapper();
+        var regular = Map.of("day", 1, "start", "10:00", "end", "11:00", "capacity", 3);
+        var early = Map.of("day", 1, "start", "07:00", "end", "08:00", "capacity", 2);
+        assertThat(call(HttpMethod.PUT, path + "?section=schedule", token,
+            Map.of("weekly", List.of(regular, early), "closedOnHolidays", true)).getStatusCode().value()).isEqualTo(200);
+        var rule = call(HttpMethod.PUT, path + "?section=rules", token,
+            Map.of("enabled", false, "daysAhead", 14, "cutoffMinutes", 0, "earlyMinutes", 0,
+                "businessStart", "09:30", "businessEnd", "22:00"));
+        assertThat(rule.getStatusCode().value()).as(rule.getBody()).isEqualTo(200);
+        assertThat(mapper.readTree(rule.getBody()).path("closedOnHolidays").asBoolean()).isTrue();
+        assertThat(mapper.readTree(rule.getBody()).path("weekly")).hasSize(2);
+        var qingming = mapper.readTree(call(HttpMethod.GET, path + "/schedule?week=2027-04-05", token, null).getBody());
+        assertThat(qingming.path("holidays").get(0).asText()).isEqualTo("2027-04-05");
+        assertThat(qingming.path("slots")).hasSize(1);
+        assertThat(qingming.path("slots").get(0).path("state").asText()).isEqualTo("closed");
+        for (var date : List.of("2027-02-05", "2027-02-08", "2027-05-02", "2027-06-09", "2027-09-15")) {
+            assertThat(mapper.readTree(call(HttpMethod.GET, datePath + date, token, null).getBody())
+                .path("holiday").asBoolean()).as(date).isTrue();
+        }
+        var target = datePath + "2027-05-03";
+        var baseline = mapper.readTree(call(HttpMethod.GET, target, token, null).getBody());
+        assertThat(baseline.path("configured").asBoolean()).isFalse();
+        assertThat(baseline.path("holiday").asBoolean()).isFalse();
+        assertThat(baseline.path("periods")).hasSize(1);
+        assertThat(baseline.path("periods").get(0).path("capacity").asInt()).isEqualTo(3);
+        assertThat(call(HttpMethod.PUT, target, token, Map.of("periods", List.of(early)))
+            .getStatusCode().value()).isEqualTo(400);
+        var periods = List.of(Map.of("start", "10:15", "end", "11:15", "capacity", 5, "enabled", false),
+            Map.of("start", "12:00", "end", "13:00", "capacity", 9, "enabled", true));
+        assertThat(call(HttpMethod.PUT, target, token, Map.of("closed", false, "periods", periods))
+            .getStatusCode().value()).isEqualTo(200);
+        var edited = mapper.readTree(call(HttpMethod.GET, target, token, null).getBody());
+        assertThat(edited.path("configured").asBoolean()).isTrue();
+        assertThat(edited.path("periods").get(0).path("start").asText()).startsWith("10:15");
+        assertThat(edited.path("periods").get(0).path("enabled").asBoolean()).isFalse();
+        assertThat(edited.path("periods").get(1).path("capacity").asInt()).isEqualTo(9);
+        assertThat(call(HttpMethod.PUT, target, token, Map.of("closed", true, "periods", periods))
+            .getStatusCode().value()).isEqualTo(200);
+        var closed = mapper.readTree(call(HttpMethod.GET, target, token, null).getBody());
+        assertThat(closed.path("closed").asBoolean()).isTrue();
+        assertThat(closed.path("periods")).hasSize(2);
+        assertThat(call(HttpMethod.PUT, datePath + "2027-05-04", token, Map.of("closed", true, "periods", List.of()))
+            .getStatusCode().value()).isEqualTo(200);
+        var restored = call(HttpMethod.DELETE, target, token, null);
+        assertThat(restored.getStatusCode().value()).as(restored.getBody()).isEqualTo(200);
+        assertThat(mapper.readTree(restored.getBody()).path("exceptions").get(0).path("date").asText()).isEqualTo("2027-05-04");
+        assertThat(mapper.readTree(call(HttpMethod.GET, target, token, null).getBody())).isEqualTo(baseline);
+
+        assertThat(call(HttpMethod.PUT, path + "?section=rules", token,
+            Map.of("enabled", false, "daysAhead", 14, "cutoffMinutes", 0, "earlyMinutes", 0,
+                "businessStart", "22:00", "businessEnd", "02:00")).getStatusCode().value()).isEqualTo(200);
+        var overnight = List.of(Map.of("day", 7, "start", "23:00", "end", "01:00", "capacity", 4),
+            Map.of("day", 1, "start", "01:00", "end", "02:00", "capacity", 5));
+        assertThat(call(HttpMethod.PUT, path + "?section=schedule", token, Map.of("weekly", overnight))
+            .getStatusCode().value()).isEqualTo(200);
+        var sunday = mapper.readTree(call(HttpMethod.GET, path + "/schedule?week=2027-03-29", token, null).getBody());
+        assertThat(sunday.path("slots")).hasSize(2);
+        assertThat(sunday.path("slots").get(0).path("state").asText()).isEqualTo("closed");
+        assertThat(sunday.path("slots").get(1).path("state").asText()).isEqualTo("closed");
+    }
+
+    @Test
     void independentlySavedAssetRecordsPreserveRelatedFieldsAndIdentity() throws Exception {
         UUID org = UUID.randomUUID();
         UUID actor = UUID.randomUUID();
@@ -396,6 +466,100 @@ class DoorAccessPostgresTest {
     }
 
     @Test
+    void ongoingReservationUsesMultipleEntrancesAndTimedClosureKeepsVerifiedAdmission() throws Exception {
+        UUID org=UUID.randomUUID(), gym=UUID.randomUUID(), front=UUID.randomUUID(), side=UUID.randomUUID();
+        UUID actor=UUID.randomUUID(), user=UUID.randomUUID();
+        String team="T-"+org, sideSerial="D-"+side;
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?,'多入口测试',?)",org,org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code,timezone) VALUES (?,?,'多入口门店',?,'UTC')",gym,org,gym.toString());
+        db.update("INSERT INTO door_access_teams(org_id,auth_team_no,department_no,enabled) VALUES (?,?,'DEP',true)",org,team);
+        for (UUID device : List.of(front,side)) {
+            db.update("""
+                INSERT INTO door_access_devices(id,org_id,gym_id,auth_team_no,serial,name,enabled,managed)
+                VALUES(?,?,?,?,?,?,true,true)
+                """,device,org,gym,team,"D-"+device,device.equals(front) ? "正门" : "侧门");
+        }
+        try {
+            String platform=admin(actor,org,"super",null,testPhone(actor));
+            settings.save(new DoorAccessSettings.Credentials("test-key",
+                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()),"test-developer",true,true,APP_NO),true);
+            String config="/api/v1/admin/store-reservations/gyms/"+gym;
+            String token=reservationUser(org,user);
+            var now=java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+            var start=now.minusMinutes(5);
+            var end=now.plusMinutes(45);
+            var rule=Map.of("enabled",true,"deviceIds",List.of(front,side),"daysAhead",7,"cutoffMinutes",0,"earlyMinutes",0,
+                "weekly",List.of(Map.of("day",start.getDayOfWeek().getValue(),"start",start.toLocalTime().toString(),
+                    "end",end.toLocalTime().toString(),"capacity",3)), "exceptions",List.of());
+            assertThat(call(HttpMethod.PUT,config,platform,rule).getStatusCode().value()).isEqualTo(200);
+            var mapper=new ObjectMapper();
+            String availabilityPath = "/api/v1/me/store-reservations/gyms/"+gym+"/slots";
+            String dateConfig = config + "/date-exception/" + start.toLocalDate();
+            var off = Map.of("start", start.toLocalTime().toString(), "end", end.toLocalTime().toString(),
+                "capacity", 3, "enabled", false);
+            assertThat(call(HttpMethod.PUT, dateConfig, platform, Map.of("closed", false, "periods", List.of(off)))
+                .getStatusCode().value()).isEqualTo(200);
+            assertThat(mapper.readTree(call(HttpMethod.GET, availabilityPath, token, null).getBody()).path("slots"))
+                .noneMatch(slot -> java.time.OffsetDateTime.parse(slot.path("startsAt").asText()).isEqual(start));
+            assertThat(call(HttpMethod.POST, "/api/v1/me/store-reservations", token,
+                Map.of("gymId",gym,"startsAt",start.toString(),"endsAt",end.toString(),"benefitId",UUID.randomUUID(),"quotedAmount",1))
+                .getStatusCode().value()).isEqualTo(409);
+            assertThat(call(HttpMethod.DELETE, dateConfig, platform, null).getStatusCode().value()).isEqualTo(200);
+            var slots=mapper.readTree(call(HttpMethod.GET,availabilityPath,token,null).getBody()).path("slots");
+            assertThat(slots).anySatisfy(slot -> {
+                assertThat(java.time.OffsetDateTime.parse(slot.path("startsAt").asText())).isEqualTo(start);
+                assertThat(java.time.OffsetDateTime.parse(slot.path("cutoffAt").asText())).isEqualTo(end);
+            });
+            String userBookings="/api/v1/me/store-reservations";
+            var reservation=call(HttpMethod.POST,userBookings,token,Map.of("gymId",gym,"startsAt",start.toString(),
+                "endsAt",end.toString(),"benefitId",visitCard(org,gym,user),"quotedAmount",1));
+            assertThat(reservation.getStatusCode().value()).as(reservation.getBody()).isEqualTo(200);
+            UUID id=UUID.fromString(mapper.readTree(reservation.getBody()).path("id").asText());
+            assertThat(db.queryForList("SELECT device_id FROM door_access_grants WHERE reservation_id=?",UUID.class,id))
+                .containsExactlyInAnyOrder(front,side);
+            assertThat(mapper.readTree(call(HttpMethod.GET,userBookings,token,null).getBody())).hasSize(1);
+            var schedule = config+"/schedule?week="+start.toLocalDate();
+            db.update("""
+                INSERT INTO store_reservations(id,user_id,gym_id,device_id,starts_at,ends_at,opens_at,timezone,cutoff_minutes,state)
+                SELECT ?,user_id,gym_id,device_id,starts_at,ends_at,opens_at,timezone,cutoff_minutes,'cancelled'
+                FROM store_reservations WHERE id=?
+                """,UUID.randomUUID(),id);
+            assertThat(mapper.readTree(call(HttpMethod.GET,schedule,platform,null).getBody()).path("slots")).anySatisfy(item -> {
+                assertThat(java.time.OffsetDateTime.parse(item.path("start").asText())).isEqualTo(start);
+                assertThat(item.path("booked").asInt()).isEqualTo(1);
+                assertThat(item.path("remaining").asInt()).isEqualTo(2);
+            });
+            db.update("UPDATE door_access_members SET remote_team=?,remote_person='PERSON-TEST' WHERE org_id=? AND user_id=?",
+                team,org,user);
+            FAKE.reservationEvents.set(List.of(Map.of("personNo","PERSON-TEST","deviceSerial",sideSerial,
+                "accessType",4,"authResult",1,"originId","side-entry","gmtCreate",now.minusMinutes(1).toString())));
+            events.monitor();
+            assertThat(db.queryForObject("SELECT entry_reference FROM store_reservations WHERE id=?",String.class,id))
+                .isEqualTo("side-entry");
+            assertThat(call(HttpMethod.GET,userBookings+"/"+id,token,null).getBody()).contains("\"billing_state\":\"settled\"");
+            var from=now.plusMinutes(15).toLocalDateTime();
+            var until=now.plusMinutes(25).toLocalDateTime();
+            assertThat(call(HttpMethod.GET,config+"/closure?start="+from+"&end="+until,platform,null).getBody()).contains(id.toString());
+            assertThat(call(HttpMethod.POST,config+"/closure",platform,Map.of("start",from.toString(),"end",until.toString(),"reason","临时维护"))
+                .getStatusCode().value()).isEqualTo(200);
+            assertThat(mapper.readTree(call(HttpMethod.GET,schedule,platform,null).getBody()).path("slots")).anySatisfy(item -> {
+                assertThat(java.time.OffsetDateTime.parse(item.path("start").asText())).isEqualTo(start);
+                assertThat(item.path("state").asText()).isEqualTo("closed");
+                assertThat(item.path("booked").asInt()).isEqualTo(1);
+                assertThat(item.path("remaining").asInt()).isZero();
+            });
+            assertThat(call(HttpMethod.GET,userBookings+"/"+id,token,null).getBody()).contains("\"state\":\"confirmed\"","\"billing_state\":\"settled\"");
+            assertThat(call(HttpMethod.PUT,config+"?section=rules",platform,Map.of("enabled",true,"deviceIds",List.of(side),
+                "daysAhead",7,"cutoffMinutes",1500,"earlyMinutes",0)).getStatusCode().value()).isEqualTo(200);
+            assertThat(db.queryForObject("SELECT count(*) FROM door_access_grants WHERE reservation_id=?",Integer.class,id)).isEqualTo(2);
+        } finally {
+            FAKE.reservationEvents.set(List.of());
+            db.update("DELETE FROM door_access_application WHERE id=1");
+            clearReservationFixture(org,gym);
+        }
+    }
+
+    @Test
     void concurrentRequestsReserveOnlyOneSeatAndCancellationReturnsIt() throws Exception {
         UUID org = UUID.randomUUID();
         UUID gym = UUID.randomUUID();
@@ -415,9 +579,6 @@ class DoorAccessPostgresTest {
             settings.save(new DoorAccessSettings.Credentials("test-key",
                 Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true, APP_NO), true);
             String configPath = "/api/v1/admin/store-reservations/gyms/" + gym;
-            assertThat(call(HttpMethod.POST, configPath + "/devices/verification", platform, Map.of(
-                "deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", false))
-                .getStatusCode().is2xxSuccessful()).isTrue();
             var tomorrow = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1);
             var start = tomorrow.atTime(18, 0).atOffset(java.time.ZoneOffset.UTC);
             assertThat(call(HttpMethod.PUT, configPath, platform, Map.of(
@@ -554,9 +715,11 @@ class DoorAccessPostgresTest {
             assertThat(call(HttpMethod.POST, endpoint, platform, input).getStatusCode().value()).isEqualTo(400);
             input.put("mode", "window");
             assertThat(call(HttpMethod.POST, endpoint, platform, input).getStatusCode().value()).isEqualTo(409);
-            assertThat(call(HttpMethod.POST, "/api/v1/admin/store-reservations/gyms/" + gym + "/devices/verification",
-                platform, Map.of("deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", false))
-                .getStatusCode().value()).isEqualTo(200);
+            db.update("""
+                INSERT INTO store_reservation_device_checks(device_id,evidence,min_lead_minutes,team,timezone,gym_id,app_revision)
+                SELECT d.id,'独立时间段授权测试',5,d.auth_team_no,s.timezone,s.id,?
+                FROM door_access_devices d JOIN gyms s ON s.id=d.gym_id WHERE d.id=?
+                """,settings.application().revision(),device);
             var grant = UUID.fromString(receipt(call(HttpMethod.POST, endpoint, platform, input)));
             assertThat(call(HttpMethod.POST, endpoint, platform, input).getStatusCode().value()).isEqualTo(409);
             stepTarget(user, grant);
@@ -604,9 +767,6 @@ class DoorAccessPostgresTest {
             settings.save(new DoorAccessSettings.Credentials("test-key",
                 Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true, APP_NO), true);
             var configPath = "/api/v1/admin/store-reservations/gyms/" + gym;
-            assertThat(call(HttpMethod.POST, configPath + "/devices/verification", platform, Map.of(
-                "deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", true))
-                .getStatusCode().is2xxSuccessful()).isTrue();
             var tomorrow = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1);
             var start = tomorrow.atTime(18, 0).atOffset(java.time.ZoneOffset.UTC);
             assertThat(call(HttpMethod.PUT, configPath, platform, Map.of(

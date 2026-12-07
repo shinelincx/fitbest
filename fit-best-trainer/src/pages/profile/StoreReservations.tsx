@@ -128,7 +128,10 @@ function SlotPicker({ gym, slots, bookings, busy, now, requirement, onAction }: 
   const cutoffOffsets = new Set(visible.filter(slot => slot.cutoffAt).map(slot =>
     (Date.parse(slot.startsAt) - Date.parse(slot.cutoffAt!)) / 60000))
   const [minutes] = cutoffOffsets
-  const cutoffRule = cutoffOffsets.size !== 1 || !Number.isInteger(minutes)
+  const datedSlots = visible.filter(slot => slot.cutoffAt)
+  const untilEnd = datedSlots.length > 0 && datedSlots.every(slot =>
+    Date.parse(slot.cutoffAt!) === Date.parse(slot.endsAt))
+  const cutoffRule = untilEnd ? t('每个时段结束前均可预约。') : cutoffOffsets.size !== 1 || !Number.isInteger(minutes)
     ? t('各时段的预约截止时间请查看时段详情。')
     : minutes === 0 ? t('时段开始时截止预约。')
     : minutes > 0 ? t('每个时段开始前 {{minutes}} 分钟截止预约。', { minutes })

@@ -1,5 +1,7 @@
 package com.ifitbest.server.module.dooraccess;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -9,6 +11,7 @@ import com.ifitbest.server.common.auth.CurrentUser;
 import com.ifitbest.server.common.auth.AuthedAdmin;
 import com.ifitbest.server.common.auth.CurrentAdmin;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -56,9 +59,29 @@ class StoreReservationController {
         return reservations.devices(actor, gym);
     }
 
-    @PostMapping("/gyms/{gym}/devices/verification")
-    void verify(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym, @RequestBody StoreReservations.DeviceCheck check) {
-        reservations.verifyDevice(actor, gym, check);
+    @GetMapping("/gyms/{gym}/schedule")
+    StoreReservations.WeekSchedule schedule(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+                                             @RequestParam(required=false) LocalDate week) {
+        return reservations.schedule(actor,gym,week);
+    }
+
+    @GetMapping("/gyms/{gym}/date-exception/{date}")
+    StoreReservations.DateSchedule dateSchedule(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+                                                 @PathVariable @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate date) {
+        return reservations.dateSchedule(actor, gym, date);
+    }
+
+    @PutMapping("/gyms/{gym}/date-exception/{date}")
+    StoreReservations.Rule saveDateException(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+                                              @PathVariable @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate date,
+                                              @RequestBody StoreReservations.DateException input) {
+        return reservations.saveDateException(actor, gym, date, input);
+    }
+
+    @DeleteMapping("/gyms/{gym}/date-exception/{date}")
+    StoreReservations.Rule removeDateException(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+                                                @PathVariable @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate date) {
+        return reservations.saveDateException(actor, gym, date, null);
     }
 
     @GetMapping("/gyms/{gym}/bookings")
@@ -70,8 +93,10 @@ class StoreReservationController {
 
     @GetMapping("/gyms/{gym}/closure")
     List<Map<String, Object>> impact(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
-                                    @RequestParam java.time.LocalDate date) {
-        return reservations.impact(actor, gym, date);
+                                    @RequestParam(required=false) LocalDate date,
+                                    @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime start,
+                                    @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime end) {
+        return reservations.impact(actor,gym,new StoreReservations.Closure(date,start,end,null));
     }
 
     @PostMapping("/gyms/{gym}/closure")

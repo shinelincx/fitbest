@@ -840,41 +840,217 @@ test('数据字典可在选定市下新增区县', async ({ page }) => {
 })
 
 
-test('门店预约规则按店保存最晚预约分钟数', async ({ page }) => {
+test('门店预约规则支持多个入口并在周视图查看排班变化', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-07T08:00:00Z'))
   await useFixtureAccount(page, platformAdmin)
   await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
-  await page.route('**/admin/gyms', route => route.fulfill({ json: [{ id: 'gym-1', name: '试点门店', orgName: '测试组织' }] }))
-  await page.route('**/admin/store-reservations/gyms/gym-1/bookings*', route => route.fulfill({ json: [] }))
-  await page.route('**/admin/store-reservations/gyms/gym-1/devices', route => route.fulfill({ json: [] }))
-  const initial = { enabled: false, deviceId: null, daysAhead: 7, cutoffMinutes: null, earlyMinutes: 0, weekly: [], exceptions: [] }
-  let saved = initial
+  await page.route('**/admin/assets/context', route => route.fulfill({ json: {} }))
+  await page.route('**/admin/system/dictionary/regions', route => route.fulfill({ json: [] }))
+  await page.route('**/admin/system/organizations', route => route.fulfill({ json: [] }))
+  await page.route('**/admin/gyms', route => route.fulfill({ json: [
+    { id: 'gym-1', name: '试点门店', orgName: '测试组织' },
+  ] }))
+  let saved = { enabled: false, deviceId: null as string | null, deviceIds: [] as string[], daysAhead: 7,
+    cutoffMinutes: null as number | null, earlyMinutes: 0, businessStart: '00:00', businessEnd: '00:00', closedOnHolidays: false,
+    weekly: [{ day: 1, start: '18:00', end: '18:45', capacity: 6 }],
+    exceptions: [] as { date: string; closed: boolean; periods: unknown[] }[], closures: [] as unknown[] }
   const sections: (string | null)[] = []
-  await page.route('**/admin/store-reservations/gyms/gym-1*', route => {
+  await page.route(/\/admin\/store-reservations\/gyms\/gym-1(?:\/|\?|$)/, route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/devices')) {
+      return route.fulfill({ json: [{ id: 'front', name: '正门' }, { id: 'side', name: '侧门' }] })
+    }
+    if (url.pathname.endsWith('/closure')) {
+      if (route.request().method() === 'GET') {
+        expect(url.searchParams.get('start')).toBe('2026-12-09T12:10:00')
+        expect(url.searchParams.get('end')).toBe('2026-12-09T13:10:00')
+        return route.fulfill({ json: [] })
+      }
+      const closed = route.request().postDataJSON()
+      expect(closed).toEqual({ start: '2026-12-09T12:10:00', end: '2026-12-09T13:10:00', reason: '维护演示' })
+      saved.closures.push(closed)
+      return route.fulfill({ json: { cancelled: 0, pending: 0 } })
+    }
+    if (url.pathname.endsWith('/schedule')) {
+      const date = new Date((url.searchParams.get('week') || '2026-12-07') + 'T00:00:00Z')
+      date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7)
+      const week = date.toISOString().slice(0, 10)
+      return route.fulfill({ json: { timezone: 'Asia/Shanghai', week, slots: week === '2026-12-07'
+        ? [{ start: '2026-12-07T10:00:00Z', end: '2026-12-07T10:45:00Z', capacity: 6, booked: 2, remaining: 4, state: 'open' }] : [],
+        holidays: saved.closedOnHolidays && week === '2026-12-28' ? ['2027-01-01'] : [] } })
+    }
+    if (url.pathname.includes('/date-exception/')) {
+      const date = url.pathname.split('/').at(-1)!
+      const method = route.request().method()
+      const existing = saved.exceptions.find(item => item.date === date)
+      if (method === 'GET') return route.fulfill({ json: {
+        configured: Boolean(existing), closed: existing?.closed ?? false, holiday: false,
+        periods: existing?.periods ?? (date === '2026-12-08'
+          ? [{ start: '14:00', end: '15:00', capacity: 4 }]
+          : saved.weekly.filter(item => item.day === 1).map(({ start, end, capacity }) => ({ start, end, capacity }))),
+      } })
+      saved.exceptions = saved.exceptions.filter(item => item.date !== date)
+      if (method === 'PUT') saved.exceptions.push({ date, ...route.request().postDataJSON() })
+      return route.fulfill({ json: saved })
+    }
     if (route.request().method() === 'PUT') {
-      const section = new URL(route.request().url()).searchParams.get('section')
+      const section = url.searchParams.get('section')
       sections.push(section)
-      const payload = route.request().postDataJSON()
-      saved = section === 'rules' ? { ...saved, cutoffMinutes: payload.cutoffMinutes } : { ...saved, weekly: payload.weekly }
+      saved = { ...saved, ...route.request().postDataJSON() }
     }
     return route.fulfill({ json: saved })
   })
 
-  await page.goto('/fit-best/store-reservations/rules')
+  await page.goto('/fit-best/gyms')
+  await page.getByRole('link', { name: '预约规则', exact: true }).click()
+  await expect(page).toHaveURL(/store-reservations\/rules\?gym=gym-1$/)
   const lead = page.getByRole('spinbutton', { name: '最晚预约提前分钟数' })
-  await expect(lead).toHaveValue('')
-  await expect(page.getByRole('button', { name: '添加每周时段' })).toHaveCount(0)
-  await lead.fill('45')
+  await lead.fill('0')
+  for (const [name, value] of [['营业开始时间', '10:00'], ['营业结束时间', '21:00']]) {
+    const input = page.getByRole('textbox', { name, exact: true })
+    await input.fill(value)
+    await input.press('Tab')
+  }
+  const entrances = page.getByRole('combobox', { name: '预约入口设备' })
+  await entrances.fill('正门')
+  await page.getByText('正门', { exact: true }).click()
+  await entrances.fill('侧门')
+  await page.getByText('侧门', { exact: true }).click()
+  await entrances.press('Escape')
   await page.getByRole('button', { name: '保存预约规则' }).click()
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
-  await page.getByRole('menuitem', { name: '每周排班' }).click()
-  await expect(lead).toHaveCount(0)
-  await page.getByRole('button', { name: '添加每周时段' }).click()
-  await page.getByRole('button', { name: '保存排班' }).click()
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  expect(saved.deviceIds).toEqual(['front', 'side'])
+  expect(saved.cutoffMinutes).toBe(0)
+  expect([saved.businessStart, saved.businessEnd]).toEqual(['10:00', '21:00'])
+  await expect(page.getByText('待验收', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: '预约入口验收' })).toHaveCount(0)
+
+  await page.getByRole('menuitem', { name: '排班管理' }).click()
+  const week = page.getByLabel('周排班视图', { exact: true })
+  await expect(week.getByRole('region', { name: '周一 2026-12-07' })).toBeVisible()
+  const clock = week.locator('.reservation-week-clock')
+  await expect(clock.getByText('10:00', { exact: true })).toBeVisible()
+  await expect(clock.getByText('21:00', { exact: true })).toBeVisible()
+  await expect(clock.getByText('08:00', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '排班配置', exact: true }).click()
+  const schedule = page.getByRole('dialog', { name: '排班配置' })
+  await schedule.getByRole('button', { name: '全选', exact: true }).click()
+  await schedule.getByRole('checkbox', { name: /节假日例外/ }).check()
+  for (const day of ['周一', '周二', '周三', '周四', '周五', '周六', '周日']) {
+    await expect(schedule.getByRole('checkbox', { name: day, exact: true })).toBeChecked()
+  }
+  await schedule.getByRole('button', { name: '添加时段' }).click()
+  await expect(schedule.getByRole('textbox', { name: '时段 2 开始时间' })).toHaveValue('18:45')
+  await expect(schedule.getByRole('textbox', { name: '时段 2 结束时间' })).toHaveValue('19:30')
+  await expect(schedule.getByRole('spinbutton', { name: '时段 2 名额' })).toHaveValue('6')
+  await schedule.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(week.getByRole('article', { name: /18:00–18:45 · 已预约 2 人 · 剩余 4 人/ }).getByText('2 / 4')).toBeVisible()
+  expect(saved.closedOnHolidays).toBe(true)
+  expect(saved.weekly).toEqual(Array.from({ length: 7 }, (_, i) => [
+    { day: i + 1, start: '18:00', end: '18:45', capacity: 6 },
+    { day: i + 1, start: '18:45', end: '19:30', capacity: 6 },
+  ]).flat())
+
+  await page.getByRole('button', { name: '日期例外', exact: true }).click()
+  const exception = page.getByRole('dialog', { name: '日期例外' })
+  const chosenDay = exception.getByRole('textbox', { name: '例外日期' })
+  await expect(exception.getByRole('textbox', { name: '时段 1 开始时间' })).toHaveValue('18:00')
+  await chosenDay.fill('2026-12-08')
+  await chosenDay.press('Tab')
+  await expect(exception.getByRole('textbox', { name: '时段 1 开始时间' })).toHaveValue('14:00')
+  await chosenDay.fill('2026-12-07')
+  await chosenDay.press('Tab')
+  await expect(exception.getByRole('textbox', { name: '时段 1 开始时间' })).toHaveValue('18:00')
+  await exception.getByRole('switch', { name: '时段 1 可预约' }).click()
+  const ends = exception.getByRole('textbox', { name: '时段 2 结束时间' })
+  await ends.fill('19:15')
+  await ends.press('Tab')
+  await exception.getByRole('spinbutton', { name: '时段 2 名额' }).fill('8')
+  await exception.getByRole('button', { name: '添加时段' }).click()
+  await expect(exception.getByRole('textbox', { name: '时段 3 开始时间' })).toHaveValue('19:15')
+  await exception.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(exception).toBeHidden()
+  const periods = [
+    { start: '18:00', end: '18:45', capacity: 6, enabled: false },
+    { start: '18:45', end: '19:15', capacity: 8 },
+    { start: '19:15', end: '19:45', capacity: 8 },
+  ]
+  expect(saved.exceptions).toEqual([{ date: '2026-12-07', closed: false, periods }])
+  await page.getByRole('button', { name: '日期例外', exact: true }).click()
+  await expect(exception.getByRole('switch', { name: '时段 1 可预约' })).not.toBeChecked()
+  await exception.getByRole('switch', { name: '全天不可预约' }).click()
+  await exception.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(week.getByRole('region', { name: '周一 2026-12-07' }).getByText('全天不可预约').first()).toBeVisible()
+  expect(saved.exceptions).toEqual([{ date: '2026-12-07', closed: true, periods }])
+  await page.getByRole('button', { name: '日期例外', exact: true }).click()
+  await expect(exception.getByRole('switch', { name: '全天不可预约' })).toBeChecked()
+  await exception.getByRole('button', { name: '恢复常规排班', exact: true }).click()
+  await expect(exception).toBeHidden()
   expect(sections).toEqual(['rules', 'schedule'])
-  expect(saved).toEqual({
-    ...initial, cutoffMinutes: 45, weekly: [{ day: 1, start: '18:00', end: '19:00', capacity: 1 }],
+  expect(saved.exceptions).toHaveLength(0)
+
+  await page.getByRole('button', { name: '临时闭店', exact: true }).click()
+  const closure = page.getByRole('dialog', { name: '临时闭店' })
+  await closure.getByPlaceholder('开始时间', { exact: true }).fill('2026-12-09 12:10')
+  await closure.getByPlaceholder('开始时间', { exact: true }).press('Tab')
+  await closure.getByPlaceholder('结束时间', { exact: true }).fill('2026-12-09 13:10')
+  await closure.getByPlaceholder('结束时间', { exact: true }).press('Tab')
+  await closure.getByRole('textbox', { name: '闭店原因' }).fill('维护演示')
+  await closure.getByRole('button', { name: '预览受影响预约' }).click()
+  await expect(closure.getByText('受影响 0 笔预约')).toBeVisible()
+  await closure.getByRole('button', { name: '确认闭店' }).click()
+  await expect(week.getByLabel('临时闭店 2026-12-09T12:10:00 至 2026-12-09T13:10:00')).toBeVisible()
+  for (const date of ['2026-12-14', '2026-12-21', '2026-12-28']) {
+    await page.getByRole('button', { name: '下一周', exact: true }).click()
+    await expect(page.getByLabel('当前周')).toContainText(date)
+  }
+  await expect(week.getByRole('region', { name: '周五 2027-01-01' }).getByText('法定节假日').first()).toBeVisible()
+})
+
+test('预约记录按提交条件查询，并以规范表单取消预约', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
+  await page.route('**/admin/assets/context', route => route.fulfill({ json: {} }))
+  await page.route('**/admin/gyms', route => route.fulfill({ json: [
+    { id: 'gym-1', name: '试点门店', orgName: '测试组织' },
+  ] }))
+  const filters: Array<string | null> = []
+  let cancelled = false
+  await page.route('**/admin/store-reservations/gyms/gym-1/bookings*', route => {
+    const state = new URL(route.request().url()).searchParams.get('state')
+    filters.push(state)
+    const row = { id: 'reservation-1', nickname: '测试预约人', phone_hint: '139****0001', timezone: 'Asia/Shanghai',
+      starts_at: '2026-12-07T10:00:00Z', ends_at: '2026-12-07T11:00:00Z', entrance_name: '正门',
+      state: cancelled ? 'cancelled' : 'confirmed', door_state: 'active', face_state: 'active' }
+    return route.fulfill({ json: state && state !== row.state ? [] : [row] })
   })
+  await page.route('**/admin/store-reservations/reservation-1/cancel', route => {
+    expect(route.request().postDataJSON()).toEqual({ reason: '门店协调取消', verifiedNoEntry: false })
+    cancelled = true
+    return route.fulfill({ json: {} })
+  })
+
+  await page.goto('/fit-best/store-reservations')
+  const query = page.getByRole('combobox', { name: '预约状态' })
+  await expect(page.getByText('测试预约人 · 139****0001')).toBeVisible()
+  await query.click()
+  await page.getByText('已取消', { exact: true }).click()
+  expect(filters).toEqual([null])
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(page.getByText('暂无匹配的预约记录')).toBeVisible()
+  await expect.poll(() => filters).toEqual([null, 'cancelled'])
+  await page.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(page.getByRole('button', { name: '取消预约', exact: true })).toBeVisible()
+  await expect.poll(() => filters).toEqual([null, 'cancelled', null])
+
+  await page.getByRole('button', { name: '取消预约', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '取消预约' })
+  await expect(dialog.getByText('2026-12-07 18:00 – 19:00')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '确认取消' })).toBeDisabled()
+  await dialog.getByRole('textbox', { name: /处理理由/ }).fill('门店协调取消')
+  await dialog.getByRole('button', { name: '确认取消' }).click()
+  await expect(page.getByText('已登记取消及撤权处置')).toBeVisible()
+  await expect(page.getByRole('cell', { name: '已取消', exact: true })).toBeVisible()
 })
 
 test('储物柜同步、资料修改、单箱操作与合并记录沿用同一箱号', async ({ page }) => {

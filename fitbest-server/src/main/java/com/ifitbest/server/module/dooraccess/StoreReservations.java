@@ -6,6 +6,7 @@ import static com.ifitbest.server.common.error.BizException.forbidden;
 import static com.ifitbest.server.common.error.BizException.notFound;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.math.BigDecimal;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -13,8 +14,10 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -22,34 +25,86 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ifitbest.server.common.auth.JwtCodec.AdminPayload;
+import com.nlf.calendar.Lunar;
+import com.nlf.calendar.Solar;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class StoreReservations {
-    record Period(LocalTime start, LocalTime end, int capacity) {}
+    private static final int MAX_PERIODS_PER_DAY = 20;
+
+    record Period(LocalTime start, LocalTime end, int capacity, Boolean enabled) {
+        Period(LocalTime start, LocalTime end, int capacity) { this(start, end, capacity, null); }
+
+        boolean bookable() { return !Boolean.FALSE.equals(enabled); }
+    }
     record WeekPeriod(int day, LocalTime start, LocalTime end, int capacity) {
         Period period() { return new Period(start, end, capacity); }
     }
-    record DateException(LocalDate date, List<Period> periods) {}
+    record DateException(LocalDate date, List<Period> periods, Boolean closed) {
+        boolean allDayClosed() { return closed == null ? periods.isEmpty() : closed; }
+    }
+    record ClosurePeriod(LocalDateTime start, LocalDateTime end, String reason) {}
     record Rule(boolean enabled, UUID deviceId, int daysAhead, Integer cutoffMinutes, int earlyMinutes,
-                List<WeekPeriod> weekly, List<DateException> exceptions) {}
+                List<WeekPeriod> weekly, List<DateException> exceptions, List<UUID> deviceIds, List<ClosurePeriod> closures,
+                LocalTime businessStart, LocalTime businessEnd, Boolean closedOnHolidays) {
+        LocalTime opening() { return businessStart == null ? LocalTime.MIDNIGHT : businessStart; }
+        LocalTime closing() { return businessEnd == null ? LocalTime.MIDNIGHT : businessEnd; }
+        boolean closesOnHolidays() { return Boolean.TRUE.equals(closedOnHolidays); }
+        boolean allDayBusiness() { return opening().equals(LocalTime.MIDNIGHT) && closing().equals(LocalTime.MIDNIGHT); }
+
+        LocalDateTime businessEnds(LocalDate date) {
+            return (closing().isAfter(opening()) ? date : date.plusDays(1)).atTime(closing());
+        }
+
+        boolean inBusinessHours(LocalDateTime start, LocalDateTime end) {
+            if (allDayBusiness()) return true;
+            var date = start.toLocalDate();
+            if (start.toLocalTime().isBefore(opening())) date = date.minusDays(1);
+            return !end.isAfter(businessEnds(date));
+        }
+        Rule {
+            if (deviceIds == null) deviceIds = deviceId == null ? List.of() : List.of(deviceId);
+            deviceId = deviceIds.isEmpty() ? null : deviceIds.get(0);
+            if (closures == null) closures = List.of();
+        }
+    }
     record Gym(UUID id, UUID orgId, String name, String address, String timezone, String status) {}
 
     private static final String BOOKING_FIELDS = """
         b.id,b.gym_id,b.starts_at,b.ends_at,b.opens_at,b.timezone,b.cutoff_minutes,b.entered_at,
         CASE WHEN b.state='confirmed' AND b.ends_at<=now() THEN 'finished' ELSE b.state END AS state,
-        b.cancel_reason,s.name AS gym_name,d.name AS entrance_name,g.state AS door_state,
+        b.cancel_reason,s.name AS gym_name,g.entrance_name,g.state AS door_state,
         EXISTS (SELECT 1 FROM door_member_profiles p WHERE p.org_id=s.org_id AND p.user_id=b.user_id AND NOT p.enabled)
             AS member_disabled,
         g.face_state,g.card_state,g.failure,b.notified_at,h.benefit_id,h.amount AS booked_amount,
         h.state AS billing_state,mc.name AS membership_name,mb.kind AS benefit_kind,lr.state AS review_state,
         lr.occurred_at AS evidence_time
         """;
-    private static final String BOOKING_FROM = """
-        FROM store_reservations b JOIN gyms s ON s.id=b.gym_id JOIN door_access_devices d ON d.id=b.device_id
-        JOIN door_access_grants g ON g.reservation_id=b.id
+    static final String BOOKING_GRANTS = """
+        JOIN LATERAL (
+            SELECT string_agg(target.name,'、' ORDER BY (target.id=b.device_id) DESC,target.name,target.id) AS entrance_name,
+                CASE
+                    WHEN bool_and(grant_row.state='revoked') THEN 'revoked'
+                    WHEN bool_or(grant_row.state='revoking') THEN 'revoking'
+                    WHEN bool_and(grant_row.state='active') THEN 'active'
+                    WHEN bool_or(grant_row.state IN ('active','partial')) THEN 'partial'
+                    WHEN bool_or(grant_row.state='syncing') THEN 'syncing'
+                    WHEN bool_or(grant_row.state='queued') THEN 'queued'
+                    ELSE 'failed'
+                END AS state,
+                CASE WHEN bool_or(grant_row.face_state='active') THEN 'active' ELSE max(grant_row.face_state) END AS face_state,
+                CASE WHEN bool_or(grant_row.card_state='active') THEN 'active' ELSE max(grant_row.card_state) END AS card_state,
+                CASE WHEN NOT bool_and(grant_row.state='active') THEN max(grant_row.failure) END AS failure
+            FROM door_access_grants grant_row JOIN door_access_devices target ON target.id=grant_row.device_id
+            WHERE grant_row.reservation_id=b.id
+            HAVING count(*)>0
+        ) g ON true
+        """;
+    private static final String BOOKING_FROM = " FROM store_reservations b JOIN gyms s ON s.id=b.gym_id "
+        + BOOKING_GRANTS + """
         LEFT JOIN membership_reservations h ON h.booking_id=b.id
         LEFT JOIN membership_cards mc ON mc.id=h.card_id
         LEFT JOIN membership_benefits mb ON mb.id=h.benefit_id
@@ -92,8 +147,13 @@ class StoreReservations {
             rs.getBoolean("enabled"), rs.getObject("device_id", UUID.class), rs.getInt("days_ahead"),
             rs.getObject("cutoff_minutes", Integer.class), rs.getInt("early_minutes"),
             decode(rs.getString("weekly"), new TypeReference<List<WeekPeriod>>() {}),
-            decode(rs.getString("exceptions"), new TypeReference<List<DateException>>() {})), gym)
-            .stream().findFirst().orElseGet(() -> new Rule(false, null, 7, null, 0, List.of(), List.of()));
+            decode(rs.getString("exceptions"), new TypeReference<List<DateException>>() {}),
+            rs.getString("device_ids").equals("[]") ? null : decode(rs.getString("device_ids"), new TypeReference<List<UUID>>() {}),
+            decode(rs.getString("closures"), new TypeReference<List<ClosurePeriod>>() {}),
+            rs.getObject("business_start", LocalTime.class), rs.getObject("business_end", LocalTime.class),
+            rs.getBoolean("closed_on_holidays")), gym)
+            .stream().findFirst().orElseGet(() -> new Rule(false, null, 7, null, 0, List.of(), List.of(), null,
+                List.of(), LocalTime.MIDNIGHT, LocalTime.MIDNIGHT, false));
     }
 
     @Transactional
@@ -102,87 +162,105 @@ class StoreReservations {
     }
 
     @Transactional
-    public Rule saveRule(AdminPayload actor, UUID id, Rule rule, String section) {
+    public Rule saveRule(AdminPayload actor, UUID id, Rule input, String section) {
         var gym = scopedGym(actor, id, true, true);
-        Rule current = rule(id);
-        if (section != null) {
-            rule = switch (section) {
-                case "rules" -> new Rule(rule.enabled(), rule.deviceId(), rule.daysAhead(),
-                    rule.cutoffMinutes(), rule.earlyMinutes(), current.weekly(), current.exceptions());
-                case "schedule" -> new Rule(current.enabled(), current.deviceId(), current.daysAhead(),
-                    current.cutoffMinutes(), current.earlyMinutes(), rule.weekly(), current.exceptions());
-                case "exceptions" -> new Rule(current.enabled(), current.deviceId(), current.daysAhead(),
-                    current.cutoffMinutes(), current.earlyMinutes(), current.weekly(), rule.exceptions());
-                default -> throw conflict("预约配置类型无效");
-            };
-        }
-        validate(rule);
-        if (rule.deviceId() != null) {
-            var devices = db.queryForList("""
-                SELECT c.min_lead_minutes,c.early_entry_verified FROM door_access_devices d
-                JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-                LEFT JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
-                  AND c.timezone=? AND c.app_revision=?
-                WHERE d.id=? AND d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed
-                """, gym.timezone(), cloud.reservationApplicationRevision(), rule.deviceId(), id, gym.orgId());
-            if (devices.isEmpty()) throw conflict("请选择本门店已绑定且启用的门禁设备");
-            var check = devices.get(0);
-            if (rule.enabled() && (check.get("min_lead_minutes") == null
-                || rule.cutoffMinutes() - rule.earlyMinutes() < (Integer) check.get("min_lead_minutes"))) {
-                throw conflict("入口未通过时间窗验收，或预约截止早于设备所需准备时间");
-            }
-            if (rule.enabled() && rule.earlyMinutes() > 0 && !Boolean.TRUE.equals(check.get("early_entry_verified"))) {
-                throw conflict("入口尚未通过提前入场验收");
-            }
-        }
-        if (rule.enabled() && (!"active".equals(gym.status()) || !cloud.enabled())) {
-            throw conflict("请先启用门店和门禁应用");
-        }
-        if (!Objects.equals(rule.deviceId(), current.deviceId()) && Boolean.TRUE.equals(
-            db.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM store_reservations WHERE gym_id=? AND state<>'cancelled' AND ends_at>now())
-                """, Boolean.class, id))) {
-            throw conflict("请先处理使用原入口的已确认预约");
-        }
-        db.update("""
-            INSERT INTO store_reservation_rules(gym_id,device_id,enabled,days_ahead,cutoff_minutes,early_minutes,weekly,exceptions)
-            VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb)
-            ON CONFLICT(gym_id) DO UPDATE SET device_id=excluded.device_id,enabled=excluded.enabled,
-                  days_ahead=excluded.days_ahead,cutoff_minutes=excluded.cutoff_minutes,early_minutes=excluded.early_minutes,
-                  weekly=excluded.weekly,exceptions=excluded.exceptions
-            """, id, rule.deviceId(), rule.enabled(), rule.daysAhead(), rule.cutoffMinutes(), rule.earlyMinutes(),
-            encode(rule.weekly()), encode(rule.exceptions()));
-        access.record(actor, gym.orgId(), id, "reservation.rules.save", id,
-            Map.of("enabled", rule.enabled(), "daysAhead", rule.daysAhead(), "earlyMinutes", rule.earlyMinutes(),
-                "cutoffMinutes", Objects.toString(rule.cutoffMinutes(), ""), "deviceId", Objects.toString(rule.deviceId(), "")));
-        return rule(id);
+        return saveRule(actor, gym, rule(id), input, section == null ? "all" : section);
     }
 
+    @Transactional
+    public Rule saveDateException(AdminPayload actor, UUID id, LocalDate date, DateException input) {
+        var gym = scopedGym(actor, id, true, true);
+        var current = rule(id);
+        var exceptions = new ArrayList<>(current.exceptions());
+        exceptions.removeIf(exception -> exception.date().equals(date));
+        if (input != null) exceptions.add(new DateException(date, input.periods(), input.closed()));
+        var update = new Rule(false, null, 0, null, 0, null, exceptions, null, null, null, null, null);
+        return saveRule(actor, gym, current, update, "exceptions");
+    }
+
+    private Rule saveRule(AdminPayload actor, Gym gym, Rule current, Rule input, String section) {
+        var id = gym.id();
+        var rule = switch (section) {
+            case "rules" -> new Rule(input.enabled(), input.deviceId(), input.daysAhead(),
+                input.cutoffMinutes(), input.earlyMinutes(), current.weekly(), current.exceptions(), input.deviceIds(), current.closures(),
+                input.businessStart() == null ? current.opening() : input.businessStart(),
+                input.businessEnd() == null ? current.closing() : input.businessEnd(), current.closesOnHolidays());
+            case "schedule" -> new Rule(current.enabled(), current.deviceId(), current.daysAhead(),
+                current.cutoffMinutes(), current.earlyMinutes(), input.weekly() == null ? current.weekly() : input.weekly(),
+                current.exceptions(), current.deviceIds(), current.closures(),
+                current.opening(), current.closing(), input.closedOnHolidays() == null ? current.closesOnHolidays() : input.closedOnHolidays());
+            case "exceptions" -> new Rule(current.enabled(), current.deviceId(), current.daysAhead(),
+                current.cutoffMinutes(), current.earlyMinutes(), current.weekly(), input.exceptions(), current.deviceIds(), current.closures(),
+                current.opening(), current.closing(), current.closesOnHolidays());
+            case "all" -> new Rule(input.enabled(), input.deviceId(), input.daysAhead(),
+                input.cutoffMinutes(), input.earlyMinutes(), input.weekly(), input.exceptions(), input.deviceIds(), current.closures(),
+                input.businessStart() == null ? current.opening() : input.businessStart(),
+                input.businessEnd() == null ? current.closing() : input.businessEnd(),
+                input.closedOnHolidays() == null ? current.closesOnHolidays() : input.closedOnHolidays());
+            default -> throw conflict("预约配置类型无效");
+        };
+        validate(rule);
+        if ("schedule".equals(section) || "all".equals(section)) {
+            rule.weekly().stream().filter(period -> !current.weekly().contains(period))
+                .forEach(period -> requireBusinessHours(rule, period.period()));
+        }
+        if ("exceptions".equals(section) || "all".equals(section)) {
+            rule.exceptions().stream().filter(exception -> !current.exceptions().contains(exception) && !exception.allDayClosed())
+                .forEach(exception -> exception.periods().forEach(period -> requireBusinessHours(rule, period)));
+        }
+        if ("all".equals(section) || "rules".equals(section)) {
+            if ((rule.enabled() || !rule.deviceIds().equals(current.deviceIds()))
+                && !readyDevices(gym, rule, true).equals(rule.deviceIds())) {
+                throw conflict("请选择本门店已绑定且启用的门禁设备");
+            }
+            if (rule.enabled() && (!"active".equals(gym.status()) || cloud.reservationApplicationRevision() == null)) {
+                throw conflict("请先启用门店和门禁应用");
+            }
+        }
+        db.update("""
+            INSERT INTO store_reservation_rules(gym_id,device_id,enabled,days_ahead,cutoff_minutes,early_minutes,
+                weekly,exceptions,device_ids,business_start,business_end,closed_on_holidays)
+            VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,?)
+            ON CONFLICT(gym_id) DO UPDATE SET device_id=excluded.device_id,enabled=excluded.enabled,
+                  days_ahead=excluded.days_ahead,cutoff_minutes=excluded.cutoff_minutes,early_minutes=excluded.early_minutes,
+                  weekly=excluded.weekly,exceptions=excluded.exceptions,device_ids=excluded.device_ids,
+                  business_start=excluded.business_start,business_end=excluded.business_end,closed_on_holidays=excluded.closed_on_holidays
+            """, id, rule.deviceId(), rule.enabled(), rule.daysAhead(), rule.cutoffMinutes(), rule.earlyMinutes(),
+            encode(rule.weekly()), encode(rule.exceptions()), encode(rule.deviceIds()),
+            rule.opening(), rule.closing(), rule.closesOnHolidays());
+        access.record(actor, gym.orgId(), id, "reservation.rules.save", id,
+            Map.of("enabled", rule.enabled(), "daysAhead", rule.daysAhead(), "earlyMinutes", rule.earlyMinutes(),
+                "cutoffMinutes", Objects.toString(rule.cutoffMinutes(), ""), "deviceIds", rule.deviceIds(),
+                "businessStart", rule.opening().toString(), "businessEnd", rule.closing().toString(),
+                "closedOnHolidays", rule.closesOnHolidays()));
+        return rule(id);
+    }
 
     record Selection(UUID gymId, OffsetDateTime startsAt, OffsetDateTime endsAt, UUID benefitId, BigDecimal quotedAmount) {}
     record Slot(OffsetDateTime startsAt, OffsetDateTime endsAt, OffsetDateTime opensAt,
                 OffsetDateTime cutoffAt, int remaining, boolean bookable, List<ReservationBilling.Option> cards, String cardIssue) {}
-    record SlotRange(OffsetDateTime start, OffsetDateTime end, int capacity) {}
+    record SlotRange(OffsetDateTime start, OffsetDateTime end, int capacity, boolean bookable) {
+        SlotRange(OffsetDateTime start, OffsetDateTime end, int capacity) { this(start, end, capacity, true); }
+    }
     record Availability(String eligibility, List<Slot> slots) {}
 
     List<Map<String, Object>> openGyms() {
-        UUID revision = cloud.reservationApplicationRevision();
-        if (revision == null) return List.of();
+        if (cloud.reservationApplicationRevision() == null) return List.of();
         return db.queryForList("""
             SELECT s.id, s.name, s.address, s.timezone, o.name AS org_name FROM gyms s JOIN orgs o ON o.id=s.org_id
             JOIN store_reservation_rules r ON r.gym_id=s.id
-            JOIN door_access_devices d ON d.id=r.device_id AND d.gym_id=s.id AND d.org_id=s.org_id AND d.enabled AND d.managed
-            JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-            JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
-              AND c.timezone=s.timezone AND c.app_revision=?
-            WHERE s.status='active' AND r.enabled AND c.min_lead_minutes<=r.cutoff_minutes-r.early_minutes
-              AND (r.early_minutes=0 OR c.early_entry_verified) ORDER BY s.name,s.id
-            """, revision);
+            WHERE s.status='active' AND r.enabled AND EXISTS (
+                SELECT 1 FROM door_access_devices d JOIN door_access_teams t
+                  ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+                WHERE d.gym_id=s.id AND d.org_id=s.org_id AND d.enabled AND d.managed
+                  AND (jsonb_exists(r.device_ids,d.id::text) OR (r.device_ids='[]'::jsonb AND d.id=r.device_id))
+            ) ORDER BY s.name,s.id
+            """);
     }
 
     UUID openOrganization(UUID gymId) {
         var gym = gym(gymId, false);
-        requireAvailable(gym, rule(gymId));
+        requireAvailable(gym, rule(gymId), false);
         return gym.orgId();
     }
 
@@ -203,9 +281,9 @@ class StoreReservations {
         List<ReservationBilling.Option> options = disabled ? List.of() : billing.options(user, gymId, null);
         String unavailable = disabled ? DoorMemberProfiles.DISABLED_MESSAGE
             : options.isEmpty() ? billing.missingEntitlement(user,gymId) : null;
-        return new Availability(eligibility, slots.stream().filter(slot -> slot.start().isAfter(now)).map(slot -> {
+        return new Availability(eligibility, slots.stream().filter(slot -> rule.cutoffMinutes() == 0 ? slot.end().isAfter(now) : slot.start().isAfter(now)).map(slot -> {
             int remaining = remaining(slot, occupied);
-            var deadline = slot.start().minusMinutes(rule.cutoffMinutes());
+            var deadline = deadline(slot, rule);
             var cards = ReservationBilling.covering(options, slot.start(), slot.end(), gym.timezone());
             return new Slot(slot.start(), slot.end(), slot.start().minusMinutes(rule.earlyMinutes()), deadline,
                 remaining, remaining > 0 && now.isBefore(deadline) && "ready".equals(eligibility) && !cards.isEmpty(), cards,
@@ -284,11 +362,11 @@ class StoreReservations {
             return booking((UUID) existing.get("id"));
         }
         var rule = rule(gym.id());
-        requireAvailable(gym, rule, true);
+        var entrances = requireAvailable(gym, rule, true);
         var now = OffsetDateTime.now(ZoneOffset.UTC);
         var slot = ranges(gym, rule, now).stream().filter(s -> s.start().equals(start) && s.end().isEqual(selection.endsAt())).findFirst()
             .orElseThrow(() -> conflict("此预约时段当前不可用"));
-        if (!now.isBefore(start.minusMinutes(rule.cutoffMinutes()))) throw conflict("该时段已过预约截止时间");
+        if (!now.isBefore(deadline(slot, rule))) throw conflict("该时段已过预约截止时间");
         var credentials = access.reservationCredentials(gym.orgId(), user);
         if (access.phone(user) == null || !credentials.present()) throw conflict("请先录入可用的人脸或请门店关联门禁卡");
 
@@ -307,15 +385,17 @@ class StoreReservations {
         db.update("""
             INSERT INTO store_reservations(id,user_id,gym_id,device_id,starts_at,ends_at,opens_at,timezone,cutoff_minutes)
             VALUES(?,?,?,?,?,?,?,?,?)
-            """, id, user, gym.id(), rule.deviceId(), start, slot.end(), start.minusMinutes(rule.earlyMinutes()),
+            """, id, user, gym.id(), entrances.get(0), start, slot.end(), start.minusMinutes(rule.earlyMinutes()),
             gym.timezone(), rule.cutoffMinutes());
         access.attachReservationCredentials(gym.orgId(), user, credentials);
         billing.hold(id,user,gym.id(),slot.start(),slot.end(),gym.timezone(),selection.benefitId(),selection.quotedAmount());
-        db.update("""
-            INSERT INTO door_access_grants(id,user_id,gym_id,device_id,reservation_id,allowed,expires_at,face_state,card_state)
-            VALUES (?,?,?,?,?,true,?,?,?)
-            """, id, user, gym.id(), rule.deviceId(), id, slot.end(),
-            credentials.face() == null ? null : "queued", credentials.card() == null ? null : "queued");
+        for (var device : entrances) {
+            db.update("""
+                INSERT INTO door_access_grants(id,user_id,gym_id,device_id,reservation_id,allowed,expires_at,face_state,card_state)
+                VALUES (?,?,?,?,?,true,?,?,?)
+                """, device.equals(entrances.get(0)) ? id : UUID.randomUUID(), user, gym.id(), device, id, slot.end(),
+                credentials.face() == null ? null : "queued", credentials.card() == null ? null : "queued");
+        }
         return booking(id);
     }
 
@@ -369,40 +449,107 @@ class StoreReservations {
         return "credential_required";
     }
 
-    private void requireAvailable(Gym gym, Rule rule) {
-        requireAvailable(gym, rule, false);
-    }
-
-    private void requireAvailable(Gym gym, Rule rule, boolean lock) {
-        if (!"active".equals(gym.status()) || !rule.enabled()) throw conflict("该门店暂未开放预约");
-        var revision = cloud.reservationApplicationRevision();
-        if (revision == null || access.first("""
+    private List<UUID> readyDevices(Gym gym, Rule rule, boolean lock) {
+        if (rule.deviceIds().isEmpty()) return List.of();
+        var ready = db.queryForList("""
             SELECT d.id FROM door_access_devices d JOIN door_access_teams t
               ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-            JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
-              AND c.timezone=? AND c.app_revision=?
-            WHERE d.id=? AND d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed
-              AND c.min_lead_minutes<=? AND (?=0 OR c.early_entry_verified)
-            """ + (lock ? " FOR SHARE OF d,t" : ""), gym.timezone(), revision, rule.deviceId(), gym.id(), gym.orgId(), rule.cutoffMinutes() - rule.earlyMinutes(), rule.earlyMinutes()) == null) {
-            throw conflict("该门店预约入口暂不可用");
-        }
+            WHERE d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed
+              AND d.id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))
+            """ + (lock ? " FOR SHARE OF d,t" : ""), UUID.class, gym.id(), gym.orgId(), encode(rule.deviceIds()));
+        return rule.deviceIds().stream().filter(ready::contains).toList();
+    }
+
+    private List<UUID> requireAvailable(Gym gym, Rule rule, boolean lock) {
+        if (!"active".equals(gym.status()) || !rule.enabled()) throw conflict("该门店暂未开放预约");
+        var ready = cloud.reservationApplicationRevision() == null ? List.<UUID>of() : readyDevices(gym, rule, lock);
+        if (ready.isEmpty()) throw conflict("该门店预约入口暂不可用");
+        return ready;
+    }
+
+    record CalendarSlot(OffsetDateTime start, OffsetDateTime end, int capacity, int booked, int remaining, String state) {}
+    record WeekSchedule(LocalDate week, String timezone, List<CalendarSlot> slots, List<LocalDate> holidays) {}
+    record DateSchedule(boolean configured, boolean closed, boolean holiday, List<Period> periods) {}
+
+    DateSchedule dateSchedule(AdminPayload actor, UUID gym, LocalDate date) {
+        scopedGym(actor, gym, true, false);
+        var rule = rule(gym);
+        var exception = exceptionOn(rule, date);
+        var periods = periodsOn(rule, date, exception).stream()
+            .filter(period -> rule.inBusinessHours(date.atTime(period.start()), endsOn(date, period)))
+            .sorted(Comparator.comparing(Period::start))
+            .toList();
+        return new DateSchedule(exception != null, exception != null && exception.allDayClosed(),
+            rule.closesOnHolidays() && holidays(date, date).contains(date), periods);
+    }
+
+    WeekSchedule schedule(AdminPayload actor, UUID id, LocalDate date) {
+        var gym = scopedGym(actor, id, true, false);
+        Rule rule = rule(id);
+        var zone = ZoneId.of(gym.timezone());
+        var now = OffsetDateTime.now(ZoneOffset.UTC);
+        var today = now.atZoneSameInstant(zone).toLocalDate();
+        var week = (date == null ? today : date).with(java.time.DayOfWeek.MONDAY);
+        var end = week.plusWeeks(1);
+        var candidates = candidates(gym, rule, week.minusDays(1), end);
+        var holidays = rule.closesOnHolidays() ? holidays(week.minusDays(2), end.plusDays(1)) : Set.<LocalDate>of();
+        var calendarStart = week.atTime(rule.opening()).atZone(zone).toOffsetDateTime();
+        var calendarEnd = rule.businessEnds(end.minusDays(1)).atZone(zone).toOffsetDateTime();
+        var reserved = db.query("""
+            SELECT starts_at,ends_at,count(*) FROM store_reservations
+            WHERE gym_id=? AND state<>'cancelled' AND starts_at<? AND ends_at>?
+            GROUP BY starts_at,ends_at
+            """, (rs, row) -> new SlotRange(rs.getObject(1,OffsetDateTime.class),
+                rs.getObject(2,OffsetDateTime.class),rs.getInt(3)), id,
+            end.plusDays(1).atStartOfDay(zone).toOffsetDateTime(),week.minusDays(1).atStartOfDay(zone).toOffsetDateTime());
+        boolean enabled = "active".equals(gym.status()) && rule.enabled() && rule.cutoffMinutes() != null
+            && cloud.reservationApplicationRevision() != null && !readyDevices(gym, rule, false).isEmpty();
+        var slots = candidates.stream().filter(slot -> slot.end().isAfter(calendarStart) && slot.start().isBefore(calendarEnd))
+            .map(slot -> {
+                var localDate = slot.start().atZoneSameInstant(zone).toLocalDate();
+                int booked = reserved.stream()
+                    .filter(taken -> slot.start().isEqual(taken.start()) && slot.end().isEqual(taken.end()))
+                    .mapToInt(SlotRange::capacity).sum();
+                int available = remaining(slot, reserved);
+                String state;
+                if (closed(slot, rule, zone, holidays)) state = "closed";
+                else if (!slot.bookable() || !enabled) state = "disabled";
+                else if (!now.isBefore(deadline(slot, rule)) || !slot.end().isAfter(now)) state = "elapsed";
+                else if (localDate.isBefore(today.minusDays(rule.cutoffMinutes()==0 ? 1 : 0))
+                    || !localDate.isBefore(today.plusDays(rule.daysAhead()))) state = "outside";
+                else if (candidates.stream().anyMatch(other -> other != slot && overlaps(slot, other) && other.bookable() && !closed(other, rule, zone, holidays))) state = "disabled";
+                else if (available == 0) state = "full";
+                else state = "open";
+                return new CalendarSlot(slot.start(),slot.end(),slot.capacity(),booked,
+                    "open".equals(state) ? available : 0,state);
+            }).toList();
+        return new WeekSchedule(week, gym.timezone(), slots, holidays.stream()
+            .filter(holiday -> !holiday.isBefore(week) && !holiday.isAfter(end)).sorted().toList());
     }
 
     private static List<SlotRange> ranges(Gym gym, Rule rule, OffsetDateTime now) {
         var zone = ZoneId.of(gym.timezone());
         var today = now.atZoneSameInstant(zone).toLocalDate();
+        var end = today.plusDays(rule.daysAhead());
+        var holidays = rule.closesOnHolidays() ? holidays(today.minusDays(2), end.plusDays(1)) : Set.<LocalDate>of();
+        var all = candidates(gym, rule, today.minusDays(1), end).stream()
+            .filter(slot -> slot.bookable() && !closed(slot, rule, zone, holidays)).toList();
+        return all.stream().filter(slot -> {
+            var date = slot.start().atZoneSameInstant(zone).toLocalDate();
+            boolean inRange = !date.isBefore(today) || rule.cutoffMinutes() == 0 && slot.end().isAfter(now);
+            return inRange && date.isBefore(end)
+                && all.stream().noneMatch(other -> other != slot && overlaps(slot, other));
+        }).toList();
+    }
+
+    private static List<SlotRange> candidates(Gym gym, Rule rule, LocalDate first, LocalDate last) {
+        var zone = ZoneId.of(gym.timezone());
         var all = new ArrayList<SlotRange>();
-        var closures = rule.exceptions().stream().filter(e -> e.periods().isEmpty()).map(DateException::date).toList();
-        for (int i = -1; i <= rule.daysAhead(); i++) {
-            var date = today.plusDays(i);
-            var periods = rule.exceptions().stream().filter(e -> e.date().equals(date)).findFirst()
-                .map(DateException::periods).orElseGet(() -> rule.weekly().stream()
-                    .filter(p -> p.day() == date.getDayOfWeek().getValue()).map(WeekPeriod::period).toList());
-            for (var period : periods) {
+        for (var date = first; !date.isAfter(last); date = date.plusDays(1)) {
+            for (var period : periodsOn(rule, date, exceptionOn(rule, date))) {
                 var start = date.atTime(period.start());
-                var end = (period.end().isBefore(period.start()) ? date.plusDays(1) : date).atTime(period.end());
-                if (end.toLocalDate().isAfter(date) && !end.toLocalTime().equals(LocalTime.MIDNIGHT)
-                    && closures.contains(end.toLocalDate())) continue;
+                var end = endsOn(date, period);
+                if (!rule.inBusinessHours(start, end)) continue;
                 var starts = zone.getRules().getValidOffsets(start);
                 var ends = zone.getRules().getValidOffsets(end);
                 if (starts.size() != 1 || ends.size() != 1 || !starts.get(0).equals(ends.get(0))) continue;
@@ -411,16 +558,62 @@ class StoreReservations {
                 var opens = a.minusMinutes(rule.earlyMinutes()).atZoneSameInstant(zone);
                 if (!opens.getOffset().equals(starts.get(0))
                     || zone.getRules().getValidOffsets(opens.toLocalDateTime()).size() != 1) continue;
-                if (opens.toLocalDate().isBefore(date) && closures.contains(opens.toLocalDate())) continue;
-                all.add(new SlotRange(a, b, period.capacity()));
+                all.add(new SlotRange(a, b, period.capacity(), period.bookable()));
             }
         }
         all.sort(Comparator.comparing(SlotRange::start));
-        return all.stream().filter(slot -> {
-            var date = slot.start().atZoneSameInstant(zone).toLocalDate();
-            return !date.isBefore(today) && date.isBefore(today.plusDays(rule.daysAhead()))
-                && all.stream().noneMatch(other -> other != slot && overlaps(slot, other));
-        }).toList();
+        return all;
+    }
+
+    private static LocalDateTime endsOn(LocalDate date, Period period) {
+        return (period.end().isBefore(period.start()) ? date.plusDays(1) : date).atTime(period.end());
+    }
+
+    private static DateException exceptionOn(Rule rule, LocalDate date) {
+        return rule.exceptions().stream().filter(exception -> exception.date().equals(date)).findFirst().orElse(null);
+    }
+
+    private static List<Period> periodsOn(Rule rule, LocalDate date, DateException exception) {
+        return exception != null ? exception.periods() : rule.weekly().stream()
+            .filter(period -> period.day() == date.getDayOfWeek().getValue()).map(WeekPeriod::period).toList();
+    }
+
+    private static Set<LocalDate> holidays(LocalDate first, LocalDate last) {
+        var dates = new HashSet<LocalDate>();
+        for (int year = first.getYear(); year <= last.getYear(); year++) {
+            var springFestival = solarDate(Lunar.fromYmd(year, 1, 1).getSolar());
+            dates.addAll(List.of(
+                LocalDate.of(year, 1, 1), LocalDate.of(year, 5, 1), LocalDate.of(year, 5, 2),
+                LocalDate.of(year, 10, 1), LocalDate.of(year, 10, 2), LocalDate.of(year, 10, 3),
+                springFestival.minusDays(1), springFestival, springFestival.plusDays(1), springFestival.plusDays(2),
+                solarDate(Solar.fromYmd(year, 4, 5).getLunar().getJieQiTable().get("清明")),
+                solarDate(Lunar.fromYmd(year, 5, 5).getSolar()), solarDate(Lunar.fromYmd(year, 8, 15).getSolar())
+            ));
+        }
+        return dates;
+    }
+
+    private static LocalDate solarDate(Solar solar) {
+        return LocalDate.of(solar.getYear(), solar.getMonth(), solar.getDay());
+    }
+
+    private static boolean closed(SlotRange slot, Rule rule, ZoneId zone, Set<LocalDate> holidays) {
+        var opens = slot.start().minusMinutes(rule.earlyMinutes());
+        for (var closure : rule.closures()) {
+            if (opens.isBefore(closure.end().atZone(zone).toOffsetDateTime())
+                && slot.end().isAfter(closure.start().atZone(zone).toOffsetDateTime())) return true;
+        }
+        var firstDate = opens.atZoneSameInstant(zone).toLocalDate();
+        var lastDate = slot.end().minusNanos(1).atZoneSameInstant(zone).toLocalDate();
+        for (var date = firstDate; !date.isAfter(lastDate); date = date.plusDays(1)) {
+            var exception = exceptionOn(rule, date);
+            if (holidays.contains(date) || exception != null && exception.allDayClosed()) return true;
+        }
+        return false;
+    }
+
+    private static OffsetDateTime deadline(SlotRange slot, Rule rule) {
+        return rule.cutoffMinutes() == 0 ? slot.end() : slot.start().minusMinutes(rule.cutoffMinutes());
     }
 
     private static boolean overlaps(SlotRange a, SlotRange b) {
@@ -443,48 +636,17 @@ class StoreReservations {
     }
 
 
-    record DeviceCheck(UUID deviceId, int minLeadMinutes, boolean earlyEntryVerified, String evidence) {}
-    record Closure(LocalDate date, String reason) {}
+    record Closure(LocalDate date, LocalDateTime start, LocalDateTime end, String reason) {}
     record Cancellation(String reason, boolean verifiedNoEntry) {}
 
     List<Map<String, Object>> devices(AdminPayload actor, UUID gymId) {
-        scopedGym(actor, gymId, false, false);
+        var gym = scopedGym(actor, gymId, true, false);
         return db.queryForList("""
-            SELECT d.id,d.name,c.min_lead_minutes,c.early_entry_verified,c.verified_at
-            FROM door_access_devices d JOIN door_access_teams t
-              ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
-            JOIN gyms s ON s.id=d.gym_id
-            LEFT JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id AND c.team=t.auth_team_no
-              AND c.timezone=s.timezone AND c.app_revision=?
-            WHERE d.gym_id=? AND d.enabled AND d.managed ORDER BY d.name,d.id
-            """, cloud.reservationApplicationRevision(), gymId);
-    }
-
-    @Transactional
-    public void verifyDevice(AdminPayload actor, UUID gymId, DeviceCheck check) {
-        if (!"super".equals(actor.role())) throw forbidden("平台管理员负责登记设备验收");
-        var gym = scopedGym(actor, gymId, true, true);
-        if (check.deviceId() == null || check.minLeadMinutes() < 1 || check.minLeadMinutes() > 1440) {
-            throw badRequest("请选择设备并填写验收测得的最短准备时间");
-        }
-        String evidence = requiredReason(check.evidence());
-        UUID revision = cloud.reservationApplicationRevision();
-        if (revision == null) throw conflict("当前海康应用未启用内部时间计划能力");
-        DoorAccessCloud.Site site;
-        try {
-            site = cloud.site(gymId, gym.orgId(), check.deviceId(), null);
-        } catch (IllegalStateException e) {
-            throw conflict("请选择本门店已绑定且启用的门禁设备");
-        }
-        db.update("""
-            INSERT INTO store_reservation_device_checks(device_id,evidence,min_lead_minutes,early_entry_verified,team,timezone,app_revision,gym_id)
-            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET evidence=excluded.evidence,
-             min_lead_minutes=excluded.min_lead_minutes,early_entry_verified=excluded.early_entry_verified,
-             team=excluded.team,timezone=excluded.timezone,app_revision=excluded.app_revision,gym_id=excluded.gym_id,verified_at=now()
-            """, check.deviceId(), evidence, check.minLeadMinutes(), check.earlyEntryVerified(),
-            site.authTeamNo(), gym.timezone(), revision, gymId);
-        access.record(actor, gym.orgId(), gymId, "reservation.device.verify", check.deviceId(),
-            Map.of("evidence", evidence, "leadMinutes", check.minLeadMinutes(), "earlyEntryVerified", check.earlyEntryVerified()));
+            SELECT d.id,d.name,(d.enabled AND d.managed AND t.enabled IS TRUE) available
+            FROM door_access_devices d
+            LEFT JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no
+            WHERE d.gym_id=? AND d.org_id=? ORDER BY d.name,d.id
+            """,gym.id(),gym.orgId());
     }
 
     List<Map<String, Object>> list(AdminPayload actor, UUID gymId, LocalDate date, String state, String door, int offset) {
@@ -497,47 +659,64 @@ class StoreReservations {
             """, gymId, date, date, state, state, door, door, Math.max(0, offset));
     }
 
-    List<Map<String, Object>> impact(AdminPayload actor, UUID gymId, LocalDate date) {
-        if (date == null) throw badRequest("请选择闭店日期");
-        scopedGym(actor, gymId, true, false);
-        return impacted(gymId, date);
+    List<Map<String, Object>> impact(AdminPayload actor, UUID gymId, Closure input) {
+        var gym = scopedGym(actor, gymId, true, false);
+        var range = closurePeriod(gym, input, null);
+        return impacted(gym, range);
     }
 
-    private List<Map<String, Object>> impacted(UUID gymId, LocalDate date) {
+    private static ClosurePeriod closurePeriod(Gym gym, Closure input, String reason) {
+        var start = input.start();
+        var end = input.end();
+        if (input.date() != null && start == null && end == null) {
+            start = input.date().atStartOfDay();
+            end = input.date().plusDays(1).atStartOfDay();
+        }
+        if (start == null || end == null || !start.isBefore(end)) throw badRequest("请选择有效的闭店开始与结束时间");
+        var zone = ZoneId.of(gym.timezone());
+        if (zone.getRules().getValidOffsets(start).size()!=1 || zone.getRules().getValidOffsets(end).size()!=1) {
+            throw badRequest("请选择门店时区内有效且无歧义的闭店时间");
+        }
+        return new ClosurePeriod(start,end,reason);
+    }
+
+    private List<Map<String, Object>> impacted(Gym gym, ClosurePeriod range) {
+        var zone = ZoneId.of(gym.timezone());
         return db.queryForList(ADMIN_BOOKING + """
-             WHERE b.gym_id=? AND b.state<>'cancelled' AND b.ends_at>now()
-               AND b.opens_at < ((?::date+1)::timestamp AT TIME ZONE b.timezone)
-               AND b.ends_at > (?::date::timestamp AT TIME ZONE b.timezone)
+             WHERE b.gym_id=? AND b.state<>'cancelled' AND b.ends_at>now() AND b.opens_at<? AND b.ends_at>?
              ORDER BY b.starts_at,b.id
-            """, gymId, date, date);
+            """, gym.id(),range.end().atZone(zone).toOffsetDateTime(),range.start().atZone(zone).toOffsetDateTime());
     }
 
     @Transactional
     public Map<String, Integer> close(AdminPayload actor, UUID gymId, Closure input) {
-        if (input.date() == null) throw badRequest("请选择闭店日期");
         String reason = requiredReason(input.reason());
         var gym = scopedGym(actor, gymId, true, true);
-        var current = rule(gymId);
-        var exceptions = new ArrayList<>(current.exceptions().stream().filter(e -> !input.date().equals(e.date())).toList());
-        exceptions.add(new DateException(input.date(), List.of()));
+        var range = closurePeriod(gym, input, reason);
+        var periods = new ArrayList<>(rule(gymId).closures());
+        if (periods.stream().anyMatch(previous -> previous.start().equals(range.start()) && previous.end().equals(range.end()))) {
+            return Map.of("cancelled",0,"pending",0);
+        }
+        periods.add(range);
+        periods.sort(Comparator.comparing(ClosurePeriod::start));
         db.update("""
-            INSERT INTO store_reservation_rules(gym_id,exceptions) VALUES(?,?::jsonb)
-            ON CONFLICT(gym_id) DO UPDATE SET exceptions=excluded.exceptions
-            """, gymId, encode(exceptions));
+            INSERT INTO store_reservation_rules(gym_id,closures) VALUES(?,?::jsonb)
+            ON CONFLICT(gym_id) DO UPDATE SET closures=excluded.closures
+            """, gymId, encode(periods));
         int count = 0, pending = 0;
-        for (var booking : impacted(gymId, input.date())) {
+        for (var booking : impacted(gym, range)) {
             UUID id = (UUID) booking.get("id");
             var row = access.first("SELECT * FROM store_reservations WHERE id=? FOR UPDATE", id);
             if (row.get("entered_at")!=null) continue;
             if (time(row,"opens_at").isAfter(OffsetDateTime.now())) {
                 if (finishCancellation(row,reason)) count++;
-            } else if (!events.markEntered(row)) {
+            } else if ("confirmed".equals(row.get("state")) && !events.markEntered(row)) {
                 requestVerification(row,reason);
                 pending++;
             }
         }
         access.record(actor, gym.orgId(), gymId, "reservation.gym.close", gymId,
-            Map.of("date", input.date().toString(), "reason", reason, "count", count, "pending",pending));
+            Map.of("start",range.start().toString(),"end",range.end().toString(),"reason",reason,"count",count,"pending",pending));
         return Map.of("cancelled", count, "pending",pending);
     }
 
@@ -550,8 +729,8 @@ class StoreReservations {
         if ("cancel_pending".equals(row.get("state"))) {
             if (events.markEntered(row)) return booking(id);
             if (!input.verifiedNoEntry() || access.first("""
-                SELECT id FROM door_access_grants WHERE reservation_id=? AND state='revoked' AND NOT effective_allowed
-                """, id) == null) {
+                SELECT id FROM door_access_grants WHERE reservation_id=? AND (state<>'revoked' OR effective_allowed) LIMIT 1
+                """, id) != null) {
                 throw conflict("需核实未入场并等待设备确认撤权");
             }
         } else if (!time(row, "ends_at").isAfter(OffsetDateTime.now(ZoneOffset.UTC))) {
@@ -665,14 +844,27 @@ class StoreReservations {
             .orElseThrow(() -> notFound("门店不存在"));
     }
 
+    private static void requireBusinessHours(Rule rule, Period period) {
+        var date = LocalDate.of(2000, 1, 1);
+        if (!rule.inBusinessHours(date.atTime(period.start()), endsOn(date, period))) {
+            throw badRequest("预约时段必须在门店营业时间内");
+        }
+    }
+
     private static void validate(Rule rule) {
+        if (rule.opening().equals(rule.closing()) && !rule.allDayBusiness()
+            || rule.opening().getSecond() != 0 || rule.closing().getSecond() != 0
+            || rule.opening().getNano() != 0 || rule.closing().getNano() != 0) {
+            throw badRequest("请填写有效的门店营业时间");
+        }
         if (rule.daysAhead() < 1 || rule.daysAhead() > 31 || rule.earlyMinutes() < 0 || rule.earlyMinutes() > 120
-            || (rule.cutoffMinutes() != null && (rule.cutoffMinutes() < 0 || rule.cutoffMinutes() > 1440))
-            || rule.weekly() == null || rule.weekly().size() > 70 || rule.exceptions() == null || rule.exceptions().size() > 90) {
+            || (rule.cutoffMinutes() != null && rule.cutoffMinutes() < 0)
+            || rule.deviceIds().stream().anyMatch(Objects::isNull)
+            || rule.deviceIds().stream().distinct().count() != rule.deviceIds().size()
+            || rule.weekly() == null || rule.weekly().size() > 7 * MAX_PERIODS_PER_DAY || rule.exceptions() == null || rule.exceptions().size() > 90) {
             throw badRequest("请检查预约范围、提前量和排班");
         }
-        if (rule.enabled() && (rule.deviceId() == null || rule.cutoffMinutes() == null
-            || (rule.weekly().isEmpty() && rule.exceptions().isEmpty()))) throw badRequest("开放预约前请填写截止、排班和指定入口");
+        if (rule.enabled() && (rule.deviceIds().isEmpty() || rule.cutoffMinutes() == null)) throw badRequest("开放预约前请填写截止时间并选择入口设备");
         if (rule.weekly().stream().anyMatch(p -> p == null || p.day() < 1 || p.day() > 7)
             || rule.exceptions().stream().anyMatch(e -> e == null || e.date() == null || e.periods() == null)) {
             throw badRequest("请检查排班的星期和日期");
@@ -688,7 +880,7 @@ class StoreReservations {
     }
 
     private static void validatePeriods(List<Period> periods) {
-        if (periods.size() > 20 || periods.stream().anyMatch(p -> p == null || p.start() == null || p.end() == null
+        if (periods.size() > MAX_PERIODS_PER_DAY || periods.stream().anyMatch(p -> p == null || p.start() == null || p.end() == null
             || p.start().equals(p.end()) || p.start().getSecond() != 0 || p.end().getSecond() != 0
             || p.start().getNano() != 0 || p.end().getNano() != 0 || p.capacity() < 1 || p.capacity() > 1000)) {
             throw badRequest("预约时段需填写有效起止和容量");

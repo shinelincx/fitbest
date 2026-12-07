@@ -16,11 +16,12 @@ import {
 import type { ColumnsType } from 'antd/es/table'
 import { EditOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, EnvironmentOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { adminApi } from '@/api/admin'
 import { systemApi, type Organization, type Region } from '@/api/system'
 import { regionTree } from '@/utils/regions'
 import { useAdminStore } from '@/store/admin'
+import { canManageAccounts } from '@/utils/adminPermissions'
 
 const { Text } = Typography
 
@@ -173,9 +174,10 @@ export default function Gyms() {
     {
       title: '操作',
       key: 'action',
-      width: 140,
+      width: canManageAccounts(actor) ? 214 : 140,
       render: (_, r) => canWrite && (
         <Space>
+          {canManageAccounts(actor) && <Link to={'/store-reservations/rules?gym=' + encodeURIComponent(r.id)}>预约规则</Link>}
           <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(r)}>
             编辑
           </Button>
