@@ -6,12 +6,14 @@ type Member = { id: string; name: string; gym_name: string }
 
 export default function MemberSelect({
   path,
+  id,
   forTransfer = false,
   value,
   onChange,
   exclude,
 }: {
   path: string
+  id?: string
   forTransfer?: boolean
   value?: string
   onChange?: (id: string) => void
@@ -51,6 +53,7 @@ export default function MemberSelect({
   }, [path, search, forTransfer, offset])
   return (
     <Select
+      id={id}
       aria-label={forTransfer ? '受让会员' : '选择会员'}
       placeholder={forTransfer ? '输入受让会员姓名' : '输入会员姓名'}
       value={value}

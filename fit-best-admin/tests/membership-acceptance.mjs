@@ -53,7 +53,7 @@ try {
   await expect(office.getByRole('button',{name:'发卡',exact:true})).toBeVisible({timeout:45000})
   const dialog = office.getByRole('dialog')
   if (phase === 'issue') {
-    await office.getByRole('tab',{name:'产品与入场价'}).click()
+    await office.getByRole('menuitem',{name:'会员卡产品'}).click()
     await office.getByRole('button',{name:'新建卡产品'}).click()
     await dialog.getByLabel('产品名称').fill(product)
     await dialog.getByLabel('售价（元）').fill('60')
@@ -65,7 +65,7 @@ try {
     await dialog.getByRole('button',{name:'确认提交'}).click()
     await expect(dialog).not.toBeVisible()
     await expect(office.getByRole('row').filter({hasText:product})).toBeVisible()
-    await office.getByRole('tab',{name:'会员卡',exact:true}).click()
+    await office.getByRole('menuitem',{name:'会员卡台账',exact:true}).click()
     await office.getByRole('button',{name:'发卡',exact:true}).click()
     await dialog.getByRole('combobox',{name:'选择会员'}).click()
     await office.locator('.ant-select-dropdown:visible').getByText(/预约会员/).first().click()
@@ -90,7 +90,7 @@ try {
     await mobile.goto(mobileURL+'#/profile/membership')
     await expect(mobile.locator('article')).toContainText(/已预占\s*1\s*次/)
   } else {
-    await office.getByRole('tab',{name:'消费与充值流水'}).click()
+    await office.getByRole('menuitem',{name:'消费与充值流水'}).click()
     const charge = office.getByRole('row').filter({hasText:'预约入场'}).filter({hasText:product})
     await expect(charge).toHaveCount(1)
     await expect(charge).toContainText('-1')

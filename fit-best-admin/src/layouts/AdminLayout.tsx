@@ -3,6 +3,7 @@ import { Layout, Menu, Dropdown, Avatar, Button, Drawer } from 'antd'
 import {
   DashboardOutlined,
   TeamOutlined,
+  IdcardOutlined,
   ThunderboltOutlined,
   AppstoreOutlined,
   ShopOutlined,
@@ -32,6 +33,7 @@ const { Sider, Header, Content } = Layout
 const icons = {
   workspace: DashboardOutlined,
   members: TeamOutlined,
+  membership: IdcardOutlined,
   training: ThunderboltOutlined,
   assets: AppstoreOutlined,
   stores: ShopOutlined,
@@ -150,7 +152,7 @@ export default function AdminLayout() {
             <Button className="admin-desktop-toggle" type="text" aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
               icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setCollapsed(!collapsed)} />
             <Button className="admin-mobile-toggle" type="text" aria-label="打开导航" aria-expanded={mobileMenu}
-              icon={<MenuOutlined />} onClick={() => setMobileMenu(true)} />
+              icon={<MenuOutlined />} onClick={() => { setExpanded(undefined); setMobileMenu(true) }} />
             {userDetail && <Link className="admin-parent" to={`/users${location.search}`}>账号管理</Link>}
             {userDetail && <span className="admin-parent" aria-hidden="true">/</span>}
             <h1 id="admin-page-title">{title}</h1>

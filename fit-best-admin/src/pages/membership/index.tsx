@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Select, Space, Table, Tabs } from 'antd'
+import { Alert, Button, Card, Select, Space, Statistic, Table } from 'antd'
 import http from '@/api/http'
 import { useAdminStore } from '@/store/admin'
 import OperationDialog from './OperationDialog'
@@ -13,7 +13,7 @@ import {
   entryKinds,
   operations,
   reviewStates,
-  type Card,
+  type Card as MemberCard,
   type Change,
   type Contact,
   type Dialog,
@@ -24,29 +24,21 @@ import {
 } from './types'
 
 type Data =
-  | { tab: 'cards'; rows: Card[] }
-  | { tab: 'products'; rows: Product[]; price: number | null }
-  | { tab: 'changes'; rows: Change[] }
-  | { tab: 'entries'; rows: Entry[] }
-  | { tab: 'contacts'; rows: Contact[] }
-  | { tab: 'reviews'; rows: Review[] }
-type Tab = Data['tab']
-const tabs: Record<Tab, string> = {
-  cards: '会员卡',
-  products: '产品与入场价',
-  changes: '卡务审批与退款',
-  entries: '消费与充值流水',
-  contacts: '临期待联系',
-  reviews: '迟到入场核对',
-}
+  | { view: 'cards'; rows: MemberCard[] }
+  | { view: 'products'; rows: Product[] }
+  | { view: 'entry-price'; price: number | null }
+  | { view: 'changes'; rows: Change[] }
+  | { view: 'entries'; rows: Entry[] }
+  | { view: 'contacts'; rows: Contact[] }
+  | { view: 'reviews'; rows: Review[] }
+type MembershipView = Data['view']
 
-export default function Membership() {
+export default function Membership({ view = 'cards' }: { view?: MembershipView }) {
   const admin = useAdminStore((s) => s.admin)
   const manager = admin?.role === 'super' || admin?.role === 'org_admin'
   const [gyms, setGyms] = useState<Gym[]>([])
   const [gymId, setGymId] = useState('')
   const [gymRevision, setGymRevision] = useState(0)
-  const [tab, setTab] = useState<Tab>('cards')
   const [offset, setOffset] = useState(0)
   const [member, setMember] = useState<string>()
   const [revision, setRevision] = useState(0)
@@ -56,6 +48,7 @@ export default function Membership() {
   const [notice, setNotice] = useState('')
   const gym = gyms.find((row) => row.id === gymId)
   const path = '/admin/membership/gyms/' + gymId
+  const gymPreference = 'fitbest-admin:membership-gym:' + admin?.id
 
   useEffect(() => {
     const ctl = new AbortController()
@@ -64,15 +57,17 @@ export default function Membership() {
       .get<Gym[]>('/admin/door-access/gyms', { signal: ctl.signal })
       .then((rows) => {
         if (!ctl.signal.aborted) {
+          let preferred = ''
+          try { preferred = sessionStorage.getItem(gymPreference) ?? '' } catch { /* 浏览器存储不可用 */ }
           setGyms(rows)
-          setGymId((prev) => (rows.some((g) => g.id === prev) ? prev : (rows[0]?.id ?? '')))
+          setGymId(previous => rows.find(row => row.id === (previous || preferred))?.id ?? rows[0]?.id ?? '')
         }
       })
       .catch(() => {
         if (!ctl.signal.aborted) setError('门店加载失败')
       })
     return () => ctl.abort()
-  }, [gymRevision])
+  }, [gymPreference, gymRevision])
 
   useEffect(() => {
     if (!gymId) return
@@ -81,31 +76,30 @@ export default function Membership() {
     setData(undefined)
     setError('')
     async function load(): Promise<Data> {
-      switch (tab) {
+      switch (view) {
         case 'cards':
           return {
-            tab,
-            rows: await http.get<Card[]>(path + '/cards', { ...config, params: { offset, memberId: member } }),
+            view,
+            rows: await http.get<MemberCard[]>(path + '/cards', { ...config, params: { offset, memberId: member } }),
           }
         case 'entries':
           return {
-            tab,
+            view,
             rows: await http.get<Entry[]>(path + '/entries', { ...config, params: { offset, memberId: member } }),
           }
-        case 'products': {
-          const [rows, pricing] = await Promise.all([
-            http.get<Product[]>(path + '/products', config),
-            http.get<{ price: number | null }>(path + '/entry-price', config),
-          ])
-          return { tab, rows, price: pricing.price }
+        case 'products':
+          return { view, rows: await http.get<Product[]>(path + '/products', config) }
+        case 'entry-price': {
+          const { price } = await http.get<{ price: number | null }>(path + '/entry-price', config)
+          return { view, price }
         }
         case 'changes':
-          return { tab, rows: await http.get<Change[]>(path + '/changes', config) }
+          return { view, rows: await http.get<Change[]>(path + '/changes', config) }
         case 'contacts':
-          return { tab, rows: await http.get<Contact[]>(path + '/expiry-contacts', config) }
+          return { view, rows: await http.get<Contact[]>(path + '/expiry-contacts', config) }
         case 'reviews':
           return {
-            tab,
+            view,
             rows: await http.get<Review[]>('/admin/store-reservations/gyms/' + gymId + '/billing-reviews', config),
           }
       }
@@ -118,83 +112,73 @@ export default function Membership() {
         if (!ctl.signal.aborted) setError('读取失败，请刷新重试')
       })
     return () => ctl.abort()
-  }, [gymId, path, tab, member, offset, revision])
+  }, [gymId, path, view, member, offset, revision])
 
-  const canPage = data && data.tab !== 'products' && data.tab !== 'reviews'
+  const canPage = data && data.view !== 'products' && data.view !== 'entry-price' && data.view !== 'reviews'
+
+  function changeGym(id: string) {
+    try { sessionStorage.setItem(gymPreference, id) } catch { /* 浏览器存储不可用 */ }
+    setGymId(id)
+    setOffset(0)
+    setData(undefined)
+    setMember(undefined)
+    setNotice('')
+    setDialog(undefined)
+  }
+
   return (
-    <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
-      <Space wrap>
-        <label htmlFor="membership-gym">经办门店</label>
-        <Select
-          id="membership-gym"
-          style={{ minWidth: 200 }}
-          value={gymId || undefined}
-          options={gyms.map((g) => ({ value: g.id, label: g.name }))}
-          onChange={(id) => {
-            setGymId(id)
-            setOffset(0)
-            setData(undefined)
+    <div className="admin-overview" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+      <div className="admin-filters" style={{ marginBottom: 0 }}>
+        <div className="admin-filter-field">
+          <label htmlFor="membership-gym">经办门店</label>
+          <Select
+            id="membership-gym"
+            style={{ width: 200 }}
+            value={gymId || undefined}
+            placeholder="选择门店"
+            options={gyms.map(row => ({ value: row.id, label: row.name }))}
+            onChange={changeGym}
+          />
+        </div>
+        {gym && (view === 'cards' || view === 'entries') && (
+          <div className="admin-filter-field">
+            <label htmlFor="membership-member">会员</label>
+            <div style={{ width: 240, minWidth: 0, maxWidth: '100%' }}>
+              <MemberSelect
+                key={gymId}
+                id="membership-member"
+                path={path}
+                value={member}
+                onChange={id => {
+                  setMember(id)
+                  setOffset(0)
+                }}
+              />
+            </div>
+          </div>
+        )}
+        <div className="admin-filter-actions">
+          <Button onClick={() => {
+            if (gymId) setRevision(n => n + 1)
+            else setGymRevision(n => n + 1)
+          }}>刷新</Button>
+          {member && <Button onClick={() => {
             setMember(undefined)
-            setNotice('')
-            setDialog(undefined)
-          }}
-        />
-        <Button
-          onClick={() => {
-            if (gymId) setRevision((n) => n + 1)
-            else setGymRevision((n) => n + 1)
-          }}
-        >
-          刷新
-        </Button>
-      </Space>
-      <Tabs
-        activeKey={tab}
-        items={Object.entries(tabs).map(([key, label]) => ({ key, label }))}
-        onChange={(k) => {
-          setTab(k as Tab)
-          setData(undefined)
-          setOffset(0)
-          setNotice('')
-        }}
-      />
+            setOffset(0)
+          }}>清除会员筛选</Button>}
+          {gym && view === 'cards' && <Button type="primary" onClick={() => setDialog({ type: 'issue' })}>发卡</Button>}
+          {gym && view === 'products' && manager && (
+            <Button type="primary" onClick={() => setDialog({ type: 'product' })}>新建卡产品</Button>
+          )}
+        </div>
+      </div>
       {error && <Alert type="error" title={error} />}
       {notice && <span role="status">{notice}</span>}
       {gym && (
         <>
-          {(tab === 'cards' || tab === 'entries') && (
-            <Space wrap>
-              <span style={{ display: 'inline-block', width: 240 }}>
-                <MemberSelect
-                  key={gymId}
-                  path={path}
-                  value={member}
-                  onChange={(v) => {
-                    setMember(v)
-                    setOffset(0)
-                  }}
-                />
-              </span>
-              {member && (
-                <Button
-                  onClick={() => {
-                    setMember(undefined)
-                    setOffset(0)
-                  }}
-                >
-                  查看全部会员
-                </Button>
-              )}
-              {tab === 'cards' && (
-                <Button type="primary" onClick={() => setDialog({ type: 'issue' })}>
-                  发卡
-                </Button>
-              )}
-            </Space>
-          )}
           {!data && !error && <p role="status">加载中…</p>}
-          {data?.tab === 'cards' && (
-            <Table<Card>
+          {data?.view === 'cards' && (
+            <Table<MemberCard>
               rowKey="id"
               pagination={false}
               scroll={{ x: 800 }}
@@ -247,53 +231,49 @@ export default function Membership() {
               ]}
             />
           )}
-          {data?.tab === 'products' && (
-            <>
-              <Space wrap>
-                {manager && (
-                  <Button type="primary" onClick={() => setDialog({ type: 'product' })}>
-                    新建卡产品
-                  </Button>
-                )}
-                <Button onClick={() => setDialog({ type: 'price', price: data.price })}>设置本店入场价</Button>
-                <span>{data.price == null ? '尚未配置储值入场价' : '本店储值入场价 ¥' + data.price}</span>
-              </Space>
-              <Table<Product>
-                rowKey="id"
-                pagination={false}
-                dataSource={data.rows}
-                scroll={{ x: 650 }}
-                columns={[
-                  { title: '卡产品', dataIndex: 'name' },
-                  { title: '售价（元）', dataIndex: 'price' },
-                  {
-                    title: '期限',
-                    render: (_, r) => (r.duration_months ? r.duration_months + ' 个月' : '发卡时确认'),
-                  },
-                  {
-                    title: '适用门店',
-                    render: (_, r) =>
-                      r.gym_ids.map((id) => gyms.find((g) => g.id === id)?.name ?? '其他门店').join('、'),
-                  },
-                  {
-                    title: '初始权益',
-                    render: (_, r) => r.benefits.map((b) => benefitText(b.kind, b.amount)).join('、'),
-                  },
-                  ...(manager
-                    ? [
-                        {
-                          title: '操作',
-                          render: (_: unknown, r: Product) => (
-                            <Button onClick={() => setDialog({ type: 'product', item: r })}>编辑</Button>
-                          ),
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-            </>
+          {data?.view === 'products' && (
+            <Table<Product>
+              rowKey="id"
+              pagination={false}
+              dataSource={data.rows}
+              scroll={{ x: 650 }}
+              columns={[
+                { title: '卡产品', dataIndex: 'name' },
+                { title: '售价（元）', dataIndex: 'price' },
+                {
+                  title: '期限',
+                  render: (_, r) => (r.duration_months ? r.duration_months + ' 个月' : '发卡时确认'),
+                },
+                {
+                  title: '适用门店',
+                  render: (_, r) =>
+                    r.gym_ids.map((id) => gyms.find((g) => g.id === id)?.name ?? '其他门店').join('、'),
+                },
+                {
+                  title: '初始权益',
+                  render: (_, r) => r.benefits.map((b) => benefitText(b.kind, b.amount)).join('、'),
+                },
+                ...(manager
+                  ? [
+                      {
+                        title: '操作',
+                        render: (_: unknown, r: Product) => (
+                          <Button onClick={() => setDialog({ type: 'product', item: r })}>编辑</Button>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           )}
-          {data?.tab === 'entries' && (
+          {data?.view === 'entry-price' && (
+            <Card extra={<Button type="primary" onClick={() => setDialog({ type: 'price', price: data.price })}>
+              设置本店入场价
+            </Button>}>
+              <Statistic title="每次入场金额（元）" value={data.price ?? '尚未配置'} precision={data.price == null ? undefined : 2} />
+            </Card>
+          )}
+          {data?.view === 'entries' && (
             <Table<Entry>
               rowKey="id"
               pagination={false}
@@ -312,7 +292,7 @@ export default function Membership() {
               ]}
             />
           )}
-          {data?.tab === 'changes' && (
+          {data?.view === 'changes' && (
             <Table<Change>
               rowKey="id"
               pagination={false}
@@ -366,10 +346,11 @@ export default function Membership() {
               ]}
             />
           )}
-          {data?.tab === 'contacts' && (
+          {data?.view === 'contacts' && (
             <Table<Contact>
               rowKey={(r) => r.id + '-' + r.node_days}
               pagination={false}
+              scroll={{ x: 560 }}
               dataSource={data.rows}
               columns={[
                 { title: '会员', dataIndex: 'member_name' },
@@ -380,7 +361,7 @@ export default function Membership() {
               ]}
             />
           )}
-          {data?.tab === 'reviews' && (
+          {data?.view === 'reviews' && (
             <Table<Review>
               rowKey="booking_id"
               pagination={false}
@@ -439,6 +420,6 @@ export default function Membership() {
           )}
         </>
       )}
-    </Space>
+    </div>
   )
 }

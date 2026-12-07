@@ -18,8 +18,14 @@ const asset = (key: string, label: string, allowed?: Access, assetAllowed?: Cata
 export const navigation: { key: string; label: string; pages: MenuPage[] }[] = [
   { key: 'workspace', label: '工作台', pages: [page('/dashboard', '运营概览')] },
   { key: 'members', label: '用户管理', pages: [
-    page('/users', '账号管理'), door('/door-members', '会员档案'), door('/membership', '会员卡务'),
+    page('/users', '账号管理'), door('/door-members', '会员档案'),
     page('/member-body-summaries', '会员身体摘要', canViewBodySummary), platform('/body-measurements', '体测记录'),
+  ] },
+  { key: 'membership', label: '会员卡管理', pages: [
+    door('/membership', '会员卡台账'), door('/membership/products', '会员卡产品'),
+    door('/membership/entry-price', '储值入场价'), door('/membership/changes', '卡务审批与退款'),
+    door('/membership/entries', '消费与充值流水'), door('/membership/expiry-contacts', '临期待联系'),
+    door('/membership/billing-reviews', '迟到入场核对'),
   ] },
   { key: 'training', label: '训练管理', pages: [
     page('/training-records', '品牌训练记录'), page('/sessions', '器械训练记录'), page('/device-sessions', '手环与器械会话'),
