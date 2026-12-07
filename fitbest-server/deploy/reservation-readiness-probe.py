@@ -146,6 +146,28 @@ def ownership(project, account):
 
 
 project, account, *operations = sys.argv[1:]
+if operations == ["reschedule-rate-limit"]:
+    if account.lower() != "shine888":
+        raise RuntimeError("Account is outside the approved repair")
+    query = """
+        WITH queued AS (
+            UPDATE door_access_grants g SET next_attempt=LEAST(g.next_attempt,now()+v.delay)
+            FROM (VALUES ('2026-12-07 12:00:00+08'::timestamptz,interval '45 seconds'),
+                         ('2026-12-07 14:00:00+08'::timestamptz,interval '3 minutes')) v(start_at,delay),
+                 store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
+                 JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id
+            WHERE g.reservation_id=b.id AND b.starts_at=v.start_at AND lower(trim(u.nickname))=lower(:'account')
+              AND u.status='active' AND s.name='厦门' AND b.state='confirmed' AND b.entered_at IS NULL
+              AND b.ends_at>now() AND g.allowed AND g.state='failed' AND g.failure LIKE '海康接口错误 400029%'
+              AND m.remote_person IS NOT NULL AND m.face_id=m.remote_face_id AND m.remote_face_key IS NOT NULL
+            RETURNING 1
+        ) SELECT count(*) FROM queued;
+    """
+    response = output("docker","exec","-i",service(project,"postgres"),"sh","-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "reservation-retry",account,input=query)
+    print(json.dumps({"temporarily_rate_limited_reservations_rescheduled":int(response)}))
+    raise SystemExit
 if operations == ["ownership"]:
     ownership(project, account)
     raise SystemExit
