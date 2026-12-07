@@ -83,16 +83,7 @@ class DoorAccessOperationsController {
         return Map.of("id", operations.savePoint(actor, device, point, input));
     }
 
-    record GrantControl(boolean granted) {}
     record Command(String command, String controlType) {}
-
-    @GetMapping("/operators")
-    List<Map<String, Object>> operators(@CurrentAdmin AdminPayload actor) { return operations.operators(actor); }
-
-    @PutMapping("/operators/{id}")
-    void setOperator(@CurrentAdmin AdminPayload actor, @PathVariable UUID id, @RequestBody GrantControl input) {
-        operations.setOperator(actor, id, input.granted());
-    }
 
     @GetMapping("/permissions")
     Map<String, Boolean> permissions(@CurrentAdmin AdminPayload actor) { return Map.of("canControl", operations.canControl(actor)); }

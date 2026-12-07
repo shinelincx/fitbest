@@ -2,6 +2,7 @@ package com.ifitbest.server.module.dooraccess;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -139,6 +140,16 @@ public class DoorAccessController {
         return privateResponse(access.lookup(admin, lookup.gymId(), lookup.phone()));
     }
 
+    public record AccountSearch(UUID gymId, String nickname, String phone, int offset) {}
+
+    @AuthedAdmin
+    @PostMapping("/admin/door-access/user-options")
+    public ResponseEntity<List<Map<String, Object>>> accountOptions(@CurrentAdmin AdminPayload admin,
+                                                                    @RequestBody AccountSearch input) {
+        rateLimit(admin);
+        return privateResponse(access.accountOptions(admin, input.gymId(), input.nickname(), input.phone(), input.offset()));
+    }
+
     @AuthedAdmin
     @PostMapping(value = "/admin/door-access/enroll", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Map<String, UUID> enroll(@CurrentAdmin AdminPayload admin, @RequestParam UUID gymId,
@@ -163,6 +174,36 @@ public class DoorAccessController {
     @GetMapping("/admin/door-access/grants")
     public ResponseEntity<List<Map<String, Object>>> grants(@CurrentAdmin AdminPayload admin) {
         return privateResponse(access.grants(admin, null));
+    }
+
+    @AuthedAdmin
+    @GetMapping("/admin/door-access/users")
+    public ResponseEntity<List<Map<String, Object>>> deviceUsers(@CurrentAdmin AdminPayload admin,
+        @RequestParam(required = false) UUID gymId, @RequestParam(required = false) UUID deviceId,
+        @RequestParam(defaultValue = "0") int offset) {
+        return privateResponse(access.deviceUsers(admin, gymId, deviceId, offset));
+    }
+
+    @AuthedAdmin
+    @PostMapping(value = "/admin/door-access/users", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public void addDeviceUser(@CurrentAdmin AdminPayload admin, @RequestParam UUID gymId,
+        @RequestParam UUID userId, @RequestParam(required = false) String phone, @RequestParam List<UUID> deviceIds,
+        @RequestParam(required = false) String cardNo, @RequestParam(required = false) MultipartFile photo,
+        @RequestParam(defaultValue = "false") boolean consent) throws IOException {
+        rateLimit(admin);
+        access.addDeviceUser(admin, gymId, userId, phone, deviceIds, cardNo, getPhoto(photo), consent);
+    }
+
+    public record TemporaryGrant(UUID gymId, UUID userId, String phone, UUID deviceId, String mode,
+                                 LocalDateTime startsAt, LocalDateTime endsAt) {}
+
+    @AuthedAdmin
+    @PostMapping("/admin/door-access/temporary-grants")
+    public Map<String, UUID> temporaryGrant(@CurrentAdmin AdminPayload admin, @RequestBody TemporaryGrant input) {
+        rateLimit(admin);
+        if (!"window".equals(input.mode())) throw BizException.badRequest("设备尚不支持一次性授权");
+        return Map.of("id", access.authorizeWindow(admin, input.gymId(), input.userId(), input.phone(), input.deviceId(),
+            input.startsAt(), input.endsAt()));
     }
 
     public record Authorization(UUID userId, List<UUID> gymIds, List<UUID> deviceIds, UUID faceId, UUID cardId, LocalDate endDate) {}

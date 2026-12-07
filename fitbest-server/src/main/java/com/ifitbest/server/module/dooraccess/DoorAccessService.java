@@ -5,7 +5,9 @@ import static com.ifitbest.server.common.error.BizException.conflict;
 import static com.ifitbest.server.common.error.BizException.forbidden;
 import static com.ifitbest.server.common.error.BizException.notFound;
 
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
@@ -38,6 +40,16 @@ public class DoorAccessService {
         """;
     static final String RESET = """
         revision = g.revision + 1, failure = NULL, attempts = 0, next_attempt = now()
+        """;
+
+    private static final String ACCOUNT_SCOPE = """
+        (? OR EXISTS (
+            SELECT 1 FROM gyms visible
+            WHERE (visible.id=? OR (? AND visible.org_id=?))
+              AND (EXISTS (SELECT 1 FROM door_member_profiles mp WHERE mp.gym_id=visible.id AND mp.user_id=u.id)
+                OR EXISTS (SELECT 1 FROM door_access_grants g WHERE g.gym_id=visible.id AND g.user_id=u.id)
+                OR EXISTS (SELECT 1 FROM sessions ss WHERE ss.gym_id=visible.id AND ss.user_id=u.id AND NOT ss.a1_acceptance))
+        ))
         """;
 
     private final JdbcTemplate db;
@@ -183,6 +195,10 @@ public class DoorAccessService {
         UUID org = (UUID) gym(admin, gymId).get("org_id");
         UUID user = findUser(phone);
         lockUser(user);
+        return enrollCard(admin, gymId, org, user, cardNo);
+    }
+
+    private UUID enrollCard(JwtCodec.AdminPayload admin, UUID gymId, UUID org, UUID user, String cardNo) {
         UUID id = UUID.randomUUID();
         db.update("""
             INSERT INTO door_access_requests(id,user_id,org_id,kind,state,card_no,reviewed_at)
@@ -267,6 +283,45 @@ public class DoorAccessService {
             "credentials", credentials == null ? Map.of("face_bound", false) : credentials);
     }
 
+    List<Map<String, Object>> accountOptions(JwtCodec.AdminPayload actor, UUID gymId, String name, String phone, int offset) {
+        var gym = gym(actor, gymId);
+        String nickname = name == null ? "" : name.strip();
+        String number = phone == null ? "" : phone.strip();
+        if (nickname.length() > 64 || (!number.isEmpty() && !number.matches("1[3-9][0-9]{9}"))) {
+            throw badRequest("请输入 64 字以内的昵称或完整手机号");
+        }
+        if (nickname.isEmpty() && number.isEmpty()) return List.of();
+        return db.queryForList("""
+            SELECT u.id AS "userId",u.nickname,left(i.identifier,3)||'****'||right(i.identifier,4) AS "phoneHint",
+                m.face_id IS NOT NULL AS "faceBound",
+                CASE WHEN c.card_no IS NOT NULL THEN '••••' || CASE WHEN length(c.card_no)>4 THEN right(c.card_no,4) ELSE '' END
+                END AS "cardHint"
+            FROM users u JOIN user_identities i ON i.user_id=u.id AND i.type='phone' AND i.verified_at IS NOT NULL
+               AND i.identifier ~ '^1[3-9][0-9]{9}$'
+            LEFT JOIN door_access_members m ON m.org_id=? AND m.user_id=u.id
+            LEFT JOIN door_access_requests c ON c.id=m.card_id AND c.state='approved'
+            WHERE u.status='active' AND position(lower(?) in lower(u.nickname))>0
+              AND ((?<>'' AND i.identifier=?) OR (?='' AND
+            """ + ACCOUNT_SCOPE + """
+              ))
+            ORDER BY u.nickname,u.id LIMIT 21 OFFSET ?
+            """, gym.get("org_id"), nickname, number, number, number, "super".equals(actor.role()), gymId,
+            "org_admin".equals(actor.role()), gym.get("org_id"), Math.max(offset, 0));
+    }
+
+    void requireLinkedAccount(JwtCodec.AdminPayload actor, Map<String, Object> gym, UUID user, String phone) {
+        if (user == null) throw badRequest("请选择训练账号");
+        lockUser(user);
+        String verified = phone(user);
+        if (verified == null) throw conflict("所选账号尚未绑定已验证手机号");
+        if (phone != null && !phone.isBlank()) {
+            if (!phone.strip().equals(verified)) throw conflict("所选账号的手机号已变更，请重新查找用户");
+        } else if (first("SELECT u.id FROM users u WHERE u.id=? AND " + ACCOUNT_SCOPE,
+            user, "super".equals(actor.role()), gym.get("id"), "org_admin".equals(actor.role()), gym.get("org_id")) == null) {
+            throw notFound("未找到可在此门店关联的账号");
+        }
+    }
+
     private List<Map<String, Object>> requests(UUID user, UUID org, boolean mine) {
         return db.queryForList("SELECT " + REQUEST + """
             FROM door_access_requests r WHERE r.user_id = ?
@@ -277,8 +332,9 @@ public class DoorAccessService {
 
     List<Map<String, Object>> gyms(JwtCodec.AdminPayload admin) {
         requireOperator(admin);
+        UUID revision = cloud.internalApplication() ? cloud.reservationApplicationRevision() : null;
         return db.queryForList("""
-            SELECT id, name, org_id FROM gyms WHERE status='active' AND
+            SELECT id, name, org_id, timezone FROM gyms WHERE status='active' AND
                 (? = 'super' OR (? = 'org_admin' AND org_id = ?) OR id = ?)
             ORDER BY name
             """, admin.role(), admin.role(), UUID.fromString(admin.orgId()), adminGym(admin)).stream()
@@ -286,10 +342,12 @@ public class DoorAccessService {
                 var result = new LinkedHashMap<>(row);
                 result.put("configured", cloud.configured((UUID) row.get("id"), (UUID) row.get("org_id")));
                 result.put("devices", db.queryForList("""
-                    SELECT d.id,d.name FROM door_access_devices d
+                    SELECT d.id,d.name,c.min_lead_minutes FROM door_access_devices d
                     JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+                    LEFT JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id
+                        AND c.team=t.auth_team_no AND c.timezone=? AND c.app_revision=?
                     WHERE d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed ORDER BY d.name
-                    """, row.get("id"), row.get("org_id")));
+                    """, row.get("timezone"), revision, row.get("id"), row.get("org_id")));
                 return (Map<String, Object>) result;
             }).toList();
     }
@@ -301,6 +359,94 @@ public class DoorAccessService {
               AND (?='super' OR (?='org_admin' AND s.org_id=?) OR s.id=?)
             ORDER BY g.next_attempt DESC, g.id LIMIT 100
             """, user, user, admin.role(), admin.role(), UUID.fromString(admin.orgId()), adminGym(admin));
+    }
+
+    List<Map<String, Object>> deviceUsers(JwtCodec.AdminPayload admin, UUID gymId, UUID deviceId, int offset) {
+        requireOperator(admin);
+        return db.queryForList("""
+            SELECT g.id, u.nickname, s.name AS gym_name, COALESCE(g.temporary_timezone,s.timezone) AS timezone, d.name AS device_name,
+                g.allowed, g.state, g.face_state, g.card_state, g.temporary_from, g.expires_at,
+                CASE WHEN g.reservation_id IS NOT NULL THEN 'reservation'
+                    WHEN g.temporary_from IS NOT NULL THEN 'window' ELSE 'regular' END AS grant_type,
+                CASE WHEN g.card_state IS NOT NULL AND c.card_no IS NOT NULL
+                    THEN '••••' || CASE WHEN length(c.card_no)>4 THEN right(c.card_no,4) ELSE '' END END AS card_hint
+            FROM door_access_grants g
+            JOIN gyms s ON s.id=g.gym_id JOIN users u ON u.id=g.user_id
+            LEFT JOIN door_access_devices d ON d.id=g.device_id
+            LEFT JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=g.user_id
+            LEFT JOIN door_access_requests c ON c.id=COALESCE(g.effective_card_id,m.card_id)
+            WHERE (?='super' OR (?='org_admin' AND s.org_id=?) OR s.id=?)
+              AND (?::uuid IS NULL OR g.gym_id=?) AND (?::uuid IS NULL OR g.device_id=?)
+            ORDER BY g.allowed DESC, g.next_attempt DESC, g.id LIMIT 21 OFFSET ?
+            """, admin.role(), admin.role(), UUID.fromString(admin.orgId()), adminGym(admin),
+            gymId, gymId, deviceId, deviceId, Math.max(0, offset));
+    }
+
+    @Transactional
+    public void addDeviceUser(JwtCodec.AdminPayload admin, UUID gymId, UUID user, String phone,
+                              List<UUID> deviceIds, String cardNo, byte[] photo, boolean consent) {
+        var target = gym(admin, gymId);
+        UUID org = (UUID) target.get("org_id");
+        if (deviceIds == null || deviceIds.isEmpty() || deviceIds.size() > 30
+            || deviceIds.stream().anyMatch(Objects::isNull)) throw badRequest("请选择门禁设备");
+        for (UUID device : deviceIds.stream().distinct().toList()) {
+            if (first("SELECT id FROM door_access_devices WHERE id=? AND gym_id=? AND enabled AND managed", device, gymId) == null) {
+                throw notFound("设备不存在或不属于所选门店");
+            }
+        }
+        requireLinkedAccount(admin, target, user, phone);
+        UUID face = photo == null ? null : enrollFace(admin, gymId, user, photo, consent);
+        UUID card = cardNo == null || cardNo.isBlank() ? null : enrollCard(admin, gymId, org, user, cardNo);
+        authorize(admin, user, List.of(gymId), deviceIds, face, card, null);
+    }
+
+    @Transactional
+    public UUID authorizeWindow(JwtCodec.AdminPayload admin, UUID gymId, UUID user, String phone, UUID device,
+                                LocalDateTime starts, LocalDateTime ends) {
+        var gym = gym(admin, gymId);
+        UUID org = (UUID) gym.get("org_id");
+        if (user == null || device == null || starts == null || ends == null) throw badRequest("请选择用户、设备和授权时间段");
+        if (!"active".equals(gym.get("status"))) throw conflict("所选门店尚未启用");
+        requireLinkedAccount(admin, gym, user, phone);
+
+        String timezone = gym.get("timezone").toString();
+        var zone = ZoneId.of(timezone);
+        var startOffsets = zone.getRules().getValidOffsets(starts);
+        var endOffsets = zone.getRules().getValidOffsets(ends);
+        if (startOffsets.size() != 1 || endOffsets.size() != 1 || !startOffsets.equals(endOffsets)
+            || !ends.isAfter(starts) || Duration.between(starts, ends).compareTo(Duration.ofHours(24)) > 0
+            || starts.getSecond() != 0 || ends.getSecond() != 0 || starts.getNano() != 0 || ends.getNano() != 0) {
+            throw badRequest("请选择有效的门店本地时间，授权时长最多为 24 小时");
+        }
+        var start = starts.atOffset(startOffsets.get(0));
+        var end = ends.atOffset(endOffsets.get(0));
+        var now = OffsetDateTime.now();
+        if (!start.isAfter(now)) throw badRequest("授权开始时间须晚于当前时间");
+
+        UUID revision = cloud.reservationApplicationRevision();
+        var verified = revision == null || !cloud.internalApplication() ? null : first("""
+            SELECT c.min_lead_minutes,d.serial FROM door_access_devices d
+            JOIN door_access_teams t ON t.org_id=d.org_id AND t.auth_team_no=d.auth_team_no AND t.enabled
+            JOIN store_reservation_device_checks c ON c.device_id=d.id AND c.gym_id=d.gym_id
+                AND c.team=t.auth_team_no AND c.timezone=? AND c.app_revision=?
+            WHERE d.id=? AND d.gym_id=? AND d.org_id=? AND d.enabled AND d.managed
+            FOR SHARE OF d,t
+            """, timezone, revision, device, gymId, org);
+        if (verified == null) throw conflict("该设备尚未通过时间段授权的实机验证");
+        int lead = ((Number) verified.get("min_lead_minutes")).intValue();
+        if (start.isBefore(now.plusMinutes(lead))) throw badRequest("请至少提前 " + lead + " 分钟下发授权");
+        var credentials = reservationCredentials(org, user);
+        if (!credentials.present()) throw conflict("请先为用户录入可用的人脸或关联门禁卡");
+        attachReservationCredentials(org, user, credentials);
+        UUID id = UUID.randomUUID();
+        if (db.update("""
+            INSERT INTO door_access_grants(id,user_id,gym_id,device_id,temporary_from,temporary_timezone,expires_at,remote_device,allowed,face_state,card_state)
+            VALUES (?,?,?,?,?,?,?,?,true,?,?)
+            ON CONFLICT ON CONSTRAINT door_access_grant_target DO NOTHING
+            """, id, user, gymId, device, start, timezone, end, verified.get("serial"), credentials.face() == null ? null : "queued",
+                credentials.card() == null ? null : "queued") == 0) throw conflict("该用户已有相同开始时间的设备授权");
+        record(admin, org, gymId, "door.temporaryAuthorize", id, Map.of("deviceId", device, "userId", user));
+        return id;
     }
 
     @Transactional
@@ -391,7 +537,9 @@ public class DoorAccessService {
             if (deviceId != null) db.update("""
                 UPDATE door_access_grants old SET device_id=? WHERE old.user_id=? AND old.gym_id=?
                     AND old.device_id IS NULL AND old.remote_device=?
-                    AND old.reservation_id IS NULL AND NOT EXISTS (SELECT 1 FROM door_access_grants g WHERE g.user_id=old.user_id AND g.gym_id=old.gym_id AND g.device_id=? AND g.reservation_id IS NULL)
+                    AND old.reservation_id IS NULL AND old.temporary_from IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM door_access_grants g WHERE g.user_id=old.user_id
+                      AND g.gym_id=old.gym_id AND g.device_id=? AND g.reservation_id IS NULL AND g.temporary_from IS NULL)
                 """, deviceId, user, gymId, gym.get("serial"), deviceId);
             var expiresAt = endDate == null ? null : endDate.plusDays(1)
                 .atStartOfDay(ZoneId.of(gym.get("timezone").toString())).toOffsetDateTime();
@@ -475,7 +623,7 @@ public class DoorAccessService {
 
     @Transactional
     public void revoke(JwtCodec.AdminPayload admin, UUID grantId) {
-        var grant = first("SELECT gym_id,user_id FROM door_access_grants WHERE id=? AND reservation_id IS NULL", grantId);
+        var grant = first("SELECT gym_id,user_id FROM door_access_grants WHERE id=? AND reservation_id IS NULL AND reservation_id IS NULL", grantId);
         if (grant == null) throw notFound("门店授权不存在");
         UUID gymId = (UUID) grant.get("gym_id");
         var gym = gym(admin, gymId);

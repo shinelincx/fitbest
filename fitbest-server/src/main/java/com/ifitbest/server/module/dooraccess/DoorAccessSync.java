@@ -134,8 +134,9 @@ class DoorAccessSync {
         }
         boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
         UUID reservationId = (UUID) grant.get("reservation_id");
-        UUID face = allowed && (reservationId == null || grant.get("face_state") != null) ? (UUID) member.get("face_id") : null;
-        UUID card = allowed && (reservationId == null || grant.get("card_state") != null) ? (UUID) member.get("card_id") : null;
+        boolean scheduled = scheduled(grant);
+        UUID face = allowed && (!scheduled || grant.get("face_state") != null) ? (UUID) member.get("face_id") : null;
+        UUID card = allowed && (!scheduled || grant.get("card_state") != null) ? (UUID) member.get("card_id") : null;
         String person = (String) member.get("remote_person");
         String batch = (String) grant.get("batch_no");
         String group = (String) grant.get("remote_group");
@@ -173,11 +174,11 @@ class DoorAccessSync {
         db.update("UPDATE door_access_grants SET remote_device=? WHERE id=?", site.deviceSerial(), id);
         UUID pendingFaceGrant = face != null && !face.equals(grant.get("effective_face_id")) ? id : null;
         boolean changed;
-        if (!allowed && reservationId != null) {
+        if (!allowed && scheduled) {
             // Revocation must proceed if a requested credential cannot be uploaded.
             changed = (member.get("face_id") == null && prepareReservationCredential(site, person, org, user, member, "face", 3, null))
                 | (member.get("card_id") == null && prepareReservationCredential(site, person, org, user, member, "card", 1, null));
-        } else if (reservationId == null) {
+        } else if (!scheduled) {
             changed = syncCredential(site, person, org, user, member, "face", 3, pendingFaceGrant)
                 | syncCredential(site, person, org, user, member, "card", 1, null);
         } else {
@@ -189,14 +190,19 @@ class DoorAccessSync {
                 + "FROM door_access_members WHERE org_id=? AND user_id=?", org, user);
             boolean faceReady = face != null && face.equals(remote.get("remote_face_id")) && remote.get("remote_face_key") != null;
             boolean cardReady = card != null && card.equals(remote.get("remote_card_id")) && remote.get("remote_card_key") != null;
-            if (!faceReady && !cardReady) throw new IllegalStateException("海康尚未准备好可用预约凭证");
+            if (!faceReady && !cardReady) throw new IllegalStateException("海康尚未准备好可用的通行凭证");
         }
         if (allowed) {
             if (group == null) {
-                if (reservationId == null) group = cloud.group(site, id, person);
+                if (!scheduled) group = cloud.group(site, id, person);
                 else {
-                    var booking = access.first("SELECT opens_at,ends_at,timezone FROM store_reservations WHERE id=?", reservationId);
-                    if (booking == null) throw new IllegalStateException("预约通行授权缺少时间窗");
+                    var booking = reservationId == null
+                        ? access.first("""
+                            SELECT temporary_from AS opens_at,expires_at AS ends_at,temporary_timezone AS timezone
+                            FROM door_access_grants WHERE id=?
+                            """, id)
+                        : access.first("SELECT opens_at,ends_at,timezone FROM store_reservations WHERE id=?", reservationId);
+                    if (booking == null) throw new IllegalStateException("门禁授权缺少时间段");
                     var zone = java.time.ZoneId.of((String) booking.get("timezone"));
                     var opens = StoreReservations.time(booking, "opens_at").atZoneSameInstant(zone).toLocalDateTime();
                     var ends = StoreReservations.time(booking, "ends_at").atZoneSameInstant(zone).toLocalDateTime();
@@ -217,7 +223,7 @@ class DoorAccessSync {
                 return;
             }
         } else {
-            if (group == null && (grant.get("attempted_at") != null || reservationId != null)) group = cloud.findGroup(site, id);
+            if (group == null && (grant.get("attempted_at") != null || scheduled)) group = cloud.findGroup(site, id);
             if (group != null) {
                 cloud.deleteGroup(site, group);
                 db.update("UPDATE door_access_grants SET remote_group=NULL WHERE id=?", id);
@@ -232,12 +238,12 @@ class DoorAccessSync {
         try {
             batch = cloud.issue(site);
         } catch (DoorAccessCloud.Failure e) {
-            if (e.code == 120524 && !allowed && reservationId != null
+            if (e.code == 120524 && !allowed && scheduled
                 && confirmedReservationRemoval(site, person, grant, memberCredentials(org, user))) {
                 finish(id, false, null, null);
                 return;
             }
-            if (e.code == 120524 && allowed && (reservationId == null
+            if (e.code == 120524 && allowed && (!scheduled
                 ? face != null && (card == null || card.equals(grant.get("effective_card_id")))
                     && recordedFaceInstalled(site, person, member, face)
                 : confirmedReservationInstallation(site, person, grant, member, face, card))) {
@@ -267,10 +273,14 @@ class DoorAccessSync {
             .findFirst().orElse(null);
     }
 
+    private static boolean scheduled(Map<String, Object> grant) {
+        return grant.get("reservation_id") != null || grant.get("temporary_from") != null;
+    }
+
     private boolean confirmedReservationInstallation(DoorAccessCloud.Site site, String person, Map<String, Object> grant,
                                                       Map<String, Object> member, UUID face, UUID card) {
         String plan = (String) grant.get("reservation_plan_id");
-        if (grant.get("reservation_id") == null || grant.get("remote_group") == null || plan == null
+        if (!scheduled(grant) || grant.get("remote_group") == null || plan == null
             || (face == null && card == null) || (face == null && grant.get("effective_face_id") != null)
             || (card == null && grant.get("effective_card_id") != null)) return false;
         try {
@@ -392,7 +402,7 @@ class DoorAccessSync {
     private boolean confirmedReservationRemoval(DoorAccessCloud.Site site, String person, Map<String, Object> grant,
                                                  Map<String, Object> member) {
         String plan = (String) grant.get("reservation_plan_id");
-        if (grant.get("reservation_id") == null || plan == null || credentialRemovalPending(member)
+        if (!scheduled(grant) || plan == null || credentialRemovalPending(member)
             || (grant.get("effective_face_id") != null && member.get("face_id") == null)
             || (grant.get("effective_card_id") != null && member.get("card_id") == null)) return false;
         try {
@@ -418,8 +428,8 @@ class DoorAccessSync {
                       boolean withinWindow) {
         boolean outdated = !Objects.equals(grant.get("issued_revision"), grant.get("revision"));
         boolean allowed = Boolean.TRUE.equals(grant.get("allowed"));
-        boolean reservation = grant.get("reservation_id") != null;
-        if ((!reservation || !allowed) && (rows.isEmpty() || rows.stream().anyMatch(r -> r.status() == 3)) && withinWindow) {
+        boolean scheduled = scheduled(grant);
+        if ((!scheduled || !allowed) && (rows.isEmpty() || rows.stream().anyMatch(r -> r.status() == 3)) && withinWindow) {
             db.update("UPDATE door_access_grants SET next_attempt=now()+interval '7 seconds' WHERE id=?", id);
             return;
         }
@@ -448,8 +458,8 @@ class DoorAccessSync {
             return;
         }
         if (withinWindow && (rows.stream().noneMatch(r -> r.status() == 2)
-            || (reservation && rows.stream().anyMatch(r -> r.status() == 3)))) {
-            if (reservation && ((face != null && faceOk) || (card != null && cardOk))) {
+            || (scheduled && rows.stream().anyMatch(r -> r.status() == 3)))) {
+            if (scheduled && ((face != null && faceOk) || (card != null && cardOk))) {
                 db.update("""
                     UPDATE door_access_grants SET effective_face_id=?,effective_card_id=?,face_state=?,card_state=?,
                         state='partial',next_attempt=now()+interval '7 seconds' WHERE id=?

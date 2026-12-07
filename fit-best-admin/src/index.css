@@ -229,6 +229,19 @@ body {
   gap: 8px;
   align-items: center;
 }
+.admin-door-section {
+  display: grid;
+  gap: 16px;
+}
+.admin-door-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  align-items: center;
+  gap: 12px 16px;
+}
+.admin-door-commands .ant-btn {
+  padding-inline: 2px;
+}
 .admin-filter-count {
   margin-inline-start: auto;
   color: #595959;

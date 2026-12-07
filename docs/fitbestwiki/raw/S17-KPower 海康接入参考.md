@@ -80,3 +80,28 @@
 
 - 13:08 UTC，曾停用的 `FITBEST` 团队使用原编号提交启用。Fitbest 提示海康接口错误 `400019`，页面仍显示已停用。官方错误码将 `400019` 定义为 `UserAccessToken` 无效。随后在海康调试台用 `best` 已有的请求头按原部门查询一条成员记录，返回 `code=0` 和与 Fitbest 相同的 `teamNo`。留存状态和匹配结果。 [海康公共错误码](https://open.hikiot.com/documents/detail/11?docId=1823649026990485552) · [查询部门下成员](https://open.hikiot.com/documents/detail/11?docId=1852175434050195640)
 - 生产页面中的待输入值具有 `at-` 前缀，团队仍停用。公开文档的响应示例将 `at-` 用作 `appAccessToken`，将 `ut-` 用作 `userAccessToken`。仅记录类型前缀。 [获取应用访问凭证](https://open.hikiot.com/documents/detail/11?docId=2065339819361644625) · [获取用户访问凭证](https://open.hikiot.com/documents/detail/11?docId=1825505918251511813)
+
+## 2026-12-06 · 门禁管理工作台重整
+
+- 用户要求合并海康初始化配置、新增设备弹窗与门点配置、门禁用户与凭证录入、一次性及时间段临时授权、两个日志默认最近一小时，以及退出三项旧侧栏菜单。核对当前海康配置只回读状态和截断 Key，设备绑定和门点使用独立接口，普通门禁授权只支持自然日截止。 [当前管理页面](https://github.com/shinelincx/fitbest/blob/bf4d04b9c0ecbcf31e7a794080d9197ced110fa6/fit-best-admin/src/pages/door-access/Operations.tsx) · [[wiki/主题/门店门禁#门禁管理工作台重整]]
+- 已核对海康互联开放平台和海康人员访客管理方案。访客方案包含限次控制，公开资料尚未证实当前 Fitbest 互联接口与试点设备支持首次通行后立即拒绝后续通行。时间段方案复用本项目已验收的设备端权限时间计划。 [海康互联开放平台](https://open.hikiot.com/) · [海康人员访客管理方案](https://www.hikmall.com/solution/detail?contentId=673690) · [[wiki/主题/门店门禁#厦门运动馆现场验收]]
+- 本地实现证据，基线为 bf4d04b9，工作分支为 codex/door-access-management。前端入口位于 fit-best-admin/src/pages/door-access/Operations.tsx 和 Users.tsx。后端迁移为 fitbest-server/src/main/resources/db/migration/V40__door_access_temporary_windows.sql。浏览器回归维护在 fit-best-admin/tests/maintenance.spec.ts，五项通过。真实 PostgreSQL 16、Redis 和模拟海康的 DoorAccessPostgresTest 十项通过。新时间计划按测试指定门点与 10:00–11:00 下发。生产及真实设备行为本轮未验证。 [[wiki/主题/门店门禁#门禁管理工作台重整]]
+
+## 2026-12-06 · 设备列表与关联用户复审
+
+- 用户在本地预览中要求设备表直接展示门点操作并可按门点、设备和序列号搜索。新增用户、临时授权等统一使用用户筛选选择器。取消单独控门配置，以已有角色和业务范围执行控门。 [[wiki/主题/门店门禁#设备列表、关联用户与控门权限复审]]
+- 本轮基于 codex/door-access-management 本地工作区，门点表与控门位于 Operations.tsx，关联用户共用 LinkedDoorUser.tsx，权限与用户候选端点分别实现在 DoorAccessOperations 和 DoorAccessService。前端构建通过，门禁和会员档案六项浏览器回归通过，PostgreSQL、Redis 与模拟海康集成测试十项通过。 [[wiki/主题/门店门禁#设备列表、关联用户与控门权限复审]]
+
+## 2026-12-06 · 门禁设备列表与单门点配置
+
+- 用户要求使用标准查询栏，监控作为默认控门类型。一台设备对应一个门点，启用状态与设备状态拆列，设备状态行内刷新，操作列统一为编辑及四项控门命令。 [[wiki/主题/门店门禁#门禁设备列表与单门点配置]]
+- 本地代码位于 fit-best-admin/src/pages/door-access/Operations.tsx 和 fitbest-server/src/main/java/com/ifitbest/server/module/dooraccess/DoorAccessOperations.java。归档迁移 V41__door_access_point_archive.sql 保留原门号和通道。maintenance.spec.ts 六项和 DoorAccessPostgresTest 十项通过，现场未操作真实门禁。 [[wiki/主题/门店门禁#门禁设备列表与单门点配置]]
+
+## 2026-12-06 · 门禁用户与日志查询栏
+
+- 用户要求门禁用户、人员通行记录和门禁操作日志的查询栏统一采用已确认的门禁设备查询栏规范。 [[wiki/主题/门店门禁#门禁用户与日志查询栏规范]]
+- 查询栏和状态调整位于 fit-best-admin/src/pages/door-access/Users.tsx 的 DoorUsers、Operations.tsx 的 DoorLogs。构建和 maintenance.spec.ts 六项门禁相关用例通过，模拟接口验证查询参数，内置浏览器复核三页筛选布局。 [[wiki/主题/门店门禁#门禁用户与日志查询栏规范]]
+
+## 2026-12-06 · 门禁工作台生产发布与验收
+
+- 用户明确授权将本地数轮门禁管理变更合并后推送、部署生产并验收。发布采用主线 CI/CD 及可回溯的镜像，核对增量迁移 V40、V41。 [[wiki/主题/门店门禁#门禁工作台生产发布与验收]]

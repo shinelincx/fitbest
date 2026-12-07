@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Checkbox, Form, Input, Modal, Select, Space, Table } from 'antd'
 import http from '@/api/http'
 import { useAdminStore } from '@/store/admin'
+import LinkedDoorUser, { type LinkedDoorAccount } from './LinkedDoorUser'
 
 const prefix = '/admin/door-access'
 type Gym = { id: string; name: string }
@@ -19,7 +20,6 @@ type Member = {
   face_id: string | null
 }
 type MemberInput = { name: string; cardNo?: string; contactPhone?: string }
-type AccountPreview = { userId: string; nickname: string; phoneHint: string }
 
 export default function DoorMembers() {
   const role = useAdminStore(state => state.admin?.role)
@@ -37,8 +37,7 @@ export default function DoorMembers() {
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [phone, setPhone] = useState('')
-  const [account, setAccount] = useState<AccountPreview>()
+  const [account, setAccount] = useState<LinkedDoorAccount>()
   const [message, setMessage] = useState('')
   const path = prefix + '/gyms/' + gym + '/members'
 
@@ -78,26 +77,14 @@ export default function DoorMembers() {
   }, [path, photoMember])
 
   function openEdit(row: Member | 'new') {
-    setPhone('')
     setAccount(undefined)
     setMessage('')
     setEdit(row)
   }
 
-  async function lookup() {
-    setBusy(true)
-    try {
-      setAccount(await http.post<AccountPreview>(prefix + '/lookup', { gymId: gym, phone }))
-    } catch {
-      setAccount(undefined)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function save(input: MemberInput) {
-    if (!edit || (phone && !account)) return
-    const payload = { ...input, contactPhone: input.contactPhone?.trim() ?? '', cardNo: input.cardNo?.trim() ?? '', phone: account ? phone : undefined, accountId: account?.userId }
+    if (!edit || busy) return
+    const payload = { ...input, contactPhone: input.contactPhone?.trim() ?? '', cardNo: input.cardNo?.trim() ?? '', phone: account?.phone, accountId: account?.userId }
     setBusy(true)
     try {
       if (edit === 'new') await http.post(path, payload)
@@ -183,15 +170,11 @@ export default function DoorMembers() {
         <Form.Item name="cardNo" label="门禁卡号">
           <Input maxLength={20} autoComplete="off" disabled={busy} />
         </Form.Item>
-        {editing?.user_id ? <p>关联账号 {editing.nickname} {editing.phone_hint}</p> : <Form.Item label="关联账号">
-          <Space wrap>
-            <Input aria-label="已验证手机号" value={phone} maxLength={11} autoComplete="off" inputMode="numeric"
-              disabled={busy} onChange={event => { setPhone(event.target.value); setAccount(undefined) }} />
-            <Button disabled={busy || !/^1[3-9]\d{9}$/.test(phone)} onClick={() => void lookup()}>查找账号</Button>
-          </Space>
-          {account && <p role="status">将关联 {account.nickname} · {account.phoneHint}</p>}
-        </Form.Item>}
-        <Button type="primary" htmlType="submit" loading={busy} disabled={Boolean(phone && !account)}>保存会员</Button>
+        <Form.Item label="关联用户" htmlFor={editing?.user_id ? undefined : 'member-linked-user'}>
+          {editing?.user_id ? <span>{editing.nickname} · {editing.phone_hint}</span>
+            : <LinkedDoorUser id="member-linked-user" gymId={gym} value={account} disabled={busy} onChange={setAccount} />}
+        </Form.Item>
+        <Button type="primary" htmlType="submit" loading={busy}>保存会员</Button>
       </Form>}
     </Modal>
     <Modal title={photoMember ? photoMember.name + ' · 人脸照片' : '人脸照片'} open={Boolean(photoMember)} footer={null}

@@ -205,6 +205,16 @@ class DoorAccessPostgresTest {
         assertThat(profile.path("card_no").asText()).isEqualTo("000042");
         assertThat(profile.path("user_id").isNull()).isTrue();
 
+        String accountSearch = "/api/v1/admin/door-access/user-options";
+        var nameFilter = Map.of("gymId", gym, "nickname", "训练昵");
+        assertThat(call(HttpMethod.POST, accountSearch, token, nameFilter).getBody()).doesNotContain(user.toString());
+        assertThat(call(HttpMethod.PUT, path + "/" + profile.path("id").asText(), token,
+            Map.of("name", "会员姓名", "cardNo", "000042", "accountId", user)).getStatusCode().value()).isEqualTo(404);
+        var exact = call(HttpMethod.POST, accountSearch, token, Map.of("gymId", gym, "phone", testPhone(user)));
+        assertThat(exact.getStatusCode().value()).isEqualTo(200);
+        assertThat(exact.getHeaders().getCacheControl()).isEqualTo("no-store");
+        assertThat(exact.getBody()).contains(user.toString(), "训练昵称", "****").doesNotContain(testPhone(user));
+
         var linked = call(HttpMethod.PUT, path + "/" + profile.path("id").asText(), token,
             Map.of("name", "会员姓名", "cardNo", "000042", "phone", testPhone(user), "accountId", user));
         assertThat(linked.getStatusCode().is2xxSuccessful()).isTrue();
@@ -216,6 +226,10 @@ class DoorAccessPostgresTest {
         assertThat(associated.path("habit_sessions").asInt()).isEqualTo(3);
         assertThat(associated.path("habit_minutes").asInt()).isEqualTo(45);
         assertThat(associated.has("weightKg")).isFalse();
+
+        var visible = call(HttpMethod.POST, accountSearch, token, nameFilter);
+        assertThat(visible.getStatusCode().value()).isEqualTo(200);
+        assertThat(visible.getBody()).contains(user.toString()).doesNotContain(testPhone(user));
 
         var duplicate = call(HttpMethod.POST, path, token, Map.of("name", "另一会员", "cardNo", "000043", "phone", testPhone(user), "accountId", user));
         assertThat(duplicate.getStatusCode().value()).isEqualTo(409);
@@ -483,6 +497,73 @@ class DoorAccessPostgresTest {
         }
     }
 
+
+    @Test
+    void temporaryDoorUserRequiresDeviceVerificationAndUsesANativeTimePlan() throws Exception {
+        UUID org = UUID.randomUUID(), gym = UUID.randomUUID(), device = UUID.randomUUID();
+        UUID operator = UUID.randomUUID(), user = UUID.randomUUID();
+        String serial = "D-" + device, team = "T-" + org, door = serial + "-3";
+        db.update("INSERT INTO orgs(id,name,code) VALUES (?, '临时门禁测试', ?)", org, org.toString());
+        db.update("INSERT INTO gyms(id,org_id,name,code,timezone) VALUES (?,?,'试点',?,'UTC')", gym, org, gym.toString());
+        db.update("INSERT INTO door_access_teams(org_id,auth_team_no,department_no) VALUES (?,?,'DEP')", org, team);
+        db.update("""
+            INSERT INTO door_access_devices(id,org_id,gym_id,auth_team_no,serial,name,enabled,managed)
+            VALUES(?,?,?,?,?,'正门',true,true)
+            """, device, org, gym, team, serial);
+        db.update("INSERT INTO door_access_points(id,device_id,door_no,channel_no,name) VALUES (?,?,3,1,'临时入口')",
+            UUID.randomUUID(), device);
+        FAKE.requiredGroupDoor.set(door);
+        try {
+            String platform = admin(operator, org, "super", null, testPhone(operator));
+            db.update("INSERT INTO users(id,nickname,updated_at) VALUES (?,'临时门禁账号',now())", user);
+            db.update("INSERT INTO user_identities(id,user_id,type,identifier,verified_at) VALUES (?,?,'phone',?,now())",
+                UUID.randomUUID(), user, testPhone(user));
+            settings.save(new DoorAccessSettings.Credentials("test-key",
+                Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded()), "test-developer", true, true, APP_NO), true);
+            var form = new LinkedMultiValueMap<String, Object>();
+            form.add("gymId", gym.toString());
+            form.add("userId", user.toString());
+            form.add("phone", testPhone(user));
+            form.add("deviceIds", device.toString());
+            form.add("cardNo", "000735");
+            var multipart = headers(platform);
+            multipart.setContentType(MediaType.MULTIPART_FORM_DATA);
+            String usersPath = "/api/v1/admin/door-access/users";
+            assertThat(http.exchange(usersPath, HttpMethod.POST, new HttpEntity<>(form, multipart), String.class)
+                .getStatusCode().value()).isEqualTo(200);
+            var start = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1).atTime(10, 0);
+            String endpoint = "/api/v1/admin/door-access/temporary-grants";
+            var input = new java.util.HashMap<String, Object>(Map.of(
+                "gymId", gym, "userId", user, "deviceId", device, "mode", "once",
+                "startsAt", start.toString(), "endsAt", start.plusHours(1).toString()));
+            assertThat(call(HttpMethod.POST, endpoint, platform, input).getStatusCode().value()).isEqualTo(400);
+            input.put("mode", "window");
+            assertThat(call(HttpMethod.POST, endpoint, platform, input).getStatusCode().value()).isEqualTo(409);
+            assertThat(call(HttpMethod.POST, "/api/v1/admin/store-reservations/gyms/" + gym + "/devices/verification",
+                platform, Map.of("deviceId", device, "evidence", "模拟设备验收", "minLeadMinutes", 5, "earlyEntryVerified", false))
+                .getStatusCode().value()).isEqualTo(200);
+            var grant = UUID.fromString(receipt(call(HttpMethod.POST, endpoint, platform, input)));
+            assertThat(call(HttpMethod.POST, endpoint, platform, input).getStatusCode().value()).isEqualTo(409);
+            stepTarget(user, grant);
+            var group = FAKE.reservationGroup.get();
+            assertThat(group.path("timePlanId").isNumber()).isTrue();
+            assertThat(group.path("devices").path(0).path("id").asText()).isEqualTo(door);
+            var period = FAKE.holiday.get().path("holidayList").path(0).path("periodList").path(0);
+            assertThat(period.path("startTime").asText()).isEqualTo("10:00:00");
+            assertThat(period.path("endTime").asText()).isEqualTo("11:00:00");
+            var list = call(HttpMethod.GET, "/api/v1/admin/door-access/users?deviceId=" + device, platform, null);
+            assertThat(list.getStatusCode().value()).isEqualTo(200);
+            assertThat(list.getHeaders().getCacheControl()).isEqualTo("no-store");
+            assertThat(list.getBody()).contains(grant.toString(), "window", "••••0735").doesNotContain(testPhone(user), "000735");
+        } finally {
+            FAKE.requiredGroupDoor.set(null);
+            FAKE.reservationGroup.set(null);
+            FAKE.credentials.clear();
+            FAKE.issues.clear();
+            db.update("DELETE FROM door_access_application WHERE id=1");
+            clearReservationFixture(org, gym);
+        }
+    }
 
     @Test
     void appliesTheVerifiedTimePlanAndRejectsCancellationAfterEntry() throws Exception {
@@ -959,7 +1040,7 @@ class DoorAccessPostgresTest {
             String local = admin(localAdmin, "gym_admin", GYM, "13900000890");
             db.update("INSERT INTO orgs(id,name,code) VALUES (?, '外部组织测试', ?)", externalOrg, externalOrg.toString());
             String external = admin(externalAdmin, externalOrg, "org_admin", null, "13900000892");
-            verifyOperations(platform, local, other, external, localAdmin, grant);
+            verifyOperations(platform, local, other, external, grant);
         } finally {
             FAKE.noPendingIssue.set(false);
             FAKE.installedFaceUrl.set(null);
@@ -971,7 +1052,6 @@ class DoorAccessPostgresTest {
             db.update("DELETE FROM door_access_devices WHERE org_id=?", ORG);
             db.update("DELETE FROM door_access_teams WHERE org_id=?", ORG);
             db.update("DELETE FROM door_access_application WHERE id=1");
-            db.update("DELETE FROM door_access_operators WHERE admin_id=?", localAdmin);
             db.update("DELETE FROM door_access_card_claims WHERE user_id=?", user);
             db.update("DELETE FROM door_access_members WHERE user_id=?", user);
             db.update("DELETE FROM door_access_requests WHERE user_id=?", user);
@@ -986,7 +1066,7 @@ class DoorAccessPostgresTest {
     }
 
     private void verifyOperations(String platform, String local, String other, String external,
-                                  UUID localAdmin, UUID legacyGrant) throws IOException {
+                                  UUID legacyGrant) throws IOException {
         var root = "/api/v1/admin/door-access/operations";
         String secret = Base64.getEncoder().encodeToString(FAKE.keys.getPrivate().getEncoded());
         var app = call(HttpMethod.PUT, root + "/application", platform, Map.of(
@@ -1020,22 +1100,43 @@ class DoorAccessPostgresTest {
         var inventory = call(HttpMethod.GET, root + "/teams/" + ORG + "/devices", platform, null);
         assertThat(inventory.getStatusCode().value()).as("授权设备查询的响应体 %s", inventory.getBody()).isEqualTo(200);
         assertThat(inventory.getBody()).contains("SECOND-TEST").doesNotContain("private-fixture");
-        String device = receipt(call(HttpMethod.POST, root + "/devices", platform, Map.of(
-            "gymId", GYM, "serial", "SECOND-TEST", "name", "训练区设备", "enabled", true, "managed", true)));
-        String point = receipt(call(HttpMethod.POST, root + "/devices/" + device + "/points", platform, Map.of(
-            "doorNo", 2, "channelNo", 1, "name", "训练区入口", "enabled", true)));
+        var deviceInput = new java.util.HashMap<String,Object>(Map.of(
+            "gymId", GYM, "serial", "SECOND-TEST", "name", "训练区设备", "enabled", true, "managed", true,
+            "points", List.of(Map.of("doorNo", 0, "channelNo", 1, "name", "无效门点", "enabled", true))));
+        assertThat(call(HttpMethod.POST, root + "/devices", platform, deviceInput).getStatusCode().value()).isEqualTo(400);
+        deviceInput.put("points", List.of(Map.of("doorNo", 2, "channelNo", 1, "name", "训练区入口", "enabled", true)));
+        String device = receipt(call(HttpMethod.POST, root + "/devices", platform, deviceInput));
+        var points = call(HttpMethod.GET, root + "/devices/" + device + "/points", platform, null);
+        String point = new ObjectMapper().readTree(points.getBody()).get(0).path("id").asText();
+        assertThat(call(HttpMethod.GET, root + "/devices", platform, null).getBody()).contains("训练区入口");
         String control = root + "/devices/" + device + "/points/" + point + "/control";
-        assertThat(call(HttpMethod.POST, control, local, Map.of("command", "open")).getStatusCode().value()).isEqualTo(403);
         assertThat(call(HttpMethod.POST, control, other, Map.of("command", "open")).getStatusCode().value()).isEqualTo(404);
         assertThat(call(HttpMethod.GET, root + "/teams/" + ORG + "/devices", external, null).getStatusCode().value()).isEqualTo(403);
         assertThat(call(HttpMethod.GET, root + "/devices/" + device + "/points", external, null).getStatusCode().value()).isEqualTo(404);
-        assertThat(call(HttpMethod.PUT, root + "/operators/" + localAdmin, platform, Map.of("granted", true))
-            .getStatusCode().value()).isEqualTo(200);
+        assertThat(call(HttpMethod.GET, root + "/permissions", local, null).getBody()).contains("true");
+        assertThat(call(HttpMethod.GET, root + "/operators", platform, null).getStatusCode().value()).isEqualTo(404);
+        assertThat(call(HttpMethod.POST, control, external, Map.of("command", "open")).getStatusCode().value()).isEqualTo(404);
+        var extra = Map.of("doorNo", 3, "channelNo", 1, "name", "旧门点", "enabled", true);
+        assertThat(call(HttpMethod.POST, root + "/devices/" + device + "/points", platform, extra)
+            .getStatusCode().value()).isEqualTo(409);
+        UUID historical = UUID.randomUUID();
+        db.update("""
+            INSERT INTO door_access_points(id,device_id,door_no,channel_no,name)
+            VALUES(?,?,3,1,'旧门点')
+            """, historical, UUID.fromString(device));
+        assertThat(call(HttpMethod.POST, control, local, Map.of("command", "open")).getStatusCode().value()).isEqualTo(409);
+        deviceInput.put("pointId", point);
+        assertThat(call(HttpMethod.PUT, root + "/devices/" + device, platform, deviceInput).getStatusCode().value()).isEqualTo(200);
+        assertThat(db.queryForObject("SELECT archived_at IS NOT NULL AND NOT enabled FROM door_access_points WHERE id=?",
+            Boolean.class, historical)).isTrue();
+        assertThat(call(HttpMethod.GET, root + "/devices", platform, null).getBody()).doesNotContain("旧门点");
+        assertThat(call(HttpMethod.GET, root + "/devices/" + device + "/points", platform, null).getBody()).contains("旧门点");
         var result = call(HttpMethod.POST, control, local, Map.of("command", "alwaysClose"));
         assertThat(result.getStatusCode().value()).as("控门的响应体 %s", result.getBody()).isEqualTo(200);
         assertThat(result.getBody()).contains("accepted", "TRACE-MOCK");
         assertThat(FAKE.control.get().path("deviceSerial").asText()).isEqualTo("SECOND-TEST");
         assertThat(FAKE.control.get().path("payload").path("doorNo").asInt()).isEqualTo(2);
+        assertThat(FAKE.control.get().path("payload").path("controlType").asText()).isEqualTo("monitor");
         assertThat(call(HttpMethod.POST, control, local, Map.of("command", "open")).getBody()).contains("failed", "160101");
         assertThat(call(HttpMethod.POST, control, local, Map.of("command", "close")).getBody()).contains("unknown", "160102");
         var passages = call(HttpMethod.GET, root + "/passages?deviceId=" + device

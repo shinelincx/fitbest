@@ -227,12 +227,13 @@ test('门禁管理员审批卡号并向指定门店提交授权', async ({ page 
     ] : [] })
     return route.abort()
   })
-  await page.goto('/fit-best/door-access')
+  await page.goto('/fit-best/door-access/applications')
   await expect(page.getByText('门禁卡 · 001234')).toBeVisible()
   await page.getByRole('button', { name: '通过', exact: true }).click()
   await expect(page.getByText('审核已通过')).toBeVisible()
   await expect(page.getByRole('combobox', { name: '管理门店' })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: '通行授权' }).click()
+  await expect(page.getByRole('menuitem', { name: '通行授权', exact: true })).toHaveCount(0)
+  await page.goto('/fit-best/door-access/grants')
   await page.getByRole('combobox', { name: '管理门店' }).click()
   await page.getByText('试点门店', { exact: true }).click()
   await page.getByLabel('已验证手机号').fill('13900001234')
@@ -273,9 +274,10 @@ test('门禁内部自建应用可以留空部门并自动获取根部门', async
   await page.getByRole('checkbox', { name: /内部自建应用/ }).check()
   await page.getByRole('button', { name: '保存应用配置' }).click()
   await expect(page.getByText('海康应用配置已保存')).toBeVisible()
-  await page.getByRole('menuitem', { name: '海康团队授权' }).click()
-  await page.getByRole('combobox', { name: '配置授权的组织' }).click()
-  await page.getByText('门禁组织 · 未配置', { exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '海康初始化配置' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '海康团队授权', exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('应用密钥')).toHaveAttribute('placeholder', '••••••••')
+  await expect(page.getByLabel('海康用户访问凭证')).toHaveAttribute('placeholder', '••••••••')
   await expect(page.getByLabel('部门编号')).toHaveAttribute('placeholder', '启用时留空自动获取根部门')
   await page.getByLabel('授权团队编号').fill('TEAM-TEST')
   await page.getByRole('checkbox', { name: '启用团队' }).check()
@@ -290,46 +292,271 @@ test('门禁门点直接控门并可查询海康通行记录', async ({ page }) 
     serial: 'TEST-1', enabled: true, managed: true, team_active: true }
   const point = { id: 'point-2', door_no: 2, channel_no: 1, name: '训练区入口', enabled: true }
   const commands: string[] = []
+  const secondDevice = { ...device, id: 'device-2', name: '大厅设备', serial: 'SECOND-22', points: [
+    { ...point, id: 'point-3', name: '大厅正门' }, { ...point, id: 'point-4', name: '大厅侧门' },
+  ] }
+  let connectivityChecks = 0
+  let passageRequests = 0
+  let activityRequests = 0
   await page.route('**/admin/door-access/**', route => {
     const url = new URL(route.request().url())
     const endpoint = url.pathname.split('/door-access/')[1]
-    if (endpoint === 'operations/devices') return route.fulfill({ json: [device] })
-    if (endpoint === 'operations/permissions') return route.fulfill({ json: { canControl: true } })
+    if (endpoint === 'operations/devices') return route.fulfill({ json: [{ ...device, points: [point] }, secondDevice] })
     if (endpoint === 'operations/devices/device-1/points') return route.fulfill({ json: [point] })
+    if (endpoint === 'operations/devices/device-1/connectivity') {
+      return route.fulfill({ json: { online: connectivityChecks++ === 0 ? 1 : 0, model: 'TEST', firmware: '' } })
+    }
+    if (endpoint === 'operations/devices/device-1' && route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toMatchObject({
+        name: '训练区设备', pointId: point.id,
+        points: [{ name: '训练区新入口', doorNo: 2, channelNo: 1, enabled: true }],
+      })
+      point.name = '训练区新入口'
+      return route.fulfill({ json: { id: device.id } })
+    }
     if (endpoint === 'operations/devices/device-1/points/point-2/control') {
       commands.push(route.request().postDataJSON().command)
       return route.fulfill({ json: { status: 'accepted', reference: 'TRACE-TEST' } })
     }
     if (endpoint === 'operations/passages') {
+      passageRequests += 1
       expect(url.searchParams.get('deviceId')).toBe(device.id)
       expect(url.searchParams.get('pointId')).toBe(point.id)
-      return route.fulfill({ json: { count: 1, items: [
+      expect(url.searchParams.get('from')).toBe('2026-12-01T00:00')
+      return route.fulfill({ json: { count: 21, items: [
         { id: 'passage-1', time: '2026-12-01 09:30:00', point: point.name, person: '••••1234', method: '刷卡', result: '认证成功' },
       ] } })
+    }
+    if (endpoint === 'operations/activity') {
+      activityRequests += 1
+      expect(url.searchParams.get('category')).toBe('audit')
+      return route.fulfill({ json: [{ id: 'log-1', action: 'door.device.save', actor: '测试管理员' }] })
     }
     return route.fulfill({ json: [] })
   })
 
-  await page.goto('/fit-best/door-access?view=devices')
-  await page.getByRole('button', { name: '查看门点' }).click()
-  for (const label of ['开门', '关门（恢复受控）', '常开', '常关']) {
-    await page.getByRole('button', { name: label, exact: true }).click()
+  await page.goto('/fit-best/door-access/control-access')
+  await expect(page).toHaveURL(/door-access\/devices$/)
+  await expect(page.getByRole('menuitem', { name: '控门权限', exact: true })).toHaveCount(0)
+  const row = page.getByRole('row').filter({ hasText: device.name })
+  const secondRow = page.getByRole('row').filter({ hasText: secondDevice.name })
+  const query = page.getByRole('button', { name: '查询', exact: true })
+  const reset = page.getByRole('button', { name: '重置', exact: true })
+  await expect(row.getByRole('cell', { name: '训练区入口', exact: true })).toBeVisible()
+  await expect(row.getByRole('cell', { name: '2', exact: true })).toBeVisible()
+  await expect(row.getByRole('cell', { name: '已启用', exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '操作', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('combobox', { name: '控门类型' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '新增门点' })).toHaveCount(0)
+  for (const [label, text] of [['门点名称', '训练区入口'], ['设备名称', '训练区设备'], ['序列号', 'test-1']]) {
+    await page.getByLabel(label, { exact: true }).fill(text)
+    await query.click()
+    await expect(row).toBeVisible()
+    await expect(secondRow).toHaveCount(0)
+    await reset.click()
+    await expect(secondRow).toBeVisible()
+  }
+  await page.getByLabel('门点名称').fill('找不到的门点')
+  await query.click()
+  await expect(page.getByText('没有匹配的门禁设备')).toBeVisible()
+  await reset.click()
+  await expect(secondRow.getByText('待确认门点')).toBeVisible()
+  await expect(secondRow.getByRole('button', { name: '大厅设备 · 开门' })).toBeDisabled()
+  const checkStatus = row.getByRole('button', { name: '刷新设备状态 · 训练区设备' })
+  await checkStatus.click()
+  await expect(row.getByRole('status')).toHaveText('在线')
+  await checkStatus.click()
+  await expect(row.getByRole('status')).toHaveText('离线')
+  await expect(secondRow.getByRole('status')).toHaveText('未查询')
+  for (const label of ['开门', '关门', '常开', '常关']) {
+    await row.getByRole('button', { name: '训练区入口 · ' + label, exact: true }).click()
     await expect(page.getByText(/海康已接收 · TRACE-TEST/)).toBeVisible()
   }
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(commands).toEqual(['open', 'close', 'alwaysOpen', 'alwaysClose'])
+  await row.getByRole('button', { name: '编辑 · 训练区设备' }).click()
+  const deviceEditor = page.getByRole('dialog', { name: '编辑设备 · 训练区设备' })
+  await expect(deviceEditor.getByLabel('设备名称')).toHaveValue('训练区设备')
+  await expect(deviceEditor.getByLabel('门点名称')).toHaveValue('训练区入口')
+  await deviceEditor.getByLabel('门点名称').fill('训练区新入口')
+  await deviceEditor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(deviceEditor).toHaveCount(0)
+  await expect(row.getByRole('cell', { name: '训练区新入口', exact: true })).toBeVisible()
 
   await page.getByRole('menuitem', { name: '人员通行记录', exact: true }).click()
-  await page.getByRole('combobox', { name: '日志设备' }).click()
+  await page.getByRole('combobox', { name: '门禁设备' }).click()
   await page.getByText('试点门店 · 训练区设备', { exact: true }).click()
-  await page.getByRole('combobox', { name: '日志门点' }).click()
-  await page.getByText('训练区入口', { exact: true }).click()
+  await page.getByRole('combobox', { name: '门点' }).click()
+  await page.getByText('训练区新入口', { exact: true }).click()
+  async function expectLatestHour() {
+    const start = new Date(await page.getByLabel('开始时间').inputValue()).getTime()
+    const end = new Date(await page.getByLabel('结束时间').inputValue()).getTime()
+    expect(Date.now() - end).toBeLessThan(120_000)
+    expect(end - start).toBe(3_600_000)
+  }
+  await expectLatestHour()
   await page.getByLabel('开始时间').fill('2026-12-01T00:00')
   await page.getByLabel('结束时间').fill('2026-12-01T12:00')
-  await page.getByRole('button', { name: '查询日志' }).click()
+  expect(passageRequests).toBe(0)
+  await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect(page.getByRole('row').filter({ hasText: '••••1234' })).toContainText('刷卡')
+  await page.getByLabel('开始时间').fill('2026-12-01T03:00')
+  await page.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect.poll(() => passageRequests).toBe(2)
+  await page.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: '••••1234' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '查询', exact: true })).toBeDisabled()
+  await expectLatestHour()
+  await page.getByRole('menuitem', { name: '门禁操作日志', exact: true }).click()
+  await expect(page.getByRole('main', { name: '门禁操作日志' })).toBeVisible()
+  await expectLatestHour()
+  await page.getByRole('combobox', { name: '日志类型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('后台操作', { exact: true }).click()
+  expect(activityRequests).toBe(0)
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'door.device.save' })).toBeVisible()
+  await page.getByLabel('开始时间').fill('2026-12-01T00:00')
+  await page.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'door.device.save' })).toHaveCount(0)
+  await expect(page.locator('form.admin-filters').getByText('控门操作', { exact: true })).toBeVisible()
+  await expectLatestHour()
+  expect(activityRequests).toBe(1)
 })
 
+
+test('门禁设备在弹窗中选择海康设备并保存单个门点', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  let device: object | undefined
+  await page.route('**/admin/door-access/**', route => {
+    const request = route.request()
+    const endpoint = new URL(request.url()).pathname.split('/door-access/')[1]
+    if (endpoint === 'gyms') return route.fulfill({ json: [{ id: 'gym-1', org_id: 'org-1', name: '试点门店' }] })
+    if (endpoint === 'operations/teams/org-1/devices') return route.fulfill({ json: {
+      count: 1, items: [{ serial: 'HIK-01', name: '大厅门禁', model: '测试型号', online: 1 }],
+    } })
+    if (endpoint === 'operations/devices' && request.method() === 'POST') {
+      expect(request.postDataJSON()).toMatchObject({ gymId: 'gym-1', serial: 'HIK-01', name: '大厅门禁',
+        points: [{ name: '大厅入口', doorNo: 2, channelNo: 3, enabled: true }] })
+      device = { id: 'hik-1', name: '大厅门禁', gym_name: '试点门店', org_id: 'org-1', serial: 'HIK-01',
+        enabled: true, team_active: true, points: [{ id: 'point-1', name: '大厅入口', door_no: 2, channel_no: 3, enabled: true }] }
+      return route.fulfill({ json: { id: 'hik-1' } })
+    }
+    if (endpoint === 'operations/devices') return route.fulfill({ json: device ? [device] : [] })
+    return route.fulfill({ json: { canControl: true } })
+  })
+  await page.goto('/fit-best/door-access/devices')
+  await page.getByRole('button', { name: '新增设备', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新增设备' })
+  await dialog.getByRole('combobox', { name: '门店' }).click()
+  await page.getByText('试点门店', { exact: true }).click()
+  await dialog.getByRole('button', { name: '查询已授权设备' }).click()
+  await dialog.getByRole('combobox', { name: '海康设备' }).click()
+  await page.getByText(/大厅门禁 · HIK-01/).click()
+  await dialog.getByLabel('门点名称').fill('大厅入口')
+  await dialog.getByLabel('门号', { exact: true }).fill('2')
+  await dialog.getByLabel('通道号').fill('3')
+  await dialog.getByRole('button', { name: '新增设备', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  const savedRow = page.getByRole('row').filter({ hasText: '大厅门禁' })
+  await expect(savedRow.getByRole('cell', { name: '大厅入口', exact: true })).toBeVisible()
+  await expect(savedRow.getByRole('cell', { name: '3', exact: true })).toBeVisible()
+})
+
+test('门禁用户弹窗保留卡号前导零并按设备提交时间段授权', async ({ page }) => {
+  await useFixtureAccount(page, platformAdmin)
+  let added = false
+  let windowAdded = false
+  const searches: object[] = []
+  const userFilters: Array<{ gymId: string | null; deviceId: string | null }> = []
+  await page.route('**/admin/door-access/**', route => {
+    const request = route.request()
+    const endpoint = new URL(request.url()).pathname.split('/door-access/')[1]
+    if (endpoint === 'gyms') return route.fulfill({ json: [{ id: 'gym-1', name: '试点门店', timezone: 'Asia/Shanghai',
+      configured: true, devices: [{ id: 'device-1', name: '大厅门禁', min_lead_minutes: 5 },
+        { id: 'device-2', name: '未验证门禁' }] }] })
+    if (endpoint === 'user-options') {
+      searches.push(request.postDataJSON())
+      return route.fulfill({ json: [{ userId: 'user-1', nickname: '门禁测试员', phoneHint: '139****1234' }] })
+    }
+    if (endpoint === 'users' && request.method() === 'POST') {
+      expect(request.postData()).toMatch(/name="cardNo"\r?\n\r?\n00001234/)
+      expect(request.postData()).toMatch(/name="deviceIds"\r?\n\r?\ndevice-1/)
+      added = true
+      return route.fulfill({ status: 200 })
+    }
+    if (endpoint === 'users') {
+      const params = new URL(request.url()).searchParams
+      userFilters.push({ gymId: params.get('gymId'), deviceId: params.get('deviceId') })
+      return route.fulfill({ json: added ? [{
+      id: 'grant-1', nickname: '门禁测试员', gym_name: '试点门店', device_name: '大厅门禁',
+      allowed: true, state: 'queued', grant_type: 'regular', card_state: 'queued', card_hint: '••••1234',
+      }] : [] })
+    }
+    if (endpoint === 'temporary-grants') {
+      expect(request.postDataJSON()).toEqual({ gymId: 'gym-1', userId: 'user-1', phone: '13900001234', deviceId: 'device-1', mode: 'window',
+        startsAt: '2027-09-01T08:00:00', endsAt: '2027-09-01T09:00:00' })
+      windowAdded = true
+      return route.fulfill({ json: { id: 'grant-2' } })
+    }
+    return route.abort()
+  })
+  await page.goto('/fit-best/door-access')
+  await expect(page.getByRole('menuitem', { name: '门禁用户', exact: true })).toBeVisible()
+  for (const name of ['申请审核', '通行授权', '凭证代录']) await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
+  async function pickUserAndDevice(title: string) {
+    await page.getByRole('button', { name: title, exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: title })
+    await dialog.getByRole('combobox', { name: '门店', exact: true }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText('试点门店', { exact: true }).click()
+    await dialog.getByRole('button', { name: '选择用户' }).click()
+    const picker = page.getByRole('dialog', { name: '关联用户', exact: true })
+    if (title === '新增用户') await picker.getByLabel('用户名').fill('门禁测试')
+    else await picker.getByLabel('手机号', { exact: true }).fill('13900001234')
+    await picker.getByRole('button', { name: '查询', exact: true }).click()
+    await picker.getByRole('row').filter({ hasText: '门禁测试员' }).getByRole('button', { name: '选择', exact: true }).click()
+    await expect(picker).toHaveCount(0)
+    await expect(dialog.getByText('门禁测试员 · 139****1234', { exact: true })).toBeVisible()
+    await dialog.getByRole('combobox', { name: '门禁设备' }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText('大厅门禁', { exact: true }).click()
+    if (title === '新增用户') await dialog.getByRole('combobox', { name: '门禁设备' }).press('Escape')
+    return dialog
+  }
+  const add = await pickUserAndDevice('新增用户')
+  await expect(add.getByRole('button', { name: '添加人脸照片' })).toBeEnabled()
+  await add.getByLabel('NFC 卡号').fill('00001234')
+  await add.getByRole('button', { name: '添加用户', exact: true }).click()
+  await expect(add).toHaveCount(0)
+  await expect(page.getByRole('row').filter({ hasText: '门禁测试员' })).toContainText('••••1234')
+  const temporary = await pickUserAndDevice('临时授权')
+  await expect(temporary.getByRole('radio', { name: '一次性授权' })).toBeDisabled()
+  const from = temporary.getByPlaceholder('开始时间')
+  const to = temporary.getByPlaceholder('结束时间')
+  await from.fill('2027-09-01 08:00')
+  await from.press('Enter')
+  await to.fill('2027-09-01 09:00')
+  await to.press('Enter')
+  await temporary.getByRole('button', { name: '提交授权' }).click()
+  await expect(temporary).toHaveCount(0)
+  expect(windowAdded).toBe(true)
+  const filter = page.locator('form.admin-filters')
+  const lookup = filter.getByRole('button', { name: '查询', exact: true })
+  await expect(lookup).toBeEnabled()
+  const beforeFilter = userFilters.length
+  await filter.getByRole('combobox', { name: '门店', exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('试点门店', { exact: true }).click()
+  await filter.getByRole('combobox', { name: '门禁设备', exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('大厅门禁', { exact: true }).click()
+  expect(userFilters).toHaveLength(beforeFilter)
+  await lookup.click()
+  await expect.poll(() => userFilters.at(-1)).toEqual({ gymId: 'gym-1', deviceId: 'device-1' })
+  await filter.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(filter.getByRole('combobox', { name: '门禁设备', exact: true })).toBeDisabled()
+  await expect.poll(() => userFilters.at(-1)).toEqual({ gymId: null, deviceId: null })
+  expect(searches).toEqual([
+    { gymId: 'gym-1', nickname: '门禁测试', phone: '', offset: 0 },
+    { gymId: 'gym-1', nickname: '', phone: '13900001234', offset: 0 },
+  ])
+})
 
 test('可编辑器械导航、保存蓝牙规则并查看广播名的协议偏好', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
@@ -698,9 +925,9 @@ test('会员可以先录卡，再通过已验证手机号关联 Fitbest 账号',
   await useFixtureAccount(page, platformAdmin)
   await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
   await page.route('**/admin/door-access/gyms', route => route.fulfill({ json: [{ id: 'gym-xm', name: '厦门运动馆' }] }))
-  await page.route('**/admin/door-access/lookup', route => route.fulfill({ json: {
+  await page.route('**/admin/door-access/user-options', route => route.fulfill({ json: [{
     userId: 'user-fixture', nickname: '训练昵称', phoneHint: '139****0300',
-  } }))
+  }] }))
   const members: Array<Record<string, string | number | null>> = []
   await page.route('**/admin/door-access/gyms/gym-xm/members**', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: members })
@@ -726,9 +953,12 @@ test('会员可以先录卡，再通过已验证手机号关联 Fitbest 账号',
   await expect(member.getByRole('cell', { name: '021-12345678' })).toBeVisible()
 
   await member.getByRole('button', { name: '编辑' }).click()
-  await dialog.getByRole('textbox', { name: '已验证手机号' }).fill('13900000300')
-  await dialog.getByRole('button', { name: '查找账号' }).click()
-  await expect(dialog.getByText('将关联 训练昵称')).toBeVisible()
+  await dialog.getByRole('button', { name: '选择用户' }).click()
+  const picker = page.getByRole('dialog', { name: '关联用户', exact: true })
+  await picker.getByLabel('手机号', { exact: true }).fill('13900000300')
+  await picker.getByRole('button', { name: '查询', exact: true }).click()
+  await picker.getByRole('button', { name: '选择', exact: true }).click()
+  await expect(dialog.getByText('训练昵称 · 139****0300')).toBeVisible()
   await dialog.getByRole('button', { name: '保存会员' }).click()
   await expect(member.getByRole('cell', { name: '训练昵称 · 139****0300' })).toBeVisible()
   await expect(member.getByRole('cell', { name: '跑步、游泳 · 每周 3 次 · 每次 45 分钟' })).toBeVisible()

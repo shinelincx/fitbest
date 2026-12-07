@@ -28,7 +28,7 @@ class DoorAccessOperations {
         @Override public String toString() { return "DoorAccessApplication[protected]"; }
     }
     record TeamInput(String authTeamNo, String departmentNo, boolean enabled) {}
-    record DeviceInput(UUID gymId, String serial, String name, boolean enabled, boolean managed) {}
+    record DeviceInput(UUID gymId, String serial, String name, boolean enabled, boolean managed, List<PointInput> points, UUID pointId) {}
     record PointInput(int doorNo, int channelNo, String name, boolean enabled) {}
 
     private static final DateTimeFormatter HIK_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -156,13 +156,21 @@ class DoorAccessOperations {
 
     List<Map<String, Object>> devices(AdminPayload actor) {
         operator(actor);
-        return db.queryForList("""
-            SELECT d.id,d.org_id,d.gym_id,d.serial,d.name,d.enabled,d.managed,s.name AS gym_name,
+        var devices = db.queryForList("""
+            SELECT d.id,d.org_id,d.gym_id,d.serial,d.name,d.enabled,d.managed,s.name AS gym_name,s.timezone AS gym_timezone,
                    (t.enabled IS TRUE AND t.auth_team_no=d.auth_team_no) AS team_active
             FROM door_access_devices d JOIN gyms s ON s.id=d.gym_id
             LEFT JOIN door_access_teams t ON t.org_id=d.org_id
             WHERE (? OR (? AND d.org_id=?) OR d.gym_id=?) ORDER BY s.name,d.name
             """, isPlatform(actor), "org_admin".equals(actor.role()), UUID.fromString(actor.orgId()), gym(actor));
+        var points = db.queryForList("""
+            SELECT p.id,p.device_id,p.door_no,p.channel_no,p.name,p.enabled
+            FROM door_access_points p JOIN door_access_devices d ON d.id=p.device_id
+            WHERE p.archived_at IS NULL AND (? OR (? AND d.org_id=?) OR d.gym_id=?) ORDER BY p.door_no
+            """, isPlatform(actor), "org_admin".equals(actor.role()), UUID.fromString(actor.orgId()), gym(actor));
+        var byDevice = points.stream().collect(java.util.stream.Collectors.groupingBy(point -> point.get("device_id")));
+        devices.forEach(device -> device.put("points", byDevice.getOrDefault(device.get("id"), List.of())));
+        return devices;
     }
 
     @Transactional
@@ -174,6 +182,9 @@ class DoorAccessOperations {
         String team = team(org);
         String serial = identifier(input.serial(), "设备序列号");
         String name = name(input.name());
+        if (input.points() != null && (input.points().size() != 1 || input.points().get(0) == null)) {
+            throw badRequest("每台设备只可配置一个门点");
+        }
         if (id == null) {
             var found = provider(() -> cloud.deviceInfo(team, serial));
             if (!serial.equals(found.path("deviceSerial").asText())) throw conflict("该设备未在授权团队设备中找到");
@@ -183,18 +194,30 @@ class DoorAccessOperations {
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (auth_team_no,serial) DO NOTHING
                 """, id, input.gymId(), org, team, serial, name, input.enabled(), input.managed());
             if (inserted == 0) throw conflict("该设备已经绑定门店");
+            if (input.points() != null) savePoint(actor, id, null, input.points().get(0));
         } else {
             db.queryForList("SELECT id FROM door_access_devices WHERE id=? FOR UPDATE", id);
             var before = device(actor, id);
             if (!org.equals(before.get("org_id")) || !serial.equals(before.get("serial"))
                 || !team.equals(before.get("auth_team_no"))) throw conflict("设备归属变更需重新绑定");
             boolean moves = !input.gymId().equals(before.get("gym_id"));
-            if ((moves || !input.enabled() || !input.managed()) && db.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM door_access_grants WHERE
-                    (device_id=? OR (gym_id=? AND remote_device=?))
-                    AND (allowed OR effective_allowed OR state='revoking'))
-                """, Boolean.class, id, before.get("gym_id"), serial)) {
+            if ((moves || !input.enabled() || !input.managed()) && hasOutstandingGrants(id, before)) {
                 throw conflict("请先处理设备上仍有效或待撤销的授权");
+            }
+            if (input.points() != null) {
+                var current = db.queryForList("""
+                    SELECT id FROM door_access_points WHERE device_id=? AND archived_at IS NULL
+                    """, UUID.class, id);
+                UUID pointId = input.pointId();
+                if (!current.isEmpty() && !current.contains(pointId)) throw conflict("请选择设备现有的门点");
+                if (current.size() > 1) {
+                    if (hasOutstandingGrants(id, before)) throw conflict("请先处理设备上仍有效或待撤销的授权");
+                    db.update("""
+                        UPDATE door_access_points SET enabled=false,archived_at=now()
+                        WHERE device_id=? AND id<>? AND archived_at IS NULL
+                        """, id, pointId);
+                }
+                savePoint(actor, id, pointId, input.points().get(0));
             }
             db.update("UPDATE door_access_devices SET gym_id=?,name=?,enabled=?,managed=? WHERE id=?",
                 input.gymId(), name, input.enabled(), input.managed(), id);
@@ -203,10 +226,18 @@ class DoorAccessOperations {
         return id;
     }
 
+    private boolean hasOutstandingGrants(UUID id, Map<String, Object> device) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM door_access_grants WHERE
+                (device_id=? OR (gym_id=? AND remote_device=?))
+                AND (allowed OR effective_allowed OR state='revoking'))
+            """, Boolean.class, id, device.get("gym_id"), device.get("serial")));
+    }
+
     List<Map<String, Object>> points(AdminPayload actor, UUID device) {
         device(actor, device);
         return db.queryForList("""
-            SELECT id,door_no,channel_no,name,enabled FROM door_access_points WHERE device_id=? ORDER BY door_no
+            SELECT id,door_no,channel_no,name,enabled,(archived_at IS NOT NULL) AS archived FROM door_access_points WHERE device_id=? ORDER BY door_no
             """, device);
     }
 
@@ -226,6 +257,10 @@ class DoorAccessOperations {
         orgManager(actor, org);
         if (input.doorNo() < 1 || input.channelNo() < 1) throw badRequest("门号和通道号必须为正整数");
         if (pointId == null) {
+            db.queryForList("SELECT id FROM door_access_devices WHERE id=? FOR UPDATE", deviceId);
+            if (first("SELECT id FROM door_access_points WHERE device_id=? AND archived_at IS NULL LIMIT 1", deviceId) != null) {
+                throw conflict("设备已配置门点，请直接编辑");
+            }
             pointId = UUID.randomUUID();
             int inserted = db.update("""
                 INSERT INTO door_access_points(id,device_id,door_no,channel_no,name,enabled) VALUES (?,?,?,?,?,?)
@@ -233,7 +268,7 @@ class DoorAccessOperations {
                 """, pointId, deviceId, input.doorNo(), input.channelNo(), name(input.name()), input.enabled());
             if (inserted == 0) throw conflict("设备已配置该门号");
         } else if (db.update("""
-            UPDATE door_access_points SET name=?,channel_no=?,enabled=? WHERE id=? AND device_id=? AND door_no=?
+            UPDATE door_access_points SET name=?,channel_no=?,enabled=? WHERE id=? AND device_id=? AND door_no=? AND archived_at IS NULL
             """, name(input.name()), input.channelNo(), input.enabled(), pointId, deviceId, input.doorNo()) == 0) {
             throw conflict("门点不存在或门号已变更");
         }
@@ -242,41 +277,20 @@ class DoorAccessOperations {
         return pointId;
     }
 
-    List<Map<String, Object>> operators(AdminPayload actor) {
-        platform(actor);
-        return db.queryForList("""
-            SELECT a.id,a.name,a.role,o.name AS org_name,s.name AS gym_name,
-                   x.admin_id IS NOT NULL AS granted
-            FROM admin_users a JOIN orgs o ON o.id=a.org_id LEFT JOIN gyms s ON s.id=a.gym_id
-            LEFT JOIN door_access_operators x ON x.admin_id=a.id
-            WHERE a.status='active' AND a.role IN ('org_admin','gym_admin') ORDER BY a.name,a.id
-            """);
-    }
-
-    @Transactional
-    public void setOperator(AdminPayload actor, UUID adminId, boolean granted) {
-        platform(actor);
-        var target = first("SELECT org_id,gym_id FROM admin_users WHERE id=? AND role IN ('org_admin','gym_admin')", adminId);
-        if (target == null) throw notFound("可授权的管理账号不存在");
-        if (granted) db.update("INSERT INTO door_access_operators(admin_id) VALUES (?) ON CONFLICT DO NOTHING", adminId);
-        else db.update("DELETE FROM door_access_operators WHERE admin_id=?", adminId);
-        record(actor, (UUID) target.get("org_id"), (UUID) target.get("gym_id"), "door.operator.update",
-            adminId.toString(), Map.of("granted", granted));
-    }
-
     boolean canControl(AdminPayload actor) {
-        return isPlatform(actor) || Boolean.TRUE.equals(db.queryForObject(
-            "SELECT EXISTS(SELECT 1 FROM door_access_operators WHERE admin_id=?)", Boolean.class, UUID.fromString(actor.aid())));
+        return isPlatform(actor) || "org_admin".equals(actor.role()) || "gym_admin".equals(actor.role());
     }
 
     @Transactional
     public Map<String, Object> control(AdminPayload actor, UUID deviceId, UUID pointId, String command, String controlType) {
-        var device = device(actor, deviceId);
-        if (!canControl(actor)) throw forbidden("未授予远程控门权限");
+        var device = device(actor, deviceId, true);
         if (!List.of("open", "close", "alwaysOpen", "alwaysClose").contains(command == null ? "" : command)
             || (controlType != null && !List.of("monitor", "calling").contains(controlType))) throw badRequest("无效的控门参数");
         var point = first("""
-            SELECT door_no,channel_no,name FROM door_access_points WHERE id=? AND device_id=? AND enabled
+            SELECT p.door_no,p.channel_no,p.name FROM door_access_points p
+            WHERE p.id=? AND p.device_id=? AND p.enabled AND p.archived_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM door_access_points other
+                WHERE other.device_id=p.device_id AND other.id<>p.id AND other.archived_at IS NULL)
             """, pointId, deviceId);
         if (point == null || !Boolean.TRUE.equals(device.get("enabled")) || !Boolean.TRUE.equals(device.get("managed"))) {
             throw conflict("该门点未启用远程控门");
@@ -292,7 +306,7 @@ class DoorAccessOperations {
         String trace = null;
         try {
             trace = cloud.control(team, device.get("serial").toString(), (int) point.get("door_no"),
-                (int) point.get("channel_no"), command, controlType);
+                (int) point.get("channel_no"), command, controlType == null ? "monitor" : controlType);
             status = "accepted";
         } catch (DoorAccessCloud.Failure failure) {
             trace = Integer.toString(failure.code);
@@ -381,8 +395,12 @@ class DoorAccessOperations {
     }
 
     private Map<String, Object> device(AdminPayload actor, UUID id) {
+        return device(actor, id, false);
+    }
+
+    private Map<String, Object> device(AdminPayload actor, UUID id, boolean lock) {
         operator(actor);
-        var device = first("SELECT * FROM door_access_devices WHERE id=?", id);
+        var device = first("SELECT * FROM door_access_devices WHERE id=?" + (lock ? " FOR SHARE" : ""), id);
         if (device == null || !(isPlatform(actor)
             || ("org_admin".equals(actor.role()) && device.get("org_id").toString().equals(actor.orgId()))
             || device.get("gym_id").equals(gym(actor)))) throw notFound("设备不在管理范围");
@@ -427,7 +445,7 @@ class DoorAccessOperations {
             throw forbidden("无权管理该组织的海康配置");
         }
     }
-    private static void operator(AdminPayload actor) {
-        if (!List.of("super", "org_admin", "gym_admin").contains(actor.role())) throw forbidden("无权管理门禁");
+    private void operator(AdminPayload actor) {
+        if (!canControl(actor)) throw forbidden("无权管理门禁");
     }
 }

@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Button, Checkbox, Input, Select, Space, Table, Typography } from 'antd'
+import { Button, Card, Checkbox, Input, Modal, Select, Space, Table, Typography } from 'antd'
+import dayjs, { type Dayjs } from 'dayjs'
 import http from '@/api/http'
 import { useAdminStore } from '@/store/admin'
+import { canManageDoorAccess } from '@/utils/adminPermissions'
 
 export const doorOperations = '/admin/door-access/operations'
 export type DoorDevice = {
   id: string; gym_id: string; org_id: string; gym_name: string; serial: string
-  name: string; enabled: boolean; managed: boolean; team_active: boolean
+  name: string; enabled: boolean; managed: boolean; team_active: boolean; points?: Point[]; gym_timezone?: string
 }
 type Team = { id: string; name: string; auth_team_no?: string; department_no?: string; enabled?: boolean; internal?: boolean }
 type Gym = { id: string; name: string; org_id: string }
-type Point = { id: string; door_no: number; channel_no: number; name: string; enabled: boolean }
+type Point = { id: string; door_no: number; channel_no: number; name: string; enabled: boolean; archived?: boolean }
 type VendorDevice = { serial: string; name: string; model: string; online: number }
 type App = { configured: boolean; enabled?: boolean; encrypted?: boolean; internal?: boolean; appKeyHint?: string; appNo?: string }
-type Operator = { id: string; name: string; org_name: string; gym_name: string; granted: boolean }
 type Row = { id: string; [column: string]: unknown }
 const controls = [
-  { value: 'open', label: '开门' }, { value: 'close', label: '关门（恢复受控）' },
+  { value: 'open', label: '开门' }, { value: 'close', label: '关门' },
   { value: 'alwaysOpen', label: '常开' }, { value: 'alwaysClose', label: '常关' },
 ]
 const outcome: Record<string, string> = {
@@ -42,23 +43,21 @@ function useAction() {
   return { busy, notice, setNotice, run }
 }
 
-export function HikConfiguration({ view }: { view: 'app' | 'teams' | 'control' }) {
-  const role = useAdminStore(state => state.admin?.role)
+export function HikConfiguration() {
+  const admin = useAdminStore(state => state.admin)
+  const role = admin?.role
+  const orgId = admin?.orgId
   const [app, setApp] = useState<App>()
   const [teams, setTeams] = useState<Team[]>([])
-  const [operators, setOperators] = useState<Operator[]>([])
   const [org, setOrg] = useState<Team>()
   const action = useAction()
 
   const refresh = useCallback(async () => {
-    if (view === 'teams') {
-      const next = await http.get<Team[]>(doorOperations + '/teams')
-      setTeams(next)
-      setOrg(previous => next.find(team => team.id === previous?.id))
-    }
-    if (role === 'super' && view === 'app') setApp(await http.get<App>(doorOperations + '/application'))
-    if (role === 'super' && view === 'control') setOperators(await http.get<Operator[]>(doorOperations + '/operators'))
-  }, [role, view])
+    const next = await http.get<Team[]>(doorOperations + '/teams')
+    setTeams(next)
+    setOrg(previous => next.find(team => team.id === (previous?.id || orgId)) ?? next[0])
+    if (role === 'super') setApp(await http.get<App>(doorOperations + '/application'))
+  }, [role, orgId])
   useEffect(() => { void refresh().catch(() => {}) }, [refresh])
 
   function writeApp(event: FormEvent<HTMLFormElement>) {
@@ -83,87 +82,139 @@ export function HikConfiguration({ view }: { view: 'app' | 'teams' | 'control' }
       await http.put(`${doorOperations}/teams/${org.id}`, {
         authTeamNo: values.get('authTeamNo'), departmentNo: values.get('departmentNo'), enabled: values.has('teamEnabled'),
       })
-      setOrg(undefined)
       await refresh()
     }, '组织海康授权已保存')
   }
-  return <div className="admin-view-body">
+  return <div className="admin-view-body admin-door-section">
     {action.notice && <p role="status">{action.notice}</p>}
-    {view === 'app' && app && <section aria-label="海康应用配置">
-      <p>{app.configured ? `应用 ${app.appKeyHint} · ${app.enabled ? '已启用' : '已停用'}。留空保留现有凭据。` : '应用尚未配置'}</p>
-      <form onSubmit={writeApp} key={`${app.configured}:${app.enabled}:${app.encrypted}:${app.internal}:${app.appNo}`}>
+    {app && <Card title="应用配置">
+      <form className="admin-view-body admin-door-section" onSubmit={writeApp}
+        key={JSON.stringify([app.configured, app.enabled, app.encrypted, app.internal, app.appNo])}>
+        <div className="admin-door-fields">
+          <div className="admin-filter-field">
+            <label htmlFor="hik-key">应用 Key</label>
+            <Input id="hik-key" name="appKey" placeholder={app.appKeyHint} required={!app.configured} autoComplete="off" />
+          </div>
+          <div className="admin-filter-field">
+            <label htmlFor="hik-secret">应用密钥</label>
+            <Input.Password id="hik-secret" name="appSecret" placeholder={app.configured ? '••••••••' : undefined}
+              required={!app.configured} autoComplete="new-password" />
+          </div>
+          <div className="admin-filter-field">
+            <label htmlFor="hik-token">海康用户访问凭证</label>
+            <Input.Password id="hik-token" name="developerToken" placeholder={app.configured ? '••••••••' : undefined}
+              required={!app.configured} autoComplete="new-password" />
+          </div>
+          <div className="admin-filter-field">
+            <label htmlFor="hik-app-no">海康应用编号</label>
+            <Input id="hik-app-no" name="appNo" defaultValue={app.appNo} maxLength={64} autoComplete="off" />
+          </div>
+        </div>
+        {app.configured && <Typography.Text type="secondary">留空保留已有应用 Key、密钥和访问凭证。</Typography.Text>}
         <Space wrap>
-          <label htmlFor="hik-key">应用 Key</label><Input id="hik-key" name="appKey" required={!app.configured} autoComplete="off" />
-          <label htmlFor="hik-app-no">海康应用编号</label><Input id="hik-app-no" name="appNo" defaultValue={app.appNo}
-            placeholder="用于门禁权限组查询" maxLength={64} autoComplete="off" />
-          <label htmlFor="hik-secret">应用密钥</label><Input.Password id="hik-secret" name="appSecret" required={!app.configured} autoComplete="new-password" />
-          <label htmlFor="hik-token">海康用户访问凭证</label><Input.Password id="hik-token" name="developerToken" required={!app.configured} autoComplete="new-password" />
-          <Checkbox name="internal" defaultChecked={app.internal ?? false}>内部自建应用（取消勾选使用 SaaS）</Checkbox>
+          <Checkbox name="internal" defaultChecked={app.internal ?? false}>内部自建应用</Checkbox>
           <Checkbox name="encrypted" defaultChecked={app.encrypted ?? true}>接口加密</Checkbox>
           <Checkbox name="enabled" defaultChecked={app.enabled ?? false}>启用应用</Checkbox>
           <Button type="primary" htmlType="submit" loading={action.busy}>保存应用配置</Button>
         </Space>
       </form>
-    </section>}
-    {view === 'teams' && <section aria-label="海康团队授权">
-      <Select aria-label="配置授权的组织" placeholder="选择组织" options={teams.map(team => ({
-        value: team.id, label: `${team.name} · ${!team.auth_team_no ? '未配置' : team.enabled ? '已启用' : '已停用'}`,
-      }))}
-        value={org?.id} onChange={id => setOrg(teams.find(team => team.id === id))} style={{ minWidth: 200 }} />
-      {org && <form key={org.id} onSubmit={writeTeam} style={{ marginTop: 12 }}><Space wrap>
-        <label htmlFor="hik-team">授权团队编号</label><Input id="hik-team" name="authTeamNo" required defaultValue={org.auth_team_no} />
-        <label htmlFor="hik-dept">部门编号</label><Input id="hik-dept" name="departmentNo"
-          required={!org.internal} placeholder={org.internal ? '启用时留空自动获取根部门' : undefined} defaultValue={org.department_no} />
-        <Checkbox name="teamEnabled" defaultChecked={org.enabled ?? true}>启用团队</Checkbox>
-        <Button type="primary" htmlType="submit" loading={action.busy}>校验并保存</Button>
-      </Space></form>}
-    </section>}
-    {view === 'control' && <section aria-label="远程控门权限">
-      <Table<Operator> rowKey="id" size="small" dataSource={operators} columns={[
-        { title: '管理账号', dataIndex: 'name' }, { title: '组织', dataIndex: 'org_name' }, { title: '门店', dataIndex: 'gym_name' },
-        { title: '控门权限', render: (_, item) => <Checkbox checked={item.granted} disabled={action.busy}
-          onChange={event => void action.run(async () => {
-            await http.put(`${doorOperations}/operators/${item.id}`, { granted: event.target.checked })
-            await refresh()
-          }, '控门权限已更新')}>允许</Checkbox> },
-      ]} />
-    </section>}
+    </Card>}
+    <Card title="团队配置">
+      <form className="admin-view-body admin-door-section" key={JSON.stringify([org?.id, org?.auth_team_no, org?.department_no, org?.enabled])}
+        onSubmit={writeTeam}>
+        <div className="admin-door-fields">
+          <div className="admin-filter-field">
+            <label htmlFor="hik-org">组织</label>
+            <Select id="hik-org" aria-label="配置授权的组织" placeholder="选择组织" options={teams.map(team => ({
+              value: team.id, label: [team.name, !team.auth_team_no ? '未配置' : team.enabled ? '已启用' : '已停用'].join(' · '),
+            }))} value={org?.id} onChange={id => setOrg(teams.find(team => team.id === id))} style={{ width: 200 }} />
+          </div>
+          <div className="admin-filter-field">
+            <label htmlFor="hik-team">授权团队编号</label>
+            <Input id="hik-team" name="authTeamNo" required defaultValue={org?.auth_team_no} disabled={!org} />
+          </div>
+          <div className="admin-filter-field">
+            <label htmlFor="hik-dept">部门编号</label>
+            <Input id="hik-dept" name="departmentNo" required={!org?.internal} disabled={!org}
+              placeholder={org?.internal ? '启用时留空自动获取根部门' : undefined} defaultValue={org?.department_no} />
+          </div>
+        </div>
+        <Space wrap>
+          <Checkbox name="teamEnabled" defaultChecked={org?.enabled ?? true} disabled={!org}>启用团队</Checkbox>
+          <Button type="primary" htmlType="submit" loading={action.busy} disabled={!org}>校验并保存</Button>
+        </Space>
+      </form>
+    </Card>
+  </div>
+}
+
+const deviceFilters = [
+  { key: 'name', label: '设备名称' }, { key: 'serial', label: '序列号' }, { key: 'point', label: '门点名称' },
+] as const
+const emptyDeviceFilters = { name: '', serial: '', point: '' }
+type DeviceConnectivity = { online: number; model: string; firmware: string }
+
+function DevicePointFields({ prefix, point }: { prefix: string; point?: Point }) {
+  return <div className="admin-door-fields">
+    <div className="admin-filter-field">
+      <label htmlFor={prefix + '-name'}>门点名称</label>
+      <Input id={prefix + '-name'} name="pointName" required maxLength={100} defaultValue={point?.name ?? '入口'} />
+    </div>
+    <div className="admin-filter-field">
+      <label htmlFor={prefix + '-number'}>门号</label>
+      <Input id={prefix + '-number'} name="doorNo" type="number" min={1} step={1} required
+        defaultValue={point?.door_no ?? 1} readOnly={!!point} />
+    </div>
+    <div className="admin-filter-field">
+      <label htmlFor={prefix + '-channel'}>通道号</label>
+      <Input id={prefix + '-channel'} name="channelNo" type="number" min={1} step={1} required defaultValue={point?.channel_no ?? 1} />
+    </div>
+    <Checkbox name="pointEnabled" defaultChecked={point?.enabled ?? true}>启用门点</Checkbox>
   </div>
 }
 
 export function DoorDevices({ gyms }: { gyms: Gym[] }) {
-  const role = useAdminStore(state => state.admin?.role)
+  const admin = useAdminStore(state => state.admin)
+  const role = admin?.role
   const manage = role === 'super' || role === 'org_admin'
   const [devices, setDevices] = useState<DoorDevice[]>([])
-  const [selected, setSelected] = useState<DoorDevice>()
-  const [points, setPoints] = useState<Point[]>([])
-  const [point, setPoint] = useState<Point>()
+  const [draft, setDraft] = useState(emptyDeviceFilters)
+  const [filters, setFilters] = useState(emptyDeviceFilters)
+  const [page, setPage] = useState(1)
+  const [editingDevice, setEditingDevice] = useState<DoorDevice>()
+  const [editPointId, setEditPointId] = useState<string>()
+  const [addOpen, setAddOpen] = useState(false)
   const [gym, setGym] = useState('')
   const [vendor, setVendor] = useState<VendorDevice[]>([])
   const [vendorPage, setVendorPage] = useState(1)
   const [vendorCount, setVendorCount] = useState(0)
   const [serial, setSerial] = useState<string>()
-  const [canControl, setCanControl] = useState(false)
-  const [controlType, setControlType] = useState<string>()
-  const [connectivity, setConnectivity] = useState<{ online: number; model: string; firmware: string }>()
+  const [deviceName, setDeviceName] = useState('')
+  const [connectivity, setConnectivity] = useState<Record<string, DeviceConnectivity | 'loading' | 'failed'>>({})
   const action = useAction()
+  const canControl = canManageDoorAccess(admin)
+  const editPoint = editingDevice?.points?.find(point => point.id === editPointId)
+  const needsPointChoice = (editingDevice?.points?.length ?? 0) > 1
+  const query = Object.values(filters).some(Boolean)
+  const filtered = devices.filter(device =>
+    device.name.toLowerCase().includes(filters.name) && device.serial.toLowerCase().includes(filters.serial)
+    && (!filters.point || device.points?.some(point => point.name.toLowerCase().includes(filters.point))))
 
   const refresh = useCallback(async () => {
-    const [list, permissions] = await Promise.all([
-      http.get<DoorDevice[]>(`${doorOperations}/devices`), http.get<{ canControl: boolean }>(`${doorOperations}/permissions`),
-    ])
-    setDevices(list)
-    setCanControl(permissions.canControl)
-    setSelected(old => list.find(item => item.id === old?.id))
+    setDevices(await http.get<DoorDevice[]>(doorOperations + '/devices'))
   }, [])
   useEffect(() => { void refresh().catch(() => {}) }, [refresh])
-  async function inspect(device: DoorDevice) {
-    setSelected(device)
-    setPoint(undefined)
-    setPoints([])
-    setConnectivity(undefined)
-    setPoints(await http.get<Point[]>(`${doorOperations}/devices/${device.id}/points`))
+
+  async function checkConnectivity(device: DoorDevice) {
+    setConnectivity(current => ({ ...current, [device.id]: 'loading' }))
+    try {
+      const status = await http.get<DeviceConnectivity>(doorOperations + '/devices/' + device.id + '/connectivity')
+      setConnectivity(current => ({ ...current, [device.id]: status }))
+    } catch {
+      setConnectivity(current => ({ ...current, [device.id]: 'failed' }))
+    }
   }
+
   async function loadVendor(page: number) {
     const orgId = gyms.find(item => item.id === gym)?.org_id
     if (!orgId) return
@@ -177,106 +228,185 @@ export function DoorDevices({ gyms }: { gyms: Gym[] }) {
     const data = new FormData(event.currentTarget)
     const input = {
       gymId: existing?.gym_id ?? gym, serial: existing?.serial ?? serial, name: data.get('name'),
-      enabled: data.has('enabled'), managed: data.has('managed'),
+      enabled: data.has('enabled'), managed: data.has('managed'), pointId: existing ? editPointId : undefined,
+      points: [{ name: data.get('pointName'), doorNo: Number(data.get('doorNo')),
+        channelNo: Number(data.get('channelNo')), enabled: data.has('pointEnabled') }],
     }
-    if (!input.serial) return
+    if (!input.serial || (existing && needsPointChoice && !editPointId)) return
     void action.run(async () => {
-      if (existing) await http.put(`${doorOperations}/devices/${existing.id}`, input)
-      else await http.post(`${doorOperations}/devices`, input)
+      if (existing) {
+        await http.put([doorOperations, 'devices', existing.id].join('/'), input)
+        setEditingDevice(undefined)
+      } else {
+        await http.post(doorOperations + '/devices', input)
+        setAddOpen(false)
+      }
       setSerial(undefined)
       await refresh()
     }, '设备配置已保存')
   }
-  function savePoint(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!selected) return
-    const data = new FormData(event.currentTarget)
-    const input = { doorNo: Number(data.get('door')), channelNo: Number(data.get('channel')), name: data.get('name'), enabled: data.has('enabled') }
-    const base = `${doorOperations}/devices/${selected.id}/points`
+  function commandDisabled(device: DoorDevice, point: Point) {
+    return action.busy || !point.enabled || !device.enabled || !device.managed || !device.team_active
+  }
+  function control(device: DoorDevice, point: Point, command: (typeof controls)[number]) {
     void action.run(async () => {
-      if (point) await http.put(`${base}/${point.id}`, input)
-      else await http.post(base, input)
-      await inspect(selected)
-    }, '门点已保存')
+      const result = await http.post<{ status: string; reference?: string }>(
+        [doorOperations, 'devices', device.id, 'points', point.id, 'control'].join('/'),
+        { command: command.value },
+      )
+      action.setNotice([device.gym_name, point.name, command.label, outcome[result.status] || result.status, result.reference]
+        .filter(Boolean).join(' · '))
+    })
   }
   return <div className="admin-view-body">
+    <form className="admin-filters" onSubmit={event => {
+      event.preventDefault()
+      setFilters({ name: draft.name.trim().toLowerCase(), serial: draft.serial.trim().toLowerCase(),
+        point: draft.point.trim().toLowerCase() })
+      setPage(1)
+    }}>
+      {deviceFilters.map(({ key, label }) => <div className="admin-filter-field" key={key}>
+        <label htmlFor={'door-filter-' + key}>{label}</label>
+        <Input id={'door-filter-' + key} allowClear value={draft[key]} maxLength={100} style={{ width: 138 }}
+          onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+      </div>)}
+      <div className="admin-filter-actions">
+        <Button type="primary" htmlType="submit">查询</Button>
+        <Button onClick={() => { setDraft(emptyDeviceFilters); setFilters(emptyDeviceFilters); setPage(1) }}>重置</Button>
+      </div>
+    </form>
     {action.notice && <p role="status">{action.notice}</p>}
-    {manage && <form onSubmit={event => saveDevice(event)}><Space wrap>
-      <Select aria-label="绑定门店" placeholder="绑定门店" value={gym || undefined} options={gyms.map(item => ({ value: item.id, label: item.name }))}
-        onChange={id => { setGym(id); setVendor([]); setVendorCount(0); setSerial(undefined) }} style={{ minWidth: 140 }} />
-      <Button disabled={!gym} loading={action.busy} onClick={() => void action.run(() => loadVendor(1))}>查询已授权设备</Button>
-      {vendorPage > 1 && <Button onClick={() => void action.run(() => loadVendor(vendorPage - 1))}>上一页</Button>}
-      {vendorPage * 50 < vendorCount && <Button onClick={() => void action.run(() => loadVendor(vendorPage + 1))}>下一页</Button>}
-      <Select aria-label="海康设备" placeholder="选择海康设备" value={serial} onChange={setSerial} style={{ minWidth: 180 }}
-        options={vendor.map(item => ({ value: item.serial, label: `${item.name || item.serial} · ${item.model} · ${item.online === 1 ? '在线' : item.online === 0 ? '离线' : '状态未知'}` }))} />
-      <label htmlFor="door-device-name">设备名称</label><Input id="door-device-name" name="name" required maxLength={100} />
-      <Checkbox name="enabled" defaultChecked>启用</Checkbox><Checkbox name="managed">由 Fitbest 管理授权和控门</Checkbox>
-      <Button htmlType="submit" type="primary" disabled={!serial || !gym} loading={action.busy}>绑定设备</Button>
-    </Space></form>}
-    <Table<DoorDevice> rowKey="id" size="small" dataSource={devices} columns={[
-      { title: '门店', dataIndex: 'gym_name' }, { title: '设备', dataIndex: 'name' },
-      { title: '序列号', dataIndex: 'serial' },
-      { title: '配置状态', render: (_, item) => !item.team_active ? '团队未启用' : item.enabled ? '已启用' : '已停用' },
-      { title: '门点', render: (_, item) => <Button disabled={action.busy} onClick={() => void action.run(() => inspect(item))}>查看门点</Button> },
-    ]} />
-    {selected && <>
-      <Space wrap>
-        <Typography.Text>{selected.gym_name} · {selected.name}</Typography.Text>
-        <Button disabled={!selected.team_active} loading={action.busy} onClick={() => void action.run(async () => {
-          setConnectivity(await http.get<NonNullable<typeof connectivity>>(`${doorOperations}/devices/${selected.id}/connectivity`))
-        })}>查询设备在线状态</Button>
-        {connectivity && <Typography.Text>
-          {connectivity.online === 1 ? '在线' : connectivity.online === 0 ? '离线' : '在线状态未知'}
-          {connectivity.model && ` · ${connectivity.model}`}{connectivity.firmware && ` · ${connectivity.firmware}`}
-        </Typography.Text>}
-      </Space>
-      {manage && <form key={selected.id} onSubmit={event => saveDevice(event, selected)}><Space wrap>
-        <label htmlFor="door-device-edit">设备名称</label><Input id="door-device-edit" name="name" defaultValue={selected.name} required maxLength={100} />
-        <Checkbox name="enabled" defaultChecked={selected.enabled}>启用</Checkbox>
-        <Checkbox name="managed" defaultChecked={selected.managed}>由 Fitbest 管理授权和控门</Checkbox>
-        <Button htmlType="submit" loading={action.busy}>保存设备</Button>
-      </Space></form>}
-      {manage && <form key={point?.id ?? 'new-point'} onSubmit={savePoint}><Space wrap>
-        <label htmlFor="door-point-name">门点名称</label><Input id="door-point-name" name="name" required defaultValue={point?.name} />
-        <label htmlFor="door-point-number">门号</label><Input id="door-point-number" name="door" type="number" min={1} required defaultValue={point?.door_no ?? 1} readOnly={!!point} />
-        <label htmlFor="door-point-channel">通道号</label><Input id="door-point-channel" name="channel" type="number" min={1} required defaultValue={point?.channel_no ?? 1} />
-        <Checkbox name="enabled" defaultChecked={point?.enabled ?? true}>启用</Checkbox>
-        <Button htmlType="submit" loading={action.busy}>{point ? '保存门点' : '添加门点'}</Button>
-        {point && <Button onClick={() => setPoint(undefined)}>新增另一门点</Button>}
-      </Space></form>}
-      {canControl && <Select aria-label="控门类型" allowClear placeholder="控门类型（可选）" value={controlType} onChange={setControlType}
-        style={{ width: 180 }} options={[{ value: 'monitor', label: '监控' }, { value: 'calling', label: '呼叫' }]} />}
-      <Table<Point> rowKey="id" size="small" dataSource={points} columns={[
-        { title: '门点', dataIndex: 'name' }, { title: '门号', dataIndex: 'door_no' }, { title: '通道', dataIndex: 'channel_no' },
-        { title: '操作', render: (_, item) => <Space wrap>
-          {manage && <Button onClick={() => setPoint(item)}>配置</Button>}
-          {canControl && controls.map(command => <Button key={command.value} autoInsertSpace={false}
-            disabled={action.busy || !item.enabled || !selected.enabled || !selected.managed || !selected.team_active}
-            onClick={() => void action.run(async () => {
-              const result = await http.post<{ status: string; reference?: string }>(
-                `${doorOperations}/devices/${selected.id}/points/${item.id}/control`, { command: command.value, controlType },
-              )
-              action.setNotice(`${selected.gym_name} · ${item.name} · ${command.label} · ${outcome[result.status] || result.status}${result.reference ? ` · ${result.reference}` : ''}`)
-            })}>{command.label}</Button>)}
-        </Space> },
+    <div className="admin-actions">
+      {manage && <Button type="primary" onClick={() => {
+        setGym(''); setVendor([]); setVendorCount(0); setVendorPage(1); setSerial(undefined); setDeviceName(''); setAddOpen(true)
+      }}>新增设备</Button>}
+    </div>
+    {addOpen && <Modal title="新增设备" open width={720} okText="新增设备" confirmLoading={action.busy}
+      okButtonProps={{ htmlType: 'submit', form: 'door-add-device', disabled: !serial || !gym }}
+      cancelButtonProps={{ disabled: action.busy }} onCancel={() => { if (!action.busy) setAddOpen(false) }}>
+      <form id="door-add-device" className="admin-view-body admin-door-section" onSubmit={event => saveDevice(event)}>
+        <div className="admin-filter-actions">
+          <div className="admin-filter-field">
+            <label htmlFor="door-device-gym">门店</label>
+            <Select id="door-device-gym" value={gym || undefined} placeholder="选择门店" disabled={action.busy}
+              options={gyms.map(item => ({ value: item.id, label: item.name }))} style={{ width: 185 }}
+              onChange={id => { setGym(id); setVendor([]); setVendorPage(1); setVendorCount(0); setSerial(undefined); setDeviceName('') }} />
+          </div>
+          <Button disabled={!gym} loading={action.busy} onClick={() => void action.run(() => loadVendor(1))}>查询已授权设备</Button>
+          {vendorPage > 1 && <Button disabled={action.busy} onClick={() => void action.run(() => loadVendor(vendorPage - 1))}>上一页</Button>}
+          {vendorPage * 50 < vendorCount && <Button disabled={action.busy} onClick={() => void action.run(() => loadVendor(vendorPage + 1))}>下一页</Button>}
+        </div>
+        <div className="admin-filter-field">
+          <label htmlFor="door-vendor-device">海康设备</label>
+          <Select id="door-vendor-device" placeholder="选择已授权设备" value={serial} disabled={action.busy} onChange={value => {
+            setSerial(value)
+            setDeviceName(vendor.find(item => item.serial === value)?.name || value)
+          }} options={vendor.map(item => ({
+            value: item.serial, label: [item.name || item.serial, item.serial, item.model, item.online === 1 ? '在线' : item.online === 0 ? '离线' : '状态未知'].filter(Boolean).join(' · '),
+            disabled: devices.some(device => device.serial === item.serial && device.org_id === gyms.find(row => row.id === gym)?.org_id),
+          }))} />
+        </div>
+        <div className="admin-filter-field">
+          <label htmlFor="door-device-name">设备名称</label>
+          <Input id="door-device-name" name="name" required maxLength={100} value={deviceName} onChange={event => setDeviceName(event.target.value)} />
+        </div>
+        <Space wrap><Checkbox name="enabled" defaultChecked>启用设备</Checkbox><Checkbox name="managed">由 Fitbest 管理授权和控门</Checkbox></Space>
+        <Card size="small" title="门点配置"><DevicePointFields prefix="door-add-point" /></Card>
+      </form>
+    </Modal>}
+    <Table<DoorDevice> rowKey="id" size="small" scroll={{ x: 830 }} dataSource={filtered}
+      pagination={{ current: page, pageSize: 10, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }}
+      locale={{ emptyText: query ? '没有匹配的门禁设备' : '暂无门禁设备' }} columns={[
+        { title: '门店', dataIndex: 'gym_name', width: 94 },
+        { title: '设备名称', dataIndex: 'name', width: 96 },
+        { title: '序列号', dataIndex: 'serial', width: 93 },
+        { title: '门点名称', width: 94, render: (_, item) => {
+          if ((item.points?.length ?? 0) > 1) return '待确认门点'
+          const point = item.points?.[0]
+          return point ? point.name + (point.enabled ? '' : '（停用）') : '未配置'
+        } },
+        { title: '门号', width: 52, render: (_, item) => item.points?.length === 1 ? item.points[0].door_no : '—' },
+        { title: '通道号', width: 60, render: (_, item) => item.points?.length === 1 ? item.points[0].channel_no : '—' },
+        { title: '启用状态', width: 73, render: (_, item) => item.enabled ? '已启用' : '已停用' },
+        { title: '设备状态', width: 95, render: (_, item) => {
+          const online = connectivity[item.id]
+          const status = !item.team_active ? '团队未启用' : online == null ? '未查询' : online === 'loading' ? '查询中'
+            : online === 'failed' ? '查询失败' : online.online === 1 ? '在线' : online.online === 0 ? '离线' : '状态未知'
+          const details = online && typeof online !== 'string' ? [online.model, online.firmware].filter(Boolean).join(' · ') : undefined
+          return <Space orientation="vertical" size={0}>
+            <span role="status" title={details}>{status}</span>
+            <Button type="link" size="small" disabled={!item.team_active} loading={online === 'loading'}
+              aria-label={'刷新设备状态 · ' + item.name} onClick={() => void checkConnectivity(item)}>刷新</Button>
+          </Space>
+        } },
+        { title: '操作', render: (_, item) => {
+          const point = item.points?.length === 1 ? item.points[0] : undefined
+          return <Space className="admin-door-commands" size={0} wrap>
+            {manage && <Button size="small" type="link" aria-label={'编辑 · ' + item.name} disabled={action.busy}
+              onClick={() => { setEditingDevice(item); setEditPointId(point?.id) }}>编辑</Button>}
+            {canControl && controls.map(command => <Button key={command.value} type="link" size="small"
+              aria-label={(point?.name ?? item.name) + ' · ' + command.label}
+              disabled={!point || commandDisabled(item, point)}
+              onClick={() => { if (point) control(item, point, command) }}>{command.label}</Button>)}
+          </Space>
+        } },
       ]} />
-    </>}
+    {editingDevice && <Modal open title={'编辑设备 · ' + editingDevice.name} width={660} okText="保存" confirmLoading={action.busy}
+      onCancel={() => { if (!action.busy) setEditingDevice(undefined) }}
+      okButtonProps={{ htmlType: 'submit', form: 'door-edit-device', disabled: needsPointChoice && !editPointId }}>
+      <form id="door-edit-device" className="admin-door-section" onSubmit={event => saveDevice(event, editingDevice)}>
+        <div className="admin-filter-field">
+          <label htmlFor="door-device-edit">设备名称</label>
+          <Input id="door-device-edit" name="name" defaultValue={editingDevice.name} required maxLength={100} />
+        </div>
+        <Space wrap>
+          <Checkbox name="enabled" defaultChecked={editingDevice.enabled}>启用设备</Checkbox>
+          <Checkbox name="managed" defaultChecked={editingDevice.managed}>由 Fitbest 管理授权和控门</Checkbox>
+        </Space>
+        <Card size="small" title="门点配置">
+          {needsPointChoice && <div className="admin-filter-field" style={{ marginBottom: 12 }}>
+            <label htmlFor="door-edit-point-select">保留门点</label>
+            <Select id="door-edit-point-select" placeholder="请选择要保留的门点" value={editPointId} onChange={setEditPointId}
+              options={editingDevice.points?.map(point => ({
+                value: point.id, label: point.name + ' · 门 ' + point.door_no + ' / 通道 ' + point.channel_no,
+              }))} />
+          </div>}
+          {(!needsPointChoice || editPoint) && <DevicePointFields key={editPointId ?? 'new'} prefix="door-edit-point" point={editPoint} />}
+        </Card>
+      </form>
+    </Modal>}
   </div>
 }
 
+function logDateTime(date: Dayjs, timeZone?: string) {
+  if (!timeZone) return date.format('YYYY-MM-DDTHH:mm')
+  const formatter = new Intl.DateTimeFormat('en', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  })
+  const { year, month, day, hour, minute } = Object.fromEntries(formatter.formatToParts(date.toDate()).map(part => [part.type, part.value]))
+  return [year, month, day].join('-') + 'T' + hour + ':' + minute
+}
+
+function recentLogRange(timeZone?: string) {
+  const now = dayjs()
+  return { from: logDateTime(now.subtract(1, 'hour'), timeZone), to: logDateTime(now, timeZone) }
+}
+
+type LogFilters = { category: string; from: string; to: string; deviceId?: string; pointId?: string }
+
 export function DoorLogs({ view }: { view: 'passages' | 'logs' }) {
   const [devices, setDevices] = useState<DoorDevice[]>([])
-  const [deviceId, setDeviceId] = useState<string>()
+  const [draft, setDraft] = useState<LogFilters>(() => ({ category: 'control', ...recentLogRange() }))
+  const [applied, setApplied] = useState<LogFilters>()
   const [points, setPoints] = useState<Point[]>([])
-  const [pointId, setPointId] = useState<string>()
-  const [category, setCategory] = useState('control')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
+  const [rangeEdited, setRangeEdited] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
   const [page, setPage] = useState(1)
   const [hasNext, setHasNext] = useState(false)
   const action = useAction()
   const passages = view === 'passages'
+  const { category, deviceId, pointId, from, to } = draft
+  const gymTimezone = passages ? devices.find(device => device.id === deviceId)?.gym_timezone : undefined
   useEffect(() => { void http.get<DoorDevice[]>(`${doorOperations}/devices`).then(setDevices).catch(() => {}) }, [])
   useEffect(() => {
     if (!passages || !deviceId) return
@@ -291,18 +421,32 @@ export function DoorLogs({ view }: { view: 'passages' | 'logs' }) {
     setPage(1)
     setHasNext(false)
   }
-  function load(target: number) {
-    if (passages && (!deviceId || !from || !to)) return
+  function reset() {
+    setDraft({ category: 'control', ...recentLogRange() })
+    setApplied(undefined)
+    setPoints([])
+    setRangeEdited(false)
+    action.setNotice('')
+    resetRows()
+  }
+
+  function load(target: number, filters = applied) {
+    if (!filters || (passages && (!filters.deviceId || !filters.from || !filters.to))) return
     if (target === 1) resetRows()
+    setApplied(filters)
     void action.run(async () => {
-      const params = { deviceId, from: from || undefined, to: to || undefined, page: target }
+      const params = { deviceId: filters.deviceId, from: filters.from || undefined, to: filters.to || undefined, page: target }
       if (passages) {
-        const result = await http.get<{ items: Row[]; count: number }>(`${doorOperations}/passages`, { params: { ...params, pointId } })
+        const result = await http.get<{ items: Row[]; count: number }>(doorOperations + '/passages', {
+          params: { ...params, pointId: filters.pointId },
+        })
         setRows(result.items)
         setHasNext(target * 20 < result.count)
       } else {
-        const result = await http.get<Row[]>(`${doorOperations}/activity`, { params: {
-          ...params, category, from: from ? new Date(from).toISOString() : undefined, to: to ? new Date(to).toISOString() : undefined,
+        const result = await http.get<Row[]>(doorOperations + '/activity', { params: {
+          ...params, category: filters.category,
+          from: filters.from ? new Date(filters.from).toISOString() : undefined,
+          to: filters.to ? new Date(filters.to).toISOString() : undefined,
         } })
         setRows(result)
         setHasNext(result.length === 50)
@@ -319,20 +463,44 @@ export function DoorLogs({ view }: { view: 'passages' | 'logs' }) {
       { title: '目标', dataIndex: 'target' }, { title: '结果', render: (_: unknown, item: Row) => outcome[String(item.outcome)] || item.outcome || '已记录' },
       { title: '回执 / 批次', dataIndex: 'reference' }]
   return <div className="admin-view-body">
-    <form onSubmit={event => { event.preventDefault(); load(1) }}>
-      <Space wrap>
-        {!passages && <Select aria-label="门禁日志类型" value={category} disabled={action.busy} onChange={value => { setCategory(value); resetRows() }}
-          options={[{ value: 'control', label: '控门操作' }, { value: 'audit', label: '后台操作' }, { value: 'delivery', label: '下发结果' }]} />}
-        <Select aria-label="日志设备" showSearch optionFilterProp="label" allowClear placeholder="门店 / 设备" style={{ minWidth: 180 }}
-          disabled={action.busy} value={deviceId} onChange={id => { setDeviceId(id); setPoints([]); setPointId(undefined); resetRows() }}
-          options={devices.map(item => ({ value: item.id, label: `${item.gym_name} · ${item.name}` }))} />
-        {passages && <Select aria-label="日志门点" allowClear placeholder="全部门点" style={{ minWidth: 140 }}
-          disabled={action.busy || !points.length} value={pointId} onChange={id => { setPointId(id); resetRows() }}
-          options={points.map(item => ({ value: item.id, label: item.name }))} />}
-        <label htmlFor="door-log-from">开始时间</label><Input id="door-log-from" type="datetime-local" value={from} onChange={event => setFrom(event.target.value)} required={passages} />
-        <label htmlFor="door-log-to">结束时间</label><Input id="door-log-to" type="datetime-local" value={to} onChange={event => setTo(event.target.value)} required={passages} />
-        <Button type="primary" htmlType="submit" loading={action.busy} disabled={passages && !deviceId}>查询日志</Button>
-      </Space>
+    <form className="admin-filters" onSubmit={event => { event.preventDefault(); load(1, draft) }}>
+      {!passages && <div className="admin-filter-field">
+        <label htmlFor="door-log-category">日志类型</label>
+        <Select id="door-log-category" value={category} disabled={action.busy} style={{ width: 130 }}
+          onChange={value => setDraft({ ...draft, category: value })}
+          options={[{ value: 'control', label: '控门操作' }, { value: 'audit', label: '后台操作' }, { value: 'delivery', label: '下发结果' }]} />
+      </div>}
+      <div className="admin-filter-field">
+        <label htmlFor="door-log-device">门禁设备</label>
+        <Select id="door-log-device" showSearch optionFilterProp="label" allowClear placeholder={passages ? "选择门禁设备" : "全部设备"} style={{ width: 200 }}
+          disabled={action.busy} value={deviceId} onChange={id => {
+            setPoints([])
+            const zone = devices.find(device => device.id === id)?.gym_timezone
+            const range = passages && !rangeEdited ? recentLogRange(zone) : undefined
+            setDraft({ ...draft, ...range, deviceId: id, pointId: undefined })
+          }}
+          options={devices.map(item => ({ value: item.id, label: [item.gym_name, item.name].join(' · ') }))} />
+      </div>
+      {passages && <div className="admin-filter-field">
+        <label htmlFor="door-log-point">门点</label>
+        <Select id="door-log-point" allowClear placeholder="全部门点" style={{ width: 140 }}
+          disabled={action.busy || !points.length} value={pointId} onChange={id => setDraft({ ...draft, pointId: id })}
+          options={points.map(item => ({ value: item.id, label: item.archived ? item.name + '（历史）' : item.name }))} />
+      </div>}
+      <div className="admin-filter-field">
+        <label htmlFor="door-log-from">开始时间</label>
+        <Input id="door-log-from" type="datetime-local" value={from} title={gymTimezone} disabled={action.busy}
+          onChange={event => { setDraft({ ...draft, from: event.target.value }); setRangeEdited(true) }} required={passages} />
+      </div>
+      <div className="admin-filter-field">
+        <label htmlFor="door-log-to">结束时间</label>
+        <Input id="door-log-to" type="datetime-local" value={to} title={gymTimezone} disabled={action.busy}
+          onChange={event => { setDraft({ ...draft, to: event.target.value }); setRangeEdited(true) }} required={passages} />
+      </div>
+      <div className="admin-filter-actions">
+        <Button type="primary" htmlType="submit" loading={action.busy} disabled={passages && !deviceId}>查询</Button>
+        <Button onClick={reset} disabled={action.busy}>重置</Button>
+      </div>
     </form>
     {action.notice && <p role="status">{action.notice}</p>}
     <Table<Row> rowKey="id" size="small" scroll={{ x: 650 }} pagination={false} dataSource={rows} columns={columns} />

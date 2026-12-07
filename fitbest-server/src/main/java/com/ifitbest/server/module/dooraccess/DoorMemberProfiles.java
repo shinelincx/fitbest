@@ -58,7 +58,8 @@ class DoorMemberProfiles {
 
     @Transactional
     public Map<String, Object> save(AdminPayload actor, UUID gym, UUID id, Input input) {
-        UUID org = (UUID) access.gym(actor, gym).get("org_id");
+        var target = access.gym(actor, gym);
+        UUID org = (UUID) target.get("org_id");
         boolean gymOperator = "gym_admin".equals(actor.role());
         String name = input.name() == null ? "" : input.name().strip();
         if (name.isEmpty() || name.length() > 120) throw badRequest("请输入 1 至 120 个字符的会员姓名");
@@ -76,12 +77,12 @@ class DoorMemberProfiles {
         }
         UUID oldUser = current == null ? null : (UUID) current.get("user_id");
         String oldCard = current == null ? null : (String) current.get("card_no");
-        UUID user = input.phone() == null || input.phone().isBlank() ? oldUser : access.findUser(input.phone().strip());
+        UUID user = input.accountId() == null ? oldUser : input.accountId();
         if (oldUser != null && !oldUser.equals(user)) throw conflict("请先处理该会员已关联账号的门禁授权");
-        if (user != null) access.lockUser(user);
-        if (input.phone() != null && !input.phone().isBlank()
-            && (!Objects.equals(user, input.accountId()) || !Objects.equals(access.phone(user), input.phone().strip()))) {
-            throw conflict("手机号对应账号已变化，请重新查询确认");
+        if (input.accountId() != null || (input.phone() != null && !input.phone().isBlank())) {
+            access.requireLinkedAccount(actor, target, input.accountId(), input.phone());
+        } else if (user != null) {
+            access.lockUser(user);
         }
         access.lockCard(org, card);
         if (current != null && !Objects.equals(current, access.first(

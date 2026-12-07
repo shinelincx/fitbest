@@ -6,7 +6,7 @@ import AdminLayout from '@/layouts/AdminLayout'
 import { Result } from 'antd'
 import { useAdminStore } from '@/store/admin'
 import type { AdminInfo } from '@/api/admin'
-import { isPlatform } from '@/utils/adminPermissions'
+import { canManageDoorAccess, isPlatform } from '@/utils/adminPermissions'
 import { menuPages } from './menu'
 
 const Login = lazy(() => import('@/pages/login'))
@@ -24,6 +24,7 @@ const Gyms = lazy(() => import('@/pages/gyms'))
 const Events = lazy(() => import('@/pages/events'))
 const Feedback = lazy(() => import('@/pages/feedback'))
 const MessageRecords = lazy(() => import('@/pages/message-records'))
+const DoorUsers = lazy(() => import('@/pages/door-access/Users'))
 const DoorAccess = lazy(() => import('@/pages/door-access'))
 const HikConfiguration = lazy(() => import('@/pages/door-access/Operations').then(module => ({ default: module.HikConfiguration })))
 const DoorLogs = lazy(() => import('@/pages/door-access/Operations').then(module => ({ default: module.DoorLogs })))
@@ -73,15 +74,13 @@ function screen(path: string, component: React.ReactNode) {
 }
 
 function LegacyDoorAccess() {
-  const admin = useAdminStore(s => s.admin)
   const { search } = useLocation()
   const view = new URLSearchParams(search).get('view')
-  const fallback = isPlatform(admin) ? 'applications' : 'grants'
   const legacyViews = new Map([
     ['accounts', 'grants'], ['applications', 'applications'], ['grants', 'grants'],
-    ['hik', isPlatform(admin) ? 'hik-app' : 'hik-teams'], ['devices', 'devices'], ['logs', 'passages'],
+    ['hik', 'hik-setup'], ['devices', 'devices'], ['logs', 'passages'],
   ])
-  return <Navigate replace to={'/door-access/' + (legacyViews.get(view ?? '') ?? fallback)} />
+  return <Navigate replace to={'/door-access/' + (legacyViews.get(view ?? '') ?? 'users')} />
 }
 
 export const router = createBrowserRouter(
@@ -152,13 +151,18 @@ export const router = createBrowserRouter(
           screen('membership/entries', <Membership key="entries" view="entries" />),
           screen('membership/expiry-contacts', <Membership key="contacts" view="contacts" />),
           screen('membership/billing-reviews', <Membership key="reviews" view="reviews" />),
-          screen('door-access/applications', <DoorAccess key="applications" view="applications" />),
-          screen('door-access/grants', <DoorAccess key="grants" view="grants" />),
-          screen('door-access/enrollment', <DoorAccess key="enrollment" view="enrollment" />),
+          { path: 'door-access/applications', handle: '门禁申请审核',
+            element: <Restricted allowed={isPlatform}><DoorAccess key="applications" view="applications" /></Restricted> },
+          { path: 'door-access/grants', handle: '通行授权',
+            element: <Restricted allowed={canManageDoorAccess}><DoorAccess key="grants" view="grants" /></Restricted> },
+          { path: 'door-access/enrollment', handle: '凭证代录',
+            element: <Restricted allowed={canManageDoorAccess}><DoorAccess key="enrollment" view="enrollment" /></Restricted> },
           screen('door-access/devices', <DoorAccess key="devices" view="devices" />),
-          screen('door-access/hik-app', <HikConfiguration key="app" view="app" />),
-          screen('door-access/hik-teams', <HikConfiguration key="teams" view="teams" />),
-          screen('door-access/control-access', <HikConfiguration key="control" view="control" />),
+          screen('door-access/users', <DoorUsers />),
+          screen('door-access/hik-setup', <HikConfiguration />),
+          { path: 'door-access/hik-app', element: <Navigate to="/door-access/hik-setup" replace /> },
+          { path: 'door-access/hik-teams', element: <Navigate to="/door-access/hik-setup" replace /> },
+          { path: 'door-access/control-access', element: <Navigate to="/door-access/devices" replace /> },
           screen('door-access/passages', <DoorLogs key="passages" view="passages" />),
           screen('door-access/logs', <DoorLogs key="logs" view="logs" />),
           screen('audit', <Audit />),

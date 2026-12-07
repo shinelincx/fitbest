@@ -50,10 +50,8 @@ export const navigation: { key: string; label: string; pages: MenuPage[] }[] = [
     platform('/store-reservations/verification', '预约入口验收'),
   ] },
   { key: 'access', label: '门禁管理', pages: [
-    platform('/door-access/applications', '门禁申请审核'), door('/door-access/grants', '通行授权'),
-    door('/door-access/enrollment', '凭证代录'), platform('/door-access/hik-app', '海康应用配置'),
-    door('/door-access/hik-teams', '海康团队授权', assetManager),
-    platform('/door-access/control-access', '控门权限'), door('/door-access/devices', '门禁设备'),
+    door('/door-access/hik-setup', '海康初始化配置', assetManager),
+    door('/door-access/devices', '门禁设备'), door('/door-access/users', '门禁用户'),
     door('/door-access/passages', '人员通行记录'), door('/door-access/logs', '门禁操作日志'),
   ] },
   { key: 'lockers', label: '储物柜', pages: [
