@@ -55,6 +55,7 @@ export default function AdminLayout() {
   const content = useRef<HTMLElement>(null)
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 991px)').matches)
   const [mobileMenu, setMobileMenu] = useState(false)
+  const [mobileGroup, setMobileGroup] = useState<string>()
   const admin = useAdminStore((s) => s.admin)
   const logout = useAdminStore((s) => s.logout)
   const fetchMe = useAdminStore((s) => s.fetchMe)
@@ -114,27 +115,33 @@ export default function AdminLayout() {
     navigate('/login', { replace: true })
   }
 
-  const menu = (inlineCollapsed = false) => (
-    <Menu
-      className="admin-menu"
-      aria-label="运营后台导航"
-      theme="dark"
-      mode="inline"
-      inlineCollapsed={inlineCollapsed}
-      openKeys={openGroup ? [openGroup] : []}
-      onOpenChange={keys => setExpanded({ page: selected, group: keys.at(-1) })}
-      selectedKeys={[selected]}
-      items={items}
-      onClick={({ key }) => {
-        setMobileMenu(false)
-        if (menuPages.get(key)?.external) {
-          window.open(key, '_blank', 'noopener')
-        } else {
-          navigate(key)
-        }
-      }}
-    />
-  )
+  const menu = (inlineCollapsed = false, drawer = false) => {
+    const group = drawer ? mobileGroup : openGroup
+    return (
+      <Menu
+        className="admin-menu"
+        aria-label="运营后台导航"
+        theme="dark"
+        mode="inline"
+        inlineCollapsed={inlineCollapsed}
+        openKeys={group ? [group] : []}
+        onOpenChange={keys => {
+          if (drawer) setMobileGroup(keys.at(-1))
+          else setExpanded({ page: selected, group: keys.at(-1) })
+        }}
+        selectedKeys={[selected]}
+        items={items}
+        onClick={({ key }) => {
+          setMobileMenu(false)
+          if (menuPages.get(key)?.external) {
+            window.open(key, '_blank', 'noopener')
+          } else {
+            navigate(key)
+          }
+        }}
+      />
+    )
+  }
 
   return (
     <Layout className="admin-shell">
@@ -152,7 +159,7 @@ export default function AdminLayout() {
             <Button className="admin-desktop-toggle" type="text" aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
               icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setCollapsed(!collapsed)} />
             <Button className="admin-mobile-toggle" type="text" aria-label="打开导航" aria-expanded={mobileMenu}
-              icon={<MenuOutlined />} onClick={() => { setExpanded(undefined); setMobileMenu(true) }} />
+              icon={<MenuOutlined />} onClick={() => { setMobileGroup(currentGroup); setMobileMenu(true) }} />
             {userDetail && <Link className="admin-parent" to={`/users${location.search}`}>账号管理</Link>}
             {userDetail && <span className="admin-parent" aria-hidden="true">/</span>}
             <h1 id="admin-page-title">{title}</h1>
@@ -182,7 +189,7 @@ export default function AdminLayout() {
       <Drawer className="admin-nav-drawer" title="运营后台导航" open={mobileMenu} placement="left" size={248}
         styles={{ body: { padding: 0, background: '#0f1115' } }} onClose={() => setMobileMenu(false)}
         focusable={{ trap: true, focusTriggerAfterClose: true }}>
-        {menu()}
+        {menu(false, true)}
       </Drawer>
     </Layout>
   )

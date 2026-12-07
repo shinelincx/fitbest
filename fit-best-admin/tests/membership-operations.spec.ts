@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 
+test.use({ reducedMotion: 'reduce' })
+
 test('运营后台核准退卡、登记回单及处理待核实的入场', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('fitbest_admin_token', 'membership-test-session')
@@ -140,6 +142,7 @@ test('会员卡管理的子菜单独立加载并保留经办门店', async ({ pa
   await expect(page.getByText('52.00', { exact: true })).toBeVisible()
 
   await page.setViewportSize({ width: 320, height: 812 })
+  await page.reload()
   await page.getByRole('button', { name: '打开导航' }).click()
   const nav = page.getByRole('dialog', { name: '运营后台导航' })
   await nav.getByRole('menuitem', { name: '临期待联系' }).click()
