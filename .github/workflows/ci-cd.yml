@@ -7,7 +7,7 @@ on:
         type: string
       operation:
         type: choice
-        options: [readiness, ownership, plan-probe, resume-plan-ready, reconcile-authorized-groups]
+        options: [readiness, ownership, plan-probe, resume-plan-ready]
         default: readiness
 permissions:
   contents: read
