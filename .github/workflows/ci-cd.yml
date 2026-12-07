@@ -5,6 +5,10 @@ on:
       account:
         required: true
         type: string
+      operation:
+        type: choice
+        options: [readiness, ownership]
+        default: readiness
 permissions:
   contents: read
 jobs:
@@ -19,6 +23,7 @@ jobs:
       - name: Read matching reservation and grant state
         env:
           ACCOUNT: ${{ inputs.account }}
+          OPERATION: ${{ inputs.operation }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
@@ -37,4 +42,4 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
           ssh -i "$work/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$work/known_hosts" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" \
-            python3 - "$DEPLOY_PROJECT" "$ACCOUNT" < fitbest-server/deploy/reservation-readiness-probe.py
+            python3 - "$DEPLOY_PROJECT" "$ACCOUNT" "$OPERATION" < fitbest-server/deploy/reservation-readiness-probe.py

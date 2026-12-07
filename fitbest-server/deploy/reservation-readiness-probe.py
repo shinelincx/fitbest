@@ -16,7 +16,139 @@ def service(project, name):
     return result[0]
 
 
-project, account = sys.argv[1:]
+import base64
+def application_credentials(server, postgres):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    entries = json.loads(output("docker", "inspect", "--format", "{{json .Config.Env}}", server))
+    runtime = dict(line.split("=", 1) for line in entries if "=" in line)
+    sql = "SELECT encode(credentials,'hex') FROM door_access_application WHERE id=1 AND enabled"
+    sealed = bytes.fromhex(output(
+        "docker", "exec", postgres, "sh", "-c",
+        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+        "door-photo", sql,
+    ).strip())
+    return json.loads(AESGCM(base64.b64decode(runtime["FITBEST_HIKIOT_CONFIG_KEY"]))
+        .decrypt(sealed[:12], sealed[12:], None))
+
+
+def vendor_client(app):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    import urllib.parse
+    import urllib.request
+
+    if not app["internal"]:
+        raise RuntimeError("The vendor probe requires the scoped internal application.")
+    base = "https://open-api.hikiot.com"
+    auth = urllib.request.Request(
+        base + "/auth/exchangeAppToken", data=json.dumps({k: app[k] for k in ("appKey", "appSecret")}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(auth, timeout=8) as response:
+        token_reply = json.load(response)
+    if token_reply.get("code") != 0:
+        raise RuntimeError("The exchange endpoint did not grant an application token.")
+    headers = {
+        "Content-Type": "application/json",
+        "App-Access-Token": token_reply["data"]["appAccessToken"],
+        "User-Access-Token": app["developerToken"],
+    }
+    app_key = serialization.load_der_private_key(base64.b64decode(app["appSecret"]), password=None)
+    numbers = app_key.private_numbers()
+    width = (app_key.key_size + 7) // 8
+
+    def encrypt(value):
+        message = urllib.parse.quote_plus(value).encode()
+        encoded = b""
+        for start in range(0, len(message), width - 11):
+            part = message[start:start + width - 11]
+            padded = b"\x00\x01" + b"\xff" * (width - len(part) - 3) + b"\x00" + part
+            encoded += pow(int.from_bytes(padded, "big"), numbers.d, numbers.public_numbers.n).to_bytes(width, "big")
+        return base64.b64encode(encoded).decode()
+
+    def request(path, params, method="GET", timeout=8):
+        url, body = base + path, None
+        if method == "GET":
+            query = urllib.parse.urlencode(sorted(params.items()))
+            if app["encrypted"] and query:
+                query = urllib.parse.urlencode({"querySecret": encrypt(query)})
+            if query:
+                url += "?" + query
+        else:
+            payload = json.dumps(params, separators=(",", ":"), ensure_ascii=False)
+            body = (json.dumps({"bodySecret": encrypt(payload)}) if app["encrypted"] else payload).encode()
+        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=timeout) as response:
+            result = json.load(response)
+        rows = result.get("data")
+        if result.get("code") == 0 and isinstance(rows, str) and rows and app["encrypted"]:
+            encoded = base64.b64decode(rows)
+            decoded = b"".join(app_key.decrypt(encoded[i:i+width], padding.PKCS1v15()) for i in range(0, len(encoded), width))
+            result["data"] = json.loads(urllib.parse.unquote_plus(decoded.decode()))
+        return result
+    return request
+
+
+def ownership(project, account):
+    postgres = service(project, "postgres")
+    runner = 'exec psql -qXAt -v ON_ERROR_STOP=1 -v "account=$1" -v "person=$2" -v "job=$3" -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    def query(sql, person="-", job="-"):
+        result = output("docker","exec","-i",postgres,"sh","-c",runner,"ownership-probe",account,person,job,
+                        input="BEGIN READ ONLY;\n" + sql + "\nROLLBACK;")
+        return json.loads(result)
+    subject = query("""
+        SELECT json_build_object('user',u.id,'phone',i.identifier,'team',t.auth_team_no,
+           'department',t.department_no,'org',s.org_id)
+        FROM users u JOIN user_identities i ON i.user_id=u.id AND i.type='phone' AND i.verified_at IS NOT NULL
+        JOIN store_reservations b ON b.user_id=u.id JOIN gyms s ON s.id=b.gym_id
+        JOIN door_access_teams t ON t.org_id=s.org_id AND t.enabled
+        WHERE lower(trim(u.nickname))=lower(:'account') AND u.status='active'
+        ORDER BY b.created_at DESC LIMIT 1;
+    """)
+    app = application_credentials(service(project,"fitbest-server"),postgres)
+    read = vendor_client(app)
+    vendor = read("/team/v1/person/page", {"departNo": subject["department"], "phone": subject["phone"], "page": 1, "size": 20})
+    people = vendor.get("data")
+    print(json.dumps({"vendor_code":vendor.get("code"),"matches":len(people) if isinstance(people,list) else None,
+                     "more_results":vendor.get("count",0)>20},ensure_ascii=False))
+    if vendor.get("code") != 0 or not isinstance(people,list):
+        return
+    for person in people[:5]:
+        person_no = str(person.get("personNo",""))
+        job = str(person.get("jobNumber",""))
+        details = query("""
+            WITH latest AS (
+                SELECT s.org_id,t.auth_team_no FROM users u JOIN store_reservations b ON b.user_id=u.id
+                JOIN gyms s ON s.id=b.gym_id JOIN door_access_teams t ON t.org_id=s.org_id
+                WHERE u.status='active' AND lower(trim(u.nickname))=lower(:'account')
+                ORDER BY b.created_at DESC LIMIT 1
+            ), mapped AS (
+                SELECT u.id,u.status,m.face_id,m.card_id,m.remote_face_id,m.remote_card_id
+                FROM latest l JOIN door_access_members m ON m.remote_team=l.auth_team_no AND m.remote_person=:'person'
+                JOIN users u ON u.id=m.user_id
+            ), job_owner AS (
+                SELECT id,status FROM users WHERE replace(id::text,'-','')=:'job'
+            )
+            SELECT json_build_object('job_owners', (SELECT json_agg(status) FROM job_owner),
+                'mapped_users',(SELECT json_agg(status) FROM mapped),
+                'same_job_as_mapping', EXISTS(SELECT 1 FROM job_owner j JOIN mapped m ON m.id=j.id),
+                'mapped_has_credentials', EXISTS(SELECT 1 FROM mapped WHERE face_id IS NOT NULL OR card_id IS NOT NULL
+                    OR remote_face_id IS NOT NULL OR remote_card_id IS NOT NULL),
+                'mapped_live_grants', (SELECT count(*) FROM door_access_grants g JOIN mapped m ON m.id=g.user_id
+                    JOIN gyms s ON s.id=g.gym_id JOIN latest l ON l.org_id=s.org_id
+                    WHERE g.allowed OR g.effective_allowed OR g.state='revoking'));
+        """, person_no, job)
+        creds = read("/team/v1/person/listIdentifications", {"personNo":person_no})
+        print(json.dumps({"phone_exact":person.get("phone")==subject["phone"],
+            "phone_field_present":bool(person.get("phone")),"vendor_job_matches_current":job==subject["user"].replace("-",""),
+            "vendor_credential_code":creds.get("code"),
+            "vendor_credentials":len(creds["data"]) if isinstance(creds.get("data"),list) else None,**details},
+            ensure_ascii=False))
+
+
+project, account, *operations = sys.argv[1:]
+if operations == ["ownership"]:
+    ownership(project, account)
+    raise SystemExit
 revision = output("docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}',
                   service(project, "fitbest-server"))
 sql = """
