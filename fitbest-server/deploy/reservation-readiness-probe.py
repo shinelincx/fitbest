@@ -88,7 +88,7 @@ def vendor_client(app):
     return request
 
 
-def ownership(project, account, retire=False):
+def ownership(project, account):
     postgres = service(project, "postgres")
     runner = 'exec psql -qXAt -v ON_ERROR_STOP=1 -v "account=$1" -v "person=$2" -v "job=$3" -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
     def query(sql, person="-", job="-"):
@@ -111,11 +111,7 @@ def ownership(project, account, retire=False):
     print(json.dumps({"vendor_code":vendor.get("code"),"matches":len(people) if isinstance(people,list) else None,
                      "more_results":vendor.get("count",0)>20},ensure_ascii=False))
     if vendor.get("code") != 0 or not isinstance(people,list):
-        if retire:
-            raise RuntimeError("Cannot re-establish unique vendor ownership")
         return
-    if retire and (account.lower() != "shine888" or len(people) != 1 or vendor.get("count") != 1):
-        raise RuntimeError("Expected exactly one identified historical record")
     for person in people[:5]:
         person_no = str(person.get("personNo",""))
         job = str(person.get("jobNumber",""))
@@ -147,68 +143,11 @@ def ownership(project, account, retire=False):
             "vendor_credential_code":creds.get("code"),
             "vendor_credentials":len(creds["data"]) if isinstance(creds.get("data"),list) else None,**details},
             ensure_ascii=False))
-        if not retire:
-            continue
-        if (person.get("teamNo") != subject["team"] or person.get("departNo") != subject["department"]
-                or person.get("isOwner") is not False or details["job_owners"] != ["deleted"]
-                or details["mapped_users"] != ["deleted"] or not details["same_job_as_mapping"]
-                or details["mapped_has_credentials"] or details["mapped_live_grants"]
-                or creds.get("code") != 0 or creds.get("data") != []):
-            raise RuntimeError("Old member still in use or ownership cannot be proven")
-        app_no = app.get("appNo")
-        if not app_no:
-            raise RuntimeError("Cannot check the app's active vendor groups")
-        for page in range(1, 21):
-            reply = read("/issue/v1/authorityConfig/page", {"appNo":app_no,"page":page,"size":50})
-            groups = reply.get("data")
-            if reply.get("code") != 0 or not isinstance(groups,list):
-                raise RuntimeError("Cannot verify the app's existing vendor groups")
-            for group in groups:
-                if group.get("isValid") == 0 and any(
-                    str(item.get("subjectNo")) == person_no for item in group.get("personResponseVOList") or []
-                ):
-                    raise RuntimeError("Old member still referenced by an active vendor group")
-            if not groups or page*50 >= reply.get("count",float("inf")) or len(groups) < 50:
-                break
-        else:
-            raise RuntimeError("Vendor group inventory exceeded the checked range")
-        upcoming = query("""
-            SELECT to_json(count(*)) FROM users u
-            JOIN store_reservations b ON b.user_id=u.id JOIN gyms s ON s.id=b.gym_id
-            JOIN door_access_grants g ON g.reservation_id=b.id
-            WHERE lower(trim(u.nickname))=lower(:'account') AND u.status='active' AND s.name='厦门'
-              AND b.starts_at IN ('2026-12-07 12:00:00+08','2026-12-07 14:00:00+08')
-              AND b.ends_at>now() AND b.state='confirmed' AND b.entered_at IS NULL AND g.allowed
-              AND g.state='failed' AND g.failure='海康已存在该手机号，需核对人员归属';
-        """)
-        if upcoming < 1:
-            raise RuntimeError("No approved unexpired appointment still has the reproduced failure")
-        removed = read("/team/v1/person/removeByNo", {"personNo":person_no}, "POST")
-        print(json.dumps({"retirement_code":removed.get("code"),"retirement_confirmed":removed.get("data") is True}))
-        if removed.get("code") != 0 or removed.get("data") is not True:
-            raise RuntimeError("Removal was not confirmed by the vendor")
-        after = read("/team/v1/person/page", {"departNo":subject["department"],"phone":subject["phone"],"page":1,"size":20})
-        if after.get("code") != 0 or after.get("data") != []:
-            raise RuntimeError("Vendor did not confirm the old person's phone index was cleared")
-        retry_sql = """
-            WITH retried AS (
-                UPDATE door_access_grants g SET next_attempt=now()
-                FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
-                WHERE g.reservation_id=b.id AND lower(trim(u.nickname))=lower(:'account') AND u.status='active'
-                  AND s.name='厦门' AND b.starts_at IN ('2026-12-07 12:00:00+08','2026-12-07 14:00:00+08')
-                  AND b.ends_at>now() AND b.state='confirmed' AND b.entered_at IS NULL AND g.allowed
-                  AND g.state='failed' AND g.failure='海康已存在该手机号，需核对人员归属'
-                RETURNING 1
-            ) SELECT count(*) FROM retried;
-        """
-        retried = output("docker","exec","-i",postgres,"sh","-c",runner,
-                         "ownership-probe",account,"-","-",input=retry_sql)
-        print(json.dumps({"existing_reservation_retries_queued":int(retried)}))
 
 
 project, account, *operations = sys.argv[1:]
-if operations in (["ownership"], ["retire-approved"]):
-    ownership(project, account, retire=operations==["retire-approved"])
+if operations == ["ownership"]:
+    ownership(project, account)
     raise SystemExit
 revision = output("docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}',
                   service(project, "fitbest-server"))
