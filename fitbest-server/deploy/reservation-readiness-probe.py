@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 
 def output(*args, **options):
-    return subprocess.check_output(args, stderr=subprocess.PIPE, text=True, **options).strip()
+    return subprocess.check_output(args, stderr=subprocess.PIPE, universal_newlines=True, **options).strip()
 
 
 def service(project, name):
