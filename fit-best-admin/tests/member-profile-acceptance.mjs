@@ -125,7 +125,11 @@ try {
   await expect(third.page.getByRole('heading', { name: '完善健身资料' })).toBeVisible()
   await third.page.getByRole('button', { name: '跳过，稍后填写' }).click()
   await expect(third.page.getByRole('dialog')).toContainText('体测验收设备')
-  await third.page.getByRole('button', { name: '确认登录设备' }).click()
+  const [confirmed] = await Promise.all([
+    third.page.waitForResponse(response => response.url().endsWith('/auth/device-login/confirm')),
+    third.page.getByRole('button', { name: '确认登录设备' }).click(),
+  ])
+  assert.equal(confirmed.status(), 200)
   const poll = await third.page.request.post(new URL('/api/v1/auth/device-login/poll', api).href,
     { data: { scanId: scan.scanId, deviceSecret: scan.deviceSecret } })
   assert.equal((await poll.json()).status, 'signed_in')
