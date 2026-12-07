@@ -146,6 +146,30 @@ def ownership(project, account):
 
 
 project, account, *operations = sys.argv[1:]
+if operations == ["resume-plan-ready"]:
+    if account.lower() != "shine888":
+        raise RuntimeError("Account is outside the approved repair")
+    sql = """
+        WITH resumed AS (
+            UPDATE door_access_grants g SET next_attempt=LEAST(g.next_attempt,now()+v.delay)
+            FROM (VALUES ('2026-12-07 12:00:00+08'::timestamptz,interval '50 seconds'),
+                         ('2026-12-07 14:00:00+08'::timestamptz,interval '3 minutes')) v(start_at,delay),
+                 store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
+                 JOIN door_access_members m ON m.user_id=u.id AND m.org_id=s.org_id
+            WHERE g.reservation_id=b.id AND b.starts_at=v.start_at AND lower(trim(u.nickname))=lower(:'account')
+              AND u.status='active' AND s.name='厦门' AND b.state='confirmed' AND b.entered_at IS NULL
+              AND b.ends_at>now() AND g.allowed AND g.state='failed' AND g.failure='海康接口错误 400029'
+              AND g.reservation_plan_id IS NOT NULL AND g.batch_no IS NULL
+              AND m.remote_person IS NOT NULL AND m.face_id=m.remote_face_id AND m.remote_face_key IS NOT NULL
+            RETURNING b.starts_at AT TIME ZONE b.timezone AS slot,g.remote_group IS NOT NULL AS group_present,
+                      g.next_attempt AT TIME ZONE b.timezone AS scheduled
+        ) SELECT COALESCE(json_agg(resumed),'[]') FROM resumed;
+    """
+    response = output("docker","exec","-i",service(project,"postgres"),"sh","-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "reservation-retry",account,input=sql)
+    print(json.dumps({"resumed_verified_plan_rows":json.loads(response)}))
+    raise SystemExit
 if operations == ["plan-probe"]:
     import hashlib
     import time
