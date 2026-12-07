@@ -18,9 +18,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class DoorMemberProfiles {
     record Input(String name, String cardNo, String phone, UUID accountId, String contactPhone) {}
+    record Status(Boolean enabled) {}
+
+    static final String DISABLED_MESSAGE = "会员已禁用，请联系门店";
 
     private static final String PROFILE = """
-        SELECT p.id,p.name,p.contact_phone,p.card_no,p.user_id,u.nickname,
+        SELECT p.id,p.name,p.contact_phone,p.card_no,p.user_id,p.enabled,u.nickname,
           CASE WHEN u.status='active' THEN array_to_string(u.sport_preferences,'、') END AS sport_preferences,
           CASE WHEN u.status='active' THEN u.habit_sessions END AS habit_sessions,
           CASE WHEN u.status='active' THEN u.habit_minutes END AS habit_minutes,
@@ -54,6 +57,43 @@ class DoorMemberProfiles {
             id, org, !"gym_admin".equals(actor.role()), gym);
         if (profile == null) throw notFound("会员不存在或不在管理范围");
         return profile;
+    }
+
+    @Transactional
+    public Map<String, Object> setStatus(AdminPayload actor, UUID gym, UUID id, Status input) {
+        if (input == null || input.enabled() == null) throw badRequest("请选择启用或禁用");
+        var member = profile(actor, gym, id);
+        UUID user = (UUID) member.get("user_id");
+        // Reservation mutations lock this same account row before checking membership.
+        if (user != null) access.first("SELECT id FROM users WHERE id=? FOR UPDATE", user);
+        var current = access.first("SELECT user_id,enabled FROM door_member_profiles WHERE id=? FOR UPDATE", id);
+        if (current == null || !Objects.equals(current.get("user_id"), user)) {
+            throw conflict("会员关联已更新，请刷新后重试");
+        }
+        if (!input.enabled().equals(current.get("enabled"))) {
+            db.update("UPDATE door_member_profiles SET enabled=? WHERE id=?", input.enabled(), id);
+            UUID org = (UUID) access.gym(actor, gym).get("org_id");
+            access.record(actor, org, gym, "door.member.status", id, Map.of("enabled", input.enabled()));
+        }
+        return profile(actor, gym, id);
+    }
+
+    boolean isDisabled(UUID org, UUID user) {
+        return access.first("SELECT 1 FROM door_member_profiles WHERE org_id=? AND user_id=? AND NOT enabled", org, user) != null;
+    }
+
+    void requireEnabledForUser(UUID org, UUID user) {
+        requireEnabled(!isDisabled(org, user));
+    }
+
+    void requireEnabledMember(UUID org, UUID id, String missingMessage) {
+        var member = access.first("SELECT enabled FROM door_member_profiles WHERE org_id=? AND id=? FOR SHARE", org, id);
+        if (member == null) throw badRequest(missingMessage);
+        requireEnabled(member.get("enabled"));
+    }
+
+    static void requireEnabled(Object enabled) {
+        if (!Boolean.TRUE.equals(enabled)) throw conflict(DISABLED_MESSAGE);
     }
 
     @Transactional

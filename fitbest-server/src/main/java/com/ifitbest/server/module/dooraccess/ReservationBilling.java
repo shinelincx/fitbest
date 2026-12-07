@@ -37,7 +37,7 @@ public class ReservationBilling {
             FROM membership_cards c JOIN membership_benefits b ON b.card_id=c.id
             JOIN door_member_profiles m ON m.id=c.member_id
             LEFT JOIN membership_gym_prices p ON p.gym_id=?
-            WHERE m.user_id=? AND ?=ANY(c.gym_ids) AND c.state='active' AND NOT c.pending_change
+            WHERE m.user_id=? AND m.enabled AND ?=ANY(c.gym_ids) AND c.state='active' AND NOT c.pending_change
               AND b.kind IN ('term','visit','stored')
             """;
         return db.query(sql + (selected == null ? """

@@ -953,11 +953,15 @@ test('会员可以先录卡，再通过已验证手机号关联 Fitbest 账号',
   await page.route('**/admin/door-access/user-options', route => route.fulfill({ json: [{
     userId: 'user-fixture', nickname: '训练昵称', phoneHint: '139****0300',
   }] }))
-  const members: Array<Record<string, string | number | null>> = []
+  const members: Array<Record<string, string | number | boolean | null>> = []
   await page.route('**/admin/door-access/gyms/gym-xm/members**', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: members })
     const input = route.request().postDataJSON()
-    const row = { id: 'member-1', name: input.name, card_no: input.cardNo, contact_phone: input.contactPhone,
+    if (route.request().url().endsWith('/status')) {
+      members[0].enabled = input.enabled
+      return route.fulfill({ json: members[0] })
+    }
+    const row = { id: 'member-1', enabled: members[0]?.enabled ?? true, name: input.name, card_no: input.cardNo, contact_phone: input.contactPhone,
       sport_preferences: input.phone ? '跑步、游泳' : null, habit_sessions: input.phone ? 3 : null, habit_minutes: input.phone ? 45 : null,
       user_id: input.phone ? 'user-fixture' : null, nickname: input.phone ? '训练昵称' : null,
       phone_hint: input.phone ? '139****0300' : null, face_id: null }
@@ -987,4 +991,12 @@ test('会员可以先录卡，再通过已验证手机号关联 Fitbest 账号',
   await dialog.getByRole('button', { name: '保存会员' }).click()
   await expect(member.getByRole('cell', { name: '训练昵称 · 139****0300' })).toBeVisible()
   await expect(member.getByRole('cell', { name: '跑步、游泳 · 每周 3 次 · 每次 45 分钟' })).toBeVisible()
+
+  await expect(member.getByText('已启用', { exact: true })).toBeVisible()
+  await member.getByRole('button', { name: /^禁\s*用$/ }).click()
+  await page.getByRole('button', { name: '确认禁用' }).click()
+  await expect(member.getByText('已禁用', { exact: true })).toBeVisible()
+  await member.getByRole('button', { name: /^启\s*用$/ }).click()
+  await page.getByRole('button', { name: '确认启用' }).click()
+  await expect(member.getByText('已启用', { exact: true })).toBeVisible()
 })

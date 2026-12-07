@@ -34,7 +34,7 @@ class MembershipCards {
 
     private static final Set<String> KINDS = Set.of("term", "visit", "stored", "personal", "group");
     private static final String CARD = """
-        SELECT c.id,c.name,c.member_id,m.name AS member_name,c.starts_on,c.ends_on,c.state,c.pending_change,
+        SELECT c.id,c.name,c.member_id,m.name AS member_name,m.enabled AS member_enabled,c.starts_on,c.ends_on,c.state,c.pending_change,
                c.gym_id,g.name AS gym_name,c.gym_ids,c.sale_price,
                CASE WHEN c.state<>'active' THEN c.state WHEN c.ends_on < (now() AT TIME ZONE g.timezone)::date THEN 'expired'
                     WHEN c.starts_on > (now() AT TIME ZONE g.timezone)::date THEN 'upcoming' ELSE 'active' END AS current_status,
@@ -200,8 +200,10 @@ class MembershipCards {
         }
         var op = operation(actor,gym,input.operationId(),"issue",input);
         if (op.replay()) return Map.of("id",op.id());
-        if (access.first("SELECT id FROM door_member_profiles WHERE id=? AND org_id=? AND (? OR gym_id=?)",
-            input.memberId(),org,!"gym_admin".equals(actor.role()),gym) == null) throw notFound("该会员不在经办范围");
+        var member = access.first("SELECT enabled FROM door_member_profiles WHERE id=? AND org_id=? AND (? OR gym_id=?) FOR SHARE",
+            input.memberId(),org,!"gym_admin".equals(actor.role()),gym);
+        if (member == null) throw notFound("该会员不在经办范围");
+        DoorMemberProfiles.requireEnabled(member.get("enabled"));
         var products = rows("""
             SELECT id,name,price,duration_months,benefits FROM membership_products
             WHERE id=? AND org_id=? AND ?=ANY(gym_ids) FOR SHARE
@@ -235,12 +237,13 @@ class MembershipCards {
     private Map<String,Object> usable(UUID org, UUID gym, UUID card, UUID member, String kind, LocalDate date) {
         var row = access.first("""
             SELECT c.member_id,c.state,c.pending_change,c.starts_on,c.ends_on,b.id AS benefit_id,
-                   m.user_id,c.name FROM membership_cards c JOIN membership_benefits b ON b.card_id=c.id
+                   m.user_id,m.enabled,c.name FROM membership_cards c JOIN membership_benefits b ON b.card_id=c.id
             JOIN door_member_profiles m ON m.id=c.member_id
-            WHERE c.id=? AND c.org_id=? AND ?=ANY(c.gym_ids) AND b.kind=? FOR UPDATE OF c,b
+            WHERE c.id=? AND c.org_id=? AND ?=ANY(c.gym_ids) AND b.kind=? FOR UPDATE OF c,b FOR SHARE OF m
             """,card,org,gym,kind);
         if (row == null) throw notFound("本店没有该卡或相应权益");
         if (!row.get("member_id").equals(member)) throw conflict("持卡会员已变更，请重新核对");
+        DoorMemberProfiles.requireEnabled(row.get("enabled"));
         if (!"active".equals(row.get("state")) || Boolean.TRUE.equals(row.get("pending_change"))
             || ((java.sql.Date)row.get("starts_on")).toLocalDate().isAfter(date)
             || row.get("ends_on") instanceof java.sql.Date end && end.toLocalDate().isBefore(date)) {

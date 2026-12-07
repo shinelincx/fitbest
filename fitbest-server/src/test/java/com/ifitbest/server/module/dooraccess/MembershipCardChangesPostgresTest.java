@@ -99,7 +99,11 @@ class MembershipCardChangesPostgresTest {
         UUID transfer = UUID.randomUUID();
         UUID openBooking = booking(user,gym,device,card,original,visits,OffsetDateTime.now().minusMinutes(5));
         post(open,clerk,Map.of("operationId",transfer,"kind","transfer","memberId",original,"reason","整卡转交","targetMemberId",UUID.randomUUID()),400);
-        post(open,clerk,Map.of("operationId",transfer,"kind","transfer","memberId",original,"reason","整卡转交","targetMemberId",target),200);
+        var transferring = Map.of("operationId",transfer,"kind","transfer","memberId",original,"reason","整卡转交","targetMemberId",target);
+        db.update("UPDATE door_member_profiles SET enabled=false WHERE id=?",target);
+        post(open,clerk,transferring,409);
+        db.update("UPDATE door_member_profiles SET enabled=true WHERE id=?",target);
+        post(open,clerk,transferring,200);
         post(base+"/changes/"+transfer+"/review",manager,Map.of("approved",true),409);
         assertThat(db.queryForObject("SELECT state FROM membership_card_changes WHERE id=?",String.class,transfer)).isEqualTo("pending");
         assertThat(db.queryForObject("SELECT held FROM membership_benefits WHERE id=?",Integer.class,visits)).isOne();
@@ -108,6 +112,9 @@ class MembershipCardChangesPostgresTest {
         post(base+"/changes/"+transfer+"/review",manager,Map.of("approved",true),409);
         db.update("UPDATE door_access_grants SET state='revoked',effective_allowed=false WHERE reservation_id=?",openBooking);
         post("/api/v1/admin/store-reservations/"+openBooking+"/cancel",manager,Map.of("reason","已核实未入场且设备确认撤权","verifiedNoEntry",true),200);
+        db.update("UPDATE door_member_profiles SET enabled=false WHERE id=?",target);
+        post(base+"/changes/"+transfer+"/review",manager,Map.of("approved",true),409);
+        db.update("UPDATE door_member_profiles SET enabled=true WHERE id=?",target);
         post(base+"/changes/"+transfer+"/review",manager,Map.of("approved",true),200);
         assertThat(db.queryForObject("SELECT member_id FROM membership_cards WHERE id=?",UUID.class,card)).isEqualTo(target);
         assertThat(db.queryForObject("SELECT member_id FROM membership_cards WHERE id=?",UUID.class,other)).isEqualTo(original);

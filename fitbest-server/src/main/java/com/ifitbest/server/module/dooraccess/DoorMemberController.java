@@ -64,6 +64,12 @@ class DoorMemberController {
         return Map.of("id", access.enrollFace(actor, gym, user, photo.getBytes(), consent));
     }
 
+    @PutMapping("/{id}/status")
+    public ResponseEntity<Map<String, Object>> status(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
+            @PathVariable UUID id, @RequestBody DoorMemberProfiles.Status input) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(profiles.setStatus(actor, gym, id, input));
+    }
+
     @PutMapping("/{id}")
     public ResponseEntity<Map<String, Object>> update(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
             @PathVariable UUID id, @RequestBody DoorMemberProfiles.Input input) {

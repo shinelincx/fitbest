@@ -8,6 +8,7 @@ export default function MemberSelect({
   path,
   id,
   forTransfer = false,
+  enabledOnly = false,
   value,
   onChange,
   exclude,
@@ -15,6 +16,7 @@ export default function MemberSelect({
   path: string
   id?: string
   forTransfer?: boolean
+  enabledOnly?: boolean
   value?: string
   onChange?: (id: string) => void
   exclude?: string
@@ -29,7 +31,7 @@ export default function MemberSelect({
     setBusy(true)
     const timer = setTimeout(() => {
       void http
-        .get<Member[]>(path + '/member-options', { signal: ctl.signal, params: { search, forTransfer, offset } })
+        .get<Member[]>(path + '/member-options', { signal: ctl.signal, params: { search, forTransfer, enabledOnly, offset } })
         .then((items) => {
           if (!ctl.signal.aborted) {
             setRows((previous) => (offset ? [...previous, ...items] : items))
@@ -50,7 +52,7 @@ export default function MemberSelect({
       clearTimeout(timer)
       ctl.abort()
     }
-  }, [path, search, forTransfer, offset])
+  }, [path, search, forTransfer, enabledOnly, offset])
   return (
     <Select
       id={id}

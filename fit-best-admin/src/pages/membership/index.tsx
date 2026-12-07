@@ -208,7 +208,7 @@ export default function Membership({ view = 'cards' }: { view?: MembershipView }
                 },
                 {
                   title: '操作',
-                  render: (_, r) => (
+                  render: (_, r) => r.member_enabled === false ? '会员已禁用' : (
                     <Space wrap>
                       {r.state === 'active' &&
                         !r.pending_change &&

@@ -43,21 +43,22 @@ const requirements = {
   },
 }
 type Requirement = (typeof requirements)[keyof typeof requirements] & { to: string }
-type Availability = { eligibility: 'ready' | keyof typeof requirements; slots: Slot[] }
+const memberDisabledMessage = '会员已禁用，请联系门店'
+type Availability = { eligibility: 'ready' | 'member_disabled' | keyof typeof requirements; slots: Slot[] }
 export type Booking = {
   id: string; gym_id: string; gym_name: string; entrance_name: string; timezone: string
   starts_at: string; ends_at: string; opens_at: string; state: string; door_state: string
   face_state: string | null; card_state: string | null; entered_at: string | null; cancel_reason: string | null
   benefit_id: string | null; booked_amount: number | null; membership_name: string | null
   benefit_kind: string | null; billing_state: string | null; review_state: string | null
-  evidence_time: string | null
+  evidence_time: string | null; member_disabled?: boolean
 }
 type ReservationAction =
   | { kind: 'create'; gym: Gym; slot: Slot; option: AdmissionOption; closeSource: () => void }
   | { kind: 'cancel'; booking: Booking; closeSource?: () => void }
 
 function canCancel(booking: Booking, now: number) {
-  return ['confirmed', 'cancel_pending'].includes(booking.state)
+  return !booking.member_disabled && ['confirmed', 'cancel_pending'].includes(booking.state)
     && !booking.entered_at && now < Date.parse(booking.starts_at)
 }
 
@@ -68,7 +69,7 @@ function time(value: string, timezone: string) {
 }
 
 function reservationRequirement(eligibility: Availability['eligibility'], gym: Gym): Requirement | undefined {
-  if (eligibility === 'ready') return
+  if (eligibility === 'ready' || eligibility === 'member_disabled') return
   const copy = requirements[eligibility]
   if (!copy) return
   const accessPath = eligibility === 'pending' ? '/profile/door-access/status' : '/profile/door-access'
@@ -212,7 +213,7 @@ function BookingPayment({ item, userId, onChange }: { item: Booking; userId?: st
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const url = api + '/' + item.id
-  const mayChange = item.state === 'confirmed' && item.billing_state === 'held' && Date.parse(item.opens_at) > Date.now()
+  const mayChange = !item.member_disabled && item.state === 'confirmed' && item.billing_state === 'held' && Date.parse(item.opens_at) > Date.now()
   async function loadCards() {
     setPending(true)
     setError('')
@@ -244,7 +245,7 @@ function BookingPayment({ item, userId, onChange }: { item: Booking; userId?: st
         <button className={button} disabled={pending || !target} onClick={() => target && apply('/change-card', { benefitId: target.benefitId, quotedAmount: target.amount })}>{t('确认换卡')}</button>
       </> : <p>{t('暂无其他适用的会员卡')}</p>}
         <button className={button} disabled={pending} onClick={() => setOptions(undefined)}>{t('收起')}</button></div>)}
-    {item.review_state === 'approved' && <div className="space-y-2 rounded border border-border p-3">
+    {!item.member_disabled && item.review_state === 'approved' && <div className="space-y-2 rounded border border-border p-3">
       <p>{t('门店已核验迟到的入场凭据，请核对本次入场与扣费。')}</p>
       {item.evidence_time && <p>{t('通行时间')} · {time(item.evidence_time,item.timezone)}</p>}
       <button className={button} disabled={pending} onClick={() => apply('/billing-confirmation', { confirmed: true })}>{t('确认本次补扣')}</button>
@@ -456,6 +457,7 @@ export default function StoreReservations() {
             {gym.address && <p className="flex items-start gap-2 text-base"><MapPin size={18} className="mt-1 shrink-0 text-text-sub" />{gym.address}</p>}
             <p className="flex items-center gap-2 text-sm text-text-sub"><Clock3 size={16} />{t('门店时区')} · {gym.timezone}</p>
           </header>
+          {availability?.eligibility === 'member_disabled' && <p role="status">{t(memberDisabledMessage)}</p>}
           {requirement && <aside className="space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-4">
             <h3 className="flex items-center gap-2 text-base font-semibold">
               <KeyRound size={18} className="shrink-0 text-primary" aria-hidden="true" />{t(requirement.title)}
@@ -492,6 +494,7 @@ export default function StoreReservations() {
               {methods.length > 0 && item.state === 'confirmed'
                 ? <p>{t('可用通行方式')} · {methods.join(' / ')}</p>
                 : <p>{t(states[item.door_state] || item.door_state)}</p>}
+              {item.member_disabled && <p className="text-sm text-text-sub">{t(memberDisabledMessage)}</p>}
               {item.cancel_reason && <p className="text-sm text-text-sub">{item.cancel_reason}</p>}
               {item.benefit_id && <BookingPayment item={item} userId={userId} onChange={updated =>
                 setBookings(items => items.map(booking => booking.id === updated.id ? updated : booking))} />}

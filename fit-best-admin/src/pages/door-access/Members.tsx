@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Checkbox, Form, Input, Modal, Select, Space, Table } from 'antd'
+import { Button, Checkbox, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag } from 'antd'
 import http from '@/api/http'
 import { useAdminStore } from '@/store/admin'
 import LinkedDoorUser, { type LinkedDoorAccount } from './LinkedDoorUser'
@@ -9,6 +9,7 @@ type Gym = { id: string; name: string }
 type Member = {
   id: string
   name: string
+  enabled: boolean
   card_no: string | null
   user_id: string | null
   nickname: string | null
@@ -36,6 +37,7 @@ export default function DoorMembers() {
   const [file, setFile] = useState<File>()
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [changingStatus, setChangingStatus] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [account, setAccount] = useState<LinkedDoorAccount>()
   const [message, setMessage] = useState('')
@@ -99,6 +101,21 @@ export default function DoorMembers() {
     }
   }
 
+  async function setStatus(row: Member, enabled: boolean) {
+    if (changingStatus) return
+    setChangingStatus(row.id)
+    setMessage('')
+    try {
+      await http.put(path + '/' + row.id + '/status', { enabled })
+      setMessage(enabled ? '会员已启用' : '会员已禁用')
+      setRefresh(value => value + 1)
+    } catch {
+      // The API client displays the server error.
+    } finally {
+      setChangingStatus(undefined)
+    }
+  }
+
   function openPhoto(row: Member) {
     setFile(undefined)
     setConsent(false)
@@ -136,9 +153,10 @@ export default function DoorMembers() {
       <Button disabled={!gym} onClick={() => setRefresh(value => value + 1)}>刷新</Button>
     </Space>
     {message && <span role="status">{message}</span>}
-    <Table<Member> rowKey="id" loading={loading} dataSource={members} pagination={false} scroll={{ x: 830 }}
+    <Table<Member> rowKey="id" loading={loading} dataSource={members} pagination={false} scroll={{ x: 970 }}
       locale={{ emptyText: '暂无会员资料' }} columns={[
         { title: '姓名', dataIndex: 'name' },
+        { title: '状态', render: (_, row) => row.enabled === false ? <Tag>已禁用</Tag> : <Tag color="success">已启用</Tag> },
         { title: '联系电话', dataIndex: 'contact_phone', render: value => value || '未录入' },
         { title: '卡号', render: (_, row) => row.card_no || '未录入' },
         { title: '健身资料', render: (_, row) => [
@@ -150,7 +168,22 @@ export default function DoorMembers() {
           ? <Button onClick={() => openPhoto(row)}>{row.face_id ? '查看照片' : '代录人脸'}</Button>
           : '未录入' },
         { title: '关联账号', render: (_, row) => row.user_id ? [row.nickname, row.phone_hint].filter(Boolean).join(' · ') : '未关联' },
-        ...(writable ? [{ title: '操作', render: (_: unknown, row: Member) => <Button onClick={() => openEdit(row)}>编辑</Button> }] : []),
+        ...(writable ? [{
+          title: '操作',
+          render: (_: unknown, row: Member) => {
+            const enabling = row.enabled === false
+            const action = enabling ? '启用' : '禁用'
+            return <Space>
+              <Button onClick={() => openEdit(row)}>编辑</Button>
+              <Popconfirm title={action + '会员「' + row.name + '」？'}
+                description={enabling ? undefined : '禁用后，该会员无法办理会员卡或自助操作预约。'}
+                okText={'确认' + action} cancelText="取消" okButtonProps={{ danger: !enabling }}
+                onConfirm={() => setStatus(row, enabling)}>
+                <Button danger={!enabling} loading={changingStatus === row.id} disabled={Boolean(changingStatus)}>{action}</Button>
+              </Popconfirm>
+            </Space>
+          },
+        }] : []),
       ]} />
     <Space>
       <Button disabled={loading || offset === 0} onClick={() => setOffset(offset - 100)}>上一页</Button>

@@ -33,8 +33,8 @@ class MembershipCardChangesController {
     @GetMapping("/member-options")
     List<Map<String, Object>> members(@CurrentAdmin AdminPayload actor, @PathVariable UUID gym,
             @RequestParam(defaultValue = "") String search, @RequestParam(defaultValue = "false") boolean forTransfer,
-            @RequestParam(defaultValue = "0") int offset) {
-        return changes.members(actor, gym, search, forTransfer, offset);
+            @RequestParam(defaultValue = "false") boolean enabledOnly, @RequestParam(defaultValue = "0") int offset) {
+        return changes.members(actor, gym, search, forTransfer, enabledOnly, offset);
     }
 
     @PostMapping("/cards/{card}/changes")

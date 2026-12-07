@@ -320,7 +320,7 @@ export default function OperationDialog({
         {dialog.type === 'issue' && (
           <>
             <Form.Item name="memberId" label="持卡会员" rules={required}>
-              <MemberSelect path={path} />
+              <MemberSelect path={path} enabledOnly />
             </Form.Item>
             <Form.Item name="productId" label="卡产品" rules={required}>
               <Select options={products.map((p) => ({ value: p.id, label: p.name + ' · ¥' + p.price }))} />

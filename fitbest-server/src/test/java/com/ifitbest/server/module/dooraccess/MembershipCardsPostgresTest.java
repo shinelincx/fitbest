@@ -113,6 +113,51 @@ class MembershipCardsPostgresTest {
             .isInstanceOf(BizException.class);
     }
 
+    @Test void disabledMembershipBlocksCardWritesAndCanBeReenabled() {
+        UUID actor = UUID.fromString(admin.aid());
+        String phone = "139" + "%08d".formatted(Math.floorMod(actor.hashCode(),100_000_000));
+        db.update("INSERT INTO admin_users(id,org_id,name,phone,password_hash,role) VALUES (?,?,'卡务主管',?,'test','org_admin')",
+            actor, org, phone);
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(jwt.signAdmin(admin));
+        String memberPath = "/api/v1/admin/door-access/gyms/" + gym + "/members";
+        String office = "/api/v1/admin/membership/gyms/" + gym;
+        UUID product = product();
+        var issued = new MembershipCards.Issue(UUID.randomUUID(), product, member, today, null);
+        UUID card = cards.issue(staff, gym, issued).get("id");
+        var recharge = new MembershipCards.Recharge(UUID.randomUUID(), member, BigDecimal.ONE);
+        var lesson = new MembershipCards.Lesson(UUID.randomUUID(), member, "personal", "私教课", OffsetDateTime.now().minusMinutes(1), 1);
+
+        var disable = new HttpEntity<>(Map.of("enabled", false), headers);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var switched = http.exchange(memberPath + "/" + member + "/status", HttpMethod.PUT, disable, JsonNode.class);
+            assertThat(switched.getStatusCode().value()).isEqualTo(200);
+            assertThat(switched.getBody().path("enabled").asBoolean(true)).isFalse();
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM audit_logs WHERE action='door.member.status' AND target_id=?",
+            Integer.class, member.toString())).isOne();
+        assertThat(cards.cards(staff,gym,member,0).get(0).path("member_enabled").asBoolean(true)).isFalse();
+        assertThat(cards.mine(user,0)).hasSize(1);
+        assertThat(cards.issue(staff,gym,issued)).containsEntry("id",card);
+        assertThatThrownBy(() -> cards.issue(staff,gym,new MembershipCards.Issue(UUID.randomUUID(),product,member,today,null)))
+            .hasMessage(DoorMemberProfiles.DISABLED_MESSAGE);
+        assertThatThrownBy(() -> cards.recharge(staff,gym,card,recharge)).hasMessage(DoorMemberProfiles.DISABLED_MESSAGE);
+        assertThatThrownBy(() -> cards.lesson(staff,gym,card,lesson)).hasMessage(DoorMemberProfiles.DISABLED_MESSAGE);
+        var change = http.exchange(office+"/cards/"+card+"/changes",HttpMethod.POST,new HttpEntity<>(Map.of(
+            "operationId",UUID.randomUUID(),"kind","stop","memberId",member,"reason","测试停卡"),headers),JsonNode.class);
+        assertThat(change.getStatusCode().value()).isEqualTo(409);
+        assertThat(http.exchange(office+"/member-options?enabledOnly=true",HttpMethod.GET,new HttpEntity<>(headers),JsonNode.class)
+            .getBody()).isEmpty();
+        assertThat(http.exchange(office+"/member-options",HttpMethod.GET,new HttpEntity<>(headers),JsonNode.class)
+            .getBody()).hasSize(1);
+
+        var enabled = http.exchange(memberPath + "/" + member + "/status",HttpMethod.PUT,
+            new HttpEntity<>(Map.of("enabled",true),headers),JsonNode.class);
+        assertThat(enabled.getBody().path("enabled").asBoolean()).isTrue();
+        assertThat(cards.recharge(staff,gym,card,recharge)).containsKey("id");
+        assertThat(cards.lesson(staff,gym,card,lesson)).containsKey("id");
+    }
+
     @Test void reminderUsesIssuerDateCurrentOwnerAndNewExpiry() {
         var start=today.plusDays(3);
         var end=start.plusDays(30);

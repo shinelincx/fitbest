@@ -41,6 +41,8 @@ class StoreReservations {
         b.id,b.gym_id,b.starts_at,b.ends_at,b.opens_at,b.timezone,b.cutoff_minutes,b.entered_at,
         CASE WHEN b.state='confirmed' AND b.ends_at<=now() THEN 'finished' ELSE b.state END AS state,
         b.cancel_reason,s.name AS gym_name,d.name AS entrance_name,g.state AS door_state,
+        EXISTS (SELECT 1 FROM door_member_profiles p WHERE p.org_id=s.org_id AND p.user_id=b.user_id AND NOT p.enabled)
+            AS member_disabled,
         g.face_state,g.card_state,g.failure,b.notified_at,h.benefit_id,h.amount AS booked_amount,
         h.state AS billing_state,mc.name AS membership_name,mb.kind AS benefit_kind,lr.state AS review_state,
         lr.occurred_at AS evidence_time
@@ -67,10 +69,12 @@ class StoreReservations {
     private final DoorAccessCloud cloud;
     private final StoreReservationEvents events;
     private final ReservationBilling billing;
+    private final DoorMemberProfiles profiles;
 
     StoreReservations(JdbcTemplate db, ObjectMapper json, DoorAccessService access, DoorAccessCloud cloud, StoreReservationEvents events,
-                      ReservationBilling billing) {
+                      ReservationBilling billing, DoorMemberProfiles profiles) {
         this.billing = billing;
+        this.profiles = profiles;
         this.access = access;
         this.cloud = cloud;
         this.events = events;
@@ -194,9 +198,11 @@ class StoreReservations {
             GROUP BY starts_at,ends_at
             """, (rs, row) -> new SlotRange(rs.getObject(1, OffsetDateTime.class),
                 rs.getObject(2, OffsetDateTime.class), rs.getInt(3)), gymId, now);
-        String eligibility = eligibility(user, gym.orgId());
-        var options = billing.options(user, gymId, null);
-        String unavailable = options.isEmpty() ? billing.missingEntitlement(user,gymId) : null;
+        boolean disabled = profiles.isDisabled(gym.orgId(), user);
+        String eligibility = disabled ? "member_disabled" : eligibility(user, gym.orgId());
+        List<ReservationBilling.Option> options = disabled ? List.of() : billing.options(user, gymId, null);
+        String unavailable = disabled ? DoorMemberProfiles.DISABLED_MESSAGE
+            : options.isEmpty() ? billing.missingEntitlement(user,gymId) : null;
         return new Availability(eligibility, slots.stream().filter(slot -> slot.start().isAfter(now)).map(slot -> {
             int remaining = remaining(slot, occupied);
             var deadline = slot.start().minusMinutes(rule.cutoffMinutes());
@@ -225,6 +231,7 @@ class StoreReservations {
             LEFT JOIN membership_reservations h ON h.booking_id=b.id WHERE b.id=? AND b.user_id=? FOR UPDATE OF b
             """,id,user);
         if (row==null) throw notFound("预约不存在");
+        requireEnabledMember(user, (UUID) row.get("gym_id"));
         if (!"confirmed".equals(row.get("state")) || !"held".equals(row.get("billing_state"))
             || !time(row,"opens_at").isAfter(OffsetDateTime.now())) throw conflict("仅可在入场窗口开启前更换已预占的会员卡");
         return row;
@@ -232,6 +239,7 @@ class StoreReservations {
 
     @Transactional
     public List<ReservationBilling.Option> replacementCards(UUID user, UUID id) {
+        lockUser(user);
         var row = changeableBooking(user,id);
         return ReservationBilling.covering(billing.options(user,(UUID)row.get("gym_id"),null), time(row,"starts_at"),
             time(row,"ends_at"), (String)row.get("timezone")).stream()
@@ -260,6 +268,7 @@ class StoreReservations {
         db.queryForObject("SELECT pg_advisory_xact_lock_shared(1161943131)", (rs, row) -> Boolean.TRUE);
         lockUser(user);
         var gym = gym(selection.gymId(), true);
+        profiles.requireEnabledForUser(gym.orgId(), user);
         var start = selection.startsAt().withOffsetSameInstant(ZoneOffset.UTC);
         var existing = access.first("""
             SELECT b.id,b.ends_at,h.benefit_id,h.amount FROM store_reservations b
@@ -312,8 +321,10 @@ class StoreReservations {
 
     @Transactional
     public Map<String, Object> cancel(UUID user, UUID id) {
+        lockUser(user);
         var row = access.first("SELECT * FROM store_reservations WHERE id=? AND user_id=? FOR UPDATE", id, user);
         if (row == null) throw notFound("预约不存在");
+        requireEnabledMember(user, (UUID) row.get("gym_id"));
         if ("cancelled".equals(row.get("state"))) return booking(id);
         if (row.get("entered_at") != null) throw conflict("已经入场不能取消");
         var now = OffsetDateTime.now(ZoneOffset.UTC);
@@ -339,7 +350,11 @@ class StoreReservations {
         return access.first(BOOKING + " WHERE b.id=?", id);
     }
 
-    private void lockUser(UUID user) {
+    void requireEnabledMember(UUID user, UUID gymId) {
+        profiles.requireEnabledForUser(gym(gymId, false).orgId(), user);
+    }
+
+    void lockUser(UUID user) {
         if (access.first("SELECT id FROM users WHERE id=? AND status='active' FOR UPDATE", user) == null) {
             throw forbidden("账号已停用");
         }

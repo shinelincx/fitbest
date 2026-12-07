@@ -459,6 +459,21 @@ class DoorAccessPostgresTest {
             otherCard.put("benefitId",replacement);
             assertThat(call(HttpMethod.POST,root,winner,otherCard).getStatusCode().value()).isEqualTo(409);
             String swap = root + "/" + id + "/change-card";
+            UUID winnerId = firstWon ? firstUser : secondUser;
+            UUID winnerMember = db.queryForObject("SELECT id FROM door_member_profiles WHERE org_id=? AND user_id=?",UUID.class,org,winnerId);
+            String status = "/api/v1/admin/door-access/gyms/" + gym + "/members/" + winnerMember + "/status";
+            assertThat(call(HttpMethod.PUT,status,platform,Map.of("enabled",false)).getStatusCode().value()).isEqualTo(200);
+            var slots = call(HttpMethod.GET,root+"/gyms/"+gym+"/slots",winner,null);
+            assertThat(new ObjectMapper().readTree(slots.getBody()).path("eligibility").asText()).isEqualTo("member_disabled");
+            assertThat(call(HttpMethod.POST,root,winner,firstWon ? firstOrder : secondOrder).getStatusCode().value()).isEqualTo(409);
+            assertThat(call(HttpMethod.GET,root+"/"+id+"/cards",winner,null).getStatusCode().value()).isEqualTo(409);
+            assertThat(call(HttpMethod.POST,swap,winner,Map.of("benefitId",replacement,"quotedAmount",1)).getStatusCode().value()).isEqualTo(409);
+            assertThat(call(HttpMethod.POST,root+"/"+id+"/cancel",winner,null).getStatusCode().value()).isEqualTo(409);
+            assertThat(call(HttpMethod.POST,root+"/"+id+"/billing-confirmation",winner,Map.of("confirmed",true)).getStatusCode().value()).isEqualTo(409);
+            var retained = new ObjectMapper().readTree(call(HttpMethod.GET,root+"/"+id,winner,null).getBody());
+            assertThat(retained.path("state").asText()).isEqualTo("confirmed");
+            assertThat(retained.path("member_disabled").asBoolean()).isTrue();
+            assertThat(call(HttpMethod.PUT,status,platform,Map.of("enabled",true)).getStatusCode().value()).isEqualTo(200);
             var wrongQuote = call(HttpMethod.POST, swap, winner, Map.of("benefitId", replacement, "quotedAmount", 2));
             assertThat(wrongQuote.getStatusCode().value()).as("failed swap retains original hold").isEqualTo(409);
             assertThat(db.queryForObject("SELECT held FROM membership_benefits WHERE id=?", Integer.class,

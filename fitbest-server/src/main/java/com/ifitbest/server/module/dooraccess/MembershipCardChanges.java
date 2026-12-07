@@ -27,10 +27,13 @@ class MembershipCardChanges {
     private final DoorAccessService access;
     private final ReservationCardChanges reservations;
 
-    MembershipCardChanges(JdbcTemplate db, DoorAccessService access, ReservationCardChanges reservations) {
+    private final DoorMemberProfiles profiles;
+
+    MembershipCardChanges(JdbcTemplate db, DoorAccessService access, ReservationCardChanges reservations, DoorMemberProfiles profiles) {
         this.db = db;
         this.access = access;
         this.reservations = reservations;
+        this.profiles = profiles;
     }
 
     List<Map<String, Object>> list(AdminPayload actor, UUID gym, int offset) {
@@ -52,14 +55,15 @@ class MembershipCardChanges {
         return reservations.impact(id);
     }
 
-    List<Map<String, Object>> members(AdminPayload actor, UUID gym, String search, boolean forTransfer, int offset) {
+    List<Map<String, Object>> members(AdminPayload actor, UUID gym, String search, boolean forTransfer, boolean enabledOnly, int offset) {
         UUID org = (UUID) access.gym(actor, gym).get("org_id");
         return db.queryForList("""
             SELECT m.id,m.name,g.name AS gym_name FROM door_member_profiles m JOIN gyms g ON g.id=m.gym_id
             WHERE m.org_id=? AND (? OR m.gym_id=? OR (? AND lower(m.name)=lower(?)))
-              AND strpos(lower(m.name),lower(?))>0
+              AND (? OR m.enabled) AND strpos(lower(m.name),lower(?))>0
             ORDER BY m.name,m.id LIMIT 50 OFFSET ?
-            """, org, !"gym_admin".equals(actor.role()), gym, forTransfer, search.strip(), search.strip(), Math.max(offset,0));
+            """, org, !"gym_admin".equals(actor.role()), gym, forTransfer, search.strip(),
+            !(forTransfer || enabledOnly), search.strip(), Math.max(offset,0));
     }
 
     @Transactional
@@ -79,6 +83,7 @@ class MembershipCardChanges {
             return input.operationId();
         }
         if (!input.memberId().equals(card.get("member_id"))) throw conflict("持卡人已变化，请刷新");
+        profiles.requireEnabledMember(org, input.memberId(), "持卡会员不存在");
         if (access.first("SELECT id FROM membership_card_changes WHERE card_id=? AND state='pending'", id) != null) {
             throw conflict("这张卡已有待审批申请");
         }
@@ -92,10 +97,10 @@ class MembershipCardChanges {
             }
         } else if (input.newEndsOn() != null) throw badRequest("仅延期申请可设置新到期日");
         if ("transfer".equals(input.kind())) {
-            if (input.targetMemberId() == null || input.memberId().equals(input.targetMemberId()) ||
-                access.first("SELECT id FROM door_member_profiles WHERE org_id=? AND id=?", org, input.targetMemberId()) == null) {
+            if (input.targetMemberId() == null || input.memberId().equals(input.targetMemberId())) {
                 throw badRequest("请选择发卡组织内的另一位会员");
             }
+            profiles.requireEnabledMember(org, input.targetMemberId(), "请选择发卡组织内的另一位会员");
         } else if (input.targetMemberId() != null) throw badRequest("仅转让申请可指定受让人");
         int inserted = db.update("""
             INSERT INTO membership_card_changes(id,card_id,member_id,kind,reason,requested_by,target_member_id,old_ends_on,new_ends_on)
@@ -129,6 +134,10 @@ class MembershipCardChanges {
         }
         UUID card = (UUID) row.get("card_id");
         if (input.approved()) {
+            profiles.requireEnabledMember(org, (UUID) row.get("member_id"), "持卡会员不存在");
+            if (row.get("target_member_id") instanceof UUID target) {
+                profiles.requireEnabledMember(org, target, "受让会员不存在");
+            }
             if (BLOCKING.contains(kind)) reservations.prepareApproval(card);
             switch (kind) {
                 case "stop" -> db.update("UPDATE membership_cards SET state='stopped' WHERE id=?", card);

@@ -89,8 +89,10 @@ class ReservationBillingReviews {
 
     @Transactional
     public Map<String,Object> confirm(UUID user, UUID id, Confirmation input) {
-        var booking = access.first("SELECT id FROM store_reservations WHERE user_id=? AND id=? FOR UPDATE",user,id);
+        bookings.lockUser(user);
+        var booking = access.first("SELECT gym_id FROM store_reservations WHERE user_id=? AND id=? FOR UPDATE",user,id);
         if (booking==null) throw notFound("预约不存在");
+        bookings.requireEnabledMember(user, (UUID) booking.get("gym_id"));
         if (input.confirmed()==null) throw badRequest("请选择是否确认");
         var review = requireReview(id);
         if (review.get("confirmed_at")!=null) return bookings.booking(id);

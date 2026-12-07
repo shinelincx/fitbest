@@ -16,6 +16,7 @@ export type Card = {
   name: string
   member_id: string
   member_name: string
+  member_enabled?: boolean
   starts_on: string
   ends_on: string | null
   gym_id: string
