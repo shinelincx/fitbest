@@ -149,6 +149,7 @@ project, account, *operations = sys.argv[1:]
 if operations == ["plan-probe"]:
     import hashlib
     import time
+    from uuid import UUID
 
     postgres = service(project,"postgres")
     sql = """
@@ -171,7 +172,8 @@ if operations == ["plan-probe"]:
         rows=response.get("data")
         report={}
         for slot in target or []:
-            fingerprint=hashlib.md5("|".join(slot[k] for k in ("team","opens","ends")).encode()).hexdigest()[:20]
+            seed="|".join(slot[k] for k in ("team","opens","ends")).encode()
+            fingerprint=UUID(bytes=hashlib.md5(seed).digest(),version=3).hex[:20]
             report[slot["opens"]]=sum(row.get(field)=="FB-R-"+fingerprint for row in rows) if isinstance(rows,list) else None
         print(json.dumps({"resource":kind,"code":response.get("code"),"target_matches":report}))
         time.sleep(2)
