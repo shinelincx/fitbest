@@ -5,20 +5,7 @@ import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/ic
 import dayjs, { Dayjs } from 'dayjs'
 import { adminApi, type AdminTrainingRecordRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
-import { useBrand } from '@/hooks/useBrand'
-import type { BrandFilter } from '@/utils/brand'
-
-const STORAGE_KEY = 'fitbest-admin:brand-filter'
-
-function setGlobalBrand(b: BrandFilter) {
-  try {
-    localStorage.setItem(STORAGE_KEY, b)
-  } catch {
-    // ignore
-  }
-  window.dispatchEvent(new CustomEvent('brand-filter-change', { detail: b }))
-}
-
+import { brandOptions, type BrandFilter } from '@/utils/brand'
 const { Text } = Typography
 const { RangePicker } = DatePicker
 
@@ -35,7 +22,6 @@ interface Filters {
 }
 
 export default function TrainingRecords() {
-  const { brand } = useBrand()
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [form] = Form.useForm<Filters>()
@@ -43,12 +29,12 @@ export default function TrainingRecords() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [applied, setApplied] = useState<Filters>({ brand: 'all', range: [dayjs().subtract(14, 'day'), dayjs()] })
+  const [defaults] = useState<Filters>(() => ({ brand: 'all', range: [dayjs().subtract(14, 'day'), dayjs()] }))
+  const [applied, setApplied] = useState(defaults)
 
   const paramsOf = (filters: Filters) => {
     const params: Record<string, string | number> = {}
-    const effective = filters.brand ?? brand
-    if (effective !== 'all') params.app = effective
+    if (filters.brand && filters.brand !== 'all') params.app = filters.brand
     if (filters.userId) params.userId = filters.userId
     if (filters.completed) params.completed = filters.completed
     if (filters.range && filters.range.length === 2) {
@@ -73,12 +59,9 @@ export default function TrainingRecords() {
   }
 
   useEffect(() => {
-    // 全局品牌变化时同步到表单并重新拉数
-    form.setFieldsValue({ brand })
-    const next: Filters = { ...applied, brand }
-    fetchList(next, 1)
+    void fetchList(defaults, 1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brand])
+  }, [defaults])
 
   const handleExport = async () => {
     setExporting(true)
@@ -197,21 +180,12 @@ export default function TrainingRecords() {
       <Form
         form={form}
         layout="inline"
-        initialValues={applied}
+        initialValues={defaults}
         className="admin-filters"
         onFinish={(values) => fetchList(values)}
       >
-        <Form.Item name="brand" label="品牌">
-          <Select
-            placeholder="全部品牌"
-            style={{ width: 130 }}
-            onChange={(v: BrandFilter) => setGlobalBrand(v)}
-            options={[
-              { value: 'all', label: '全部品牌' },
-              { value: 'hyrox', label: 'HYROX' },
-              { value: 'btwe', label: 'BTWE' },
-            ]}
-          />
+        <Form.Item name="brand" label="品牌" colon={false}>
+          <Select options={brandOptions} style={{ width: 130 }} />
         </Form.Item>
         <Form.Item name="userId" label="用户 ID">
           <Input placeholder="用户 ID" style={{ width: 180 }} allowClear />
@@ -238,10 +212,8 @@ export default function TrainingRecords() {
             icon={<ReloadOutlined />}
             style={{ marginLeft: 8 }}
             onClick={() => {
-              const v: Filters = { brand: 'all', range: [dayjs().subtract(14, 'day'), dayjs()] }
-              setGlobalBrand('all')
-              form.setFieldsValue(v)
-              fetchList(v)
+              form.resetFields()
+              void fetchList(defaults)
             }}
           >
             重置

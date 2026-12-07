@@ -5,7 +5,7 @@ import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/ic
 import dayjs, { Dayjs } from 'dayjs'
 import { adminApi, type AdminDeviceSessionRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
-import { useBrand } from '@/hooks/useBrand'
+import { brandOptions, type BrandFilter } from '@/utils/brand'
 
 const { Text } = Typography
 const { RangePicker } = DatePicker
@@ -27,13 +27,13 @@ const QUALITY_META: Record<string, { label: string; color: string }> = {
 }
 
 interface Filters {
+  brand?: BrandFilter
   mode?: string
   deviceSerial?: string
   range?: [Dayjs, Dayjs]
 }
 
 export default function DeviceSessions() {
-  const { app } = useBrand()
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [form] = Form.useForm<Filters>()
@@ -41,10 +41,12 @@ export default function DeviceSessions() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [applied, setApplied] = useState<Filters>({ range: [dayjs().subtract(14, 'day'), dayjs()] })
+  const [defaults] = useState<Filters>(() => ({ brand: 'all', range: [dayjs().subtract(14, 'day'), dayjs()] }))
+  const [applied, setApplied] = useState(defaults)
 
   const paramsOf = (filters: Filters) => {
-    const params: Record<string, string | number> = { ...(app ? { app } : {}) }
+    const params: Record<string, string | number> = {}
+    if (filters.brand && filters.brand !== 'all') params.app = filters.brand
     if (filters.mode) params.mode = filters.mode
     if (filters.deviceSerial) params.deviceSerial = filters.deviceSerial
     if (filters.range && filters.range.length === 2) {
@@ -69,9 +71,9 @@ export default function DeviceSessions() {
   }
 
   useEffect(() => {
-    fetchList(applied, 1)
+    void fetchList(defaults, 1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app])
+  }, [defaults])
 
   const handleExport = async () => {
     setExporting(true)
@@ -214,10 +216,13 @@ export default function DeviceSessions() {
       <Form
         form={form}
         layout="inline"
-        initialValues={applied}
+        initialValues={defaults}
         className="admin-filters"
         onFinish={(values) => fetchList(values)}
       >
+        <Form.Item name="brand" label="品牌" colon={false}>
+          <Select options={brandOptions} style={{ width: 130 }} />
+        </Form.Item>
         <Form.Item name="deviceSerial" label="手环序列号">
           <Input placeholder="手环序列号" style={{ width: 200 }} allowClear />
         </Form.Item>
@@ -243,9 +248,8 @@ export default function DeviceSessions() {
             icon={<ReloadOutlined />}
             style={{ marginLeft: 8 }}
             onClick={() => {
-              const v: Filters = { range: [dayjs().subtract(14, 'day'), dayjs()] }
-              form.setFieldsValue(v)
-              fetchList(v)
+              form.resetFields()
+              void fetchList(defaults)
             }}
           >
             重置

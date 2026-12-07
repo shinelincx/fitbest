@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Avatar, Button, Card, Descriptions, Result, Space, Spin, Table, Tabs, Tag, Typography } from 'antd'
+import { Alert, Avatar, Button, Card, Descriptions, Result, Select, Space, Spin, Table, Tabs, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ArrowLeftOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { useBrand } from '@/hooks/useBrand'
+import { brandOptions, type BrandFilter } from '@/utils/brand'
 import { useMachineTypes } from '@/hooks/useMachineTypes'
 import { identityLabel } from './identityLabel'
 import { adminApi, type AdminTrainingRecordRow, type AdminUserDetail } from '@/api/admin'
@@ -22,25 +22,26 @@ export default function UserDetail() {
   const navigate = useNavigate()
   const location = useLocation()
   const back = () => navigate({ pathname: '/users', search: location.search })
-  const { app } = useBrand()
+  const [brand, setBrand] = useState<BrandFilter>('all')
+  const app = brand === 'all' ? undefined : brand
   const { labels } = useMachineTypes()
-  const [loading, setLoading] = useState(true)
-  const [detail, setDetail] = useState<AdminUserDetail | null>(null)
+  const [result, setResult] = useState<{ id: string; app?: string; detail?: AdminUserDetail; failed?: boolean }>()
+  const detail = result?.id === id ? result?.detail : undefined
+  const pending = result?.id !== id || result?.app !== app
+  const failed = !pending && result?.failed
 
   useEffect(() => {
     if (!id) return
     let current = true
-    setLoading(true)
-    setDetail(null)
-    adminApi
-      .userDetail(id, app)
-      .then(data => { if (current) setDetail(data) })
-      .catch(() => { /* 请求错误已提示 */ })
-      .finally(() => { if (current) setLoading(false) })
+    adminApi.userDetail(id, app)
+      .then(data => { if (current) setResult({ id, app, detail: data }) })
+      .catch(() => {
+        if (current) setResult(previous => ({ id, app, failed: true, detail: previous?.id === id ? previous.detail : undefined }))
+      })
     return () => { current = false }
   }, [id, app])
 
-  if (loading)
+  if (pending && !detail)
     return (
       <div style={{ display: 'flex', justifyContent: 'center', padding: 80 }}>
         <Spin size="large" />
@@ -207,17 +208,25 @@ export default function UserDetail() {
           items={[
             {
               key: 'training',
-              label: app ? app.toUpperCase() + ' 品牌训练（最近 20 条）' : '品牌训练（最近 20 条）',
-              children: (
-                <Table<AdminTrainingRecordRow>
+              label: '品牌训练（最近 20 条）',
+              children: <>
+                <div className="admin-filters">
+                  <div className="admin-filter-field">
+                    <label htmlFor="admin-user-training-brand">品牌</label>
+                    <Select<BrandFilter> id="admin-user-training-brand" value={brand} onChange={setBrand}
+                      options={brandOptions} style={{ width: 130 }} />
+                  </div>
+                </div>
+                {failed ? <Alert showIcon type="error" title="品牌训练加载失败" /> : <Table<AdminTrainingRecordRow>
                   scroll={{ x: 620 }}
                   rowKey="id"
                   columns={trainingColumns}
-                  dataSource={detail.trainingRecords}
+                  dataSource={pending ? [] : detail.trainingRecords}
+                  loading={pending}
                   pagination={{ pageSize: 10, hideOnSinglePage: true }}
                   locale={{ emptyText: '暂无训练记录' }}
-                />
-              ),
+                />}
+              </>,
             },
             {
               key: 'registrations',

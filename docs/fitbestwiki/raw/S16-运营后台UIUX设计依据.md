@@ -19,3 +19,8 @@
 ## 2026-12-04 · 运营后台菜单改版最终验收
 
 - 本地 Firefox 31 项通过。真实 PostgreSQL 验证迁移 V38 和各页局部写入，服务端复跑 134 项通过、7 项按环境条件跳过。本地全量初跑使用了错误 Redis 地址且数据库与 JVM 时钟暂有偏差，调整连接后复跑通过。资产本地 HTTP 服务停止后，浏览器可通过 Service Worker 缓存直达离线同步页。 [正式发布](https://github.com/shinelincx/fitbest/actions/runs/47305613809) · [[raw/S06-构建与部署#2026-12-04 · 运营后台菜单改版生产发布]]
+
+## 2026-12-06 · 顶栏品牌筛选调整
+
+- 用户要求取消右上角「全部 / HYROX / BTWE」，需要过滤的页面在搜索栏提供品牌选项。核对主线 2064b510 的共享顶栏、品牌训练查询和运营概览聚合。 [原顶栏](https://github.com/shinelincx/fitbest/blob/2064b51030a2e5b7c1698fe3d156c3996dfb2090/fit-best-admin/src/layouts/AdminLayout.tsx) · [服务端聚合与查询](https://github.com/shinelincx/fitbest/blob/2064b51030a2e5b7c1698fe3d156c3996dfb2090/fitbest-server/src/main/java/com/ifitbest/server/module/admin/AdminService.java) · [[wiki/主题/后台基础维护与官网运营#页面内品牌筛选]]
+- 浏览器在生产模式构建上使用受控接口样例。测试覆盖账号管理、用户品牌训练、品牌训练记录和手环与器械会话，核对实际 app 查询参数与重置行为。初次回归发现 Ant Design 表单标签在无障碍名称中附加冒号，品牌字段去掉冒号后通过。 [浏览器回归](../../../fit-best-admin/tests/approved-layout.spec.ts)

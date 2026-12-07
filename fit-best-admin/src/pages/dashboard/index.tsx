@@ -6,7 +6,6 @@ import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import http from '@/api/http'
 import { adminApi, type AdminOverview, type AdminSessionRow } from '@/api/admin'
-import { useBrand } from '@/hooks/useBrand'
 import { useMachineTypes } from '@/hooks/useMachineTypes'
 import { useAdminStore } from '@/store/admin'
 import { canAccessFeedback, canAccessWebsite } from '@/utils/adminPermissions'
@@ -20,23 +19,22 @@ function formatDuration(seconds: number | null) {
 
 export default function Dashboard() {
   const { labels } = useMachineTypes()
-  const { app } = useBrand()
   const admin = useAdminStore(state => state.admin)
   const showFeedback = canAccessFeedback(admin)
   const feedbackAccount = showFeedback ? admin?.id : undefined
   const [days, setDays] = useState<7 | 30>(7)
-  const [overviewResult, setOverviewResult] = useState<{ app?: string; attempt: number; data?: AdminOverview; failed?: boolean }>()
+  const [overviewResult, setOverviewResult] = useState<{ attempt: number; data?: AdminOverview; failed?: boolean }>()
   const [recentResult, setRecentResult] = useState<{ attempt: number; data?: AdminSessionRow[]; failed?: boolean }>()
   const [feedbackCount, setFeedbackCount] = useState<{ account: string; total: number }>()
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const request = new AbortController()
-    adminApi.overview(app, request.signal)
-      .then(data => { if (!request.signal.aborted) setOverviewResult({ app, attempt, data }) })
-      .catch(() => { if (!request.signal.aborted) setOverviewResult({ app, attempt, failed: true }) })
+    adminApi.overview(undefined, request.signal)
+      .then(data => { if (!request.signal.aborted) setOverviewResult({ attempt, data }) })
+      .catch(() => { if (!request.signal.aborted) setOverviewResult({ attempt, failed: true }) })
     return () => request.abort()
-  }, [app, attempt])
+  }, [attempt])
 
   useEffect(() => {
     const request = new AbortController()
@@ -56,7 +54,7 @@ export default function Dashboard() {
   }, [feedbackAccount])
 
   const retry = () => setAttempt(value => value + 1)
-  const overviewState = overviewResult?.app === app && overviewResult?.attempt === attempt ? overviewResult : undefined
+  const overviewState = overviewResult?.attempt === attempt ? overviewResult : undefined
   const recentState = recentResult?.attempt === attempt ? recentResult : undefined
   const pending = feedbackCount?.account === feedbackAccount ? feedbackCount?.total : undefined
   if (overviewState?.failed) return <Alert showIcon type="error" title="概览加载失败" action={<Button onClick={retry}>重试</Button>} />
@@ -112,7 +110,7 @@ export default function Dashboard() {
     </section>
 
     <div className="admin-overview-grid">
-      <Card title={<h2 className="admin-panel-title">训练趋势</h2>} extra={app && <Tag>器械训练 · 全品牌</Tag>}>
+      <Card title={<h2 className="admin-panel-title">训练趋势</h2>}>
         {current.length ? <>
           <ReactECharts option={lineOption} style={{ height: 210 }} />
           <details className="admin-chart-data">
@@ -156,11 +154,6 @@ export default function Dashboard() {
       <Card title={<h2 className="admin-panel-title">运营统计</h2>}>
         <div className="admin-overview-totals">
           <Statistic title="门店数量" value={overview.gyms} suffix="家" />
-          {overview.trainingRecordsTotal != null && <>
-            <Statistic title="累计训练场次" value={overview.trainingRecordsTotal} suffix="场" />
-            <Statistic title="累计时长" value={formatDuration(overview.trainingTotalSec)} />
-            <Statistic title="累计跑量" value={overview.trainingTotalDistanceM == null ? '—' : (overview.trainingTotalDistanceM / 1000).toFixed(1)} suffix={overview.trainingTotalDistanceM != null ? 'km' : ''} />
-          </>}
         </div>
       </Card>
     </div>

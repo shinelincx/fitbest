@@ -470,10 +470,6 @@ body {
     min-height: 54px;
     gap: 4px;
   }
-  .admin-brand-filter .ant-segmented-item-label {
-    font-size: 12px;
-    padding-inline: 5px;
-  }
   .admin-main .admin-content {
     padding: 16px;
   }

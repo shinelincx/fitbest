@@ -1,21 +1,23 @@
 import { useEffect, useState } from 'react'
-import { Alert, Avatar, Button, Empty, Input, Pagination, Space, Spin, Table, Tag, Typography, message } from 'antd'
+import { Alert, Avatar, Button, Empty, Input, Pagination, Select, Space, Spin, Table, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { DownloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 import { adminApi, type AdminUserRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 import { identityLabel } from './identityLabel'
-import { useBrand } from '@/hooks/useBrand'
+import { brandOptions, readBrandFilter, type BrandFilter } from '@/utils/brand'
 
 const { Text } = Typography
 
 export default function Users() {
-  const { app, brand } = useBrand()
   const [params, setParams] = useSearchParams()
+  const appliedBrand = readBrandFilter(params.get('brand'))
+  const app = appliedBrand === 'all' ? undefined : appliedBrand
+  const [brand, setBrand] = useState(appliedBrand)
   const appliedKeyword = params.get('q') || ''
   const [keyword, setKeyword] = useState(appliedKeyword)
-  const page = params.get('brand') === brand ? Math.max(1, Number(params.get('page')) || 1) : 1
+  const page = Math.max(1, Number(params.get('page')) || 1)
   const pageSize = Number(params.get('size')) || 20
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
@@ -25,13 +27,14 @@ export default function Users() {
   const [attempt, setAttempt] = useState(0)
   const detailLink = (id: string) => ({ pathname: '/users/' + id, search: params.toString() })
 
-  function search(nextPage: number, size: number, term: string) {
-    const query = new URLSearchParams({ page: String(nextPage), size: String(size), brand })
+  function search(nextPage: number, size: number, term: string, filter: BrandFilter = appliedBrand) {
+    const query = new URLSearchParams({ page: String(nextPage), size: String(size), brand: filter })
     if (term.trim()) query.set('q', term.trim())
     setParams(query)
   }
 
   useEffect(() => { setKeyword(appliedKeyword) }, [appliedKeyword])
+  useEffect(() => { setBrand(appliedBrand) }, [appliedBrand])
   useEffect(() => {
     let current = true
     setLoading(true)
@@ -100,7 +103,7 @@ export default function Users() {
     { title: '操作', key: 'detail', render: (_, row) => <Link to={detailLink(row.id)}>查看明细</Link> },
   ]
 
-  const reset = () => { setKeyword(''); search(1, pageSize, '') }
+  const reset = () => { setKeyword(''); setBrand('all'); search(1, pageSize, '', 'all') }
   const pagination = {
     current: page,
     pageSize,
@@ -108,15 +111,15 @@ export default function Users() {
     showSizeChanger: true,
     onChange: (nextPage: number, nextSize: number) => search(nextSize === pageSize ? nextPage : 1, nextSize, appliedKeyword),
   }
-  const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={appliedKeyword ? '未找到符合条件的用户' : '暂无用户'}>
-    {appliedKeyword && <Button onClick={reset}>重置筛选</Button>}
+  const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={appliedKeyword || app ? '未找到符合条件的用户' : '暂无用户'}>
+    {(appliedKeyword || app) && <Button onClick={reset}>重置筛选</Button>}
   </Empty>
 
   return (
     <div className="admin-list-panel">
       <form className="admin-filters" aria-label="用户筛选" onSubmit={event => {
         event.preventDefault()
-        search(1, pageSize, keyword)
+        search(1, pageSize, keyword, brand)
       }}>
         <div className="admin-filter-field admin-user-keyword">
           <label htmlFor="admin-users-keyword">关键词</label>
@@ -124,12 +127,17 @@ export default function Users() {
             id="admin-users-keyword"
             aria-label="搜索训练用户"
             allowClear
-            onClear={reset}
+            onClear={() => search(1, pageSize, '')}
             prefix={<SearchOutlined aria-hidden="true" />}
             placeholder="搜索昵称 / 手机号 / 邮箱"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
           />
+        </div>
+        <div className="admin-filter-field">
+          <label htmlFor="admin-users-brand">品牌</label>
+          <Select<BrandFilter> id="admin-users-brand" value={brand} onChange={setBrand}
+            options={brandOptions} style={{ width: 130 }} />
         </div>
         <div className="admin-filter-actions">
           <Button type="primary" htmlType="submit">查询</Button>

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Layout, Menu, Dropdown, Avatar, Button, Drawer, Segmented } from 'antd'
+import { Layout, Menu, Dropdown, Avatar, Button, Drawer } from 'antd'
 import {
   DashboardOutlined,
   TeamOutlined,
@@ -24,7 +24,6 @@ import {
 import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom'
 import { useAdminStore } from '@/store/admin'
 import { stripBase } from '@/router/base'
-import { BRAND_META, type BrandFilter } from '@/utils/brand'
 import { roleLabels } from '@/utils/adminPermissions'
 import { navigation, menuPages } from '@/router/menu'
 import { api, type Catalog } from '@/pages/assets/data'
@@ -51,19 +50,9 @@ export default function AdminLayout() {
   const matches = useMatches()
   const title = (matches.at(-1)?.handle as string | undefined) ?? '运营后台'
   const userDetail = pathname.startsWith('/users/')
-  const showBrand = userDetail || ['/dashboard', '/users', '/training-records', '/device-sessions'].includes(pathname)
   const content = useRef<HTMLElement>(null)
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 991px)').matches)
   const [mobileMenu, setMobileMenu] = useState(false)
-  const [brand, setBrand] = useState<BrandFilter>(() => {
-    try {
-      const raw = localStorage.getItem('fitbest-admin:brand-filter')
-      if (raw === 'hyrox' || raw === 'btwe' || raw === 'all') return raw
-    } catch {
-      // ignore
-    }
-    return 'all'
-  })
   const admin = useAdminStore((s) => s.admin)
   const logout = useAdminStore((s) => s.logout)
   const fetchMe = useAdminStore((s) => s.fetchMe)
@@ -98,16 +87,6 @@ export default function AdminLayout() {
       window.removeEventListener('online', refresh)
     }
   }, [admin?.id])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('fitbest-admin:brand-filter', brand)
-    } catch {
-      // ignore
-    }
-    // 派发事件让各页面订阅者重新拉数
-    window.dispatchEvent(new CustomEvent('brand-filter-change', { detail: brand }))
-  }, [brand])
 
   useEffect(() => {
     if (!admin) fetchMe()
@@ -177,11 +156,6 @@ export default function AdminLayout() {
             <h1 id="admin-page-title">{title}</h1>
           </div>
           <div className="admin-topbar-tools">
-            {showBrand && <Segmented<BrandFilter> className="admin-brand-filter" aria-label="品牌范围" value={brand} onChange={setBrand} options={[
-              { value: 'all', label: '全部' },
-              { value: 'hyrox', label: <span style={{ color: '#a12b1f' }}>{BRAND_META.hyrox.label}</span> },
-              { value: 'btwe', label: <span style={{ color: BRAND_META.btwe.color }}>{BRAND_META.btwe.label}</span> },
-            ]} />}
             {admin && (
               <Dropdown placement="bottomRight" trigger={['click']} menu={{
                 items: [
