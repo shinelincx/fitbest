@@ -146,6 +146,36 @@ def ownership(project, account):
 
 
 project, account, *operations = sys.argv[1:]
+if operations == ["plan-probe"]:
+    import hashlib
+    import time
+
+    postgres = service(project,"postgres")
+    sql = """
+        BEGIN READ ONLY;
+        SELECT json_agg(json_build_object('team',t.auth_team_no,'opens',to_char(b.opens_at AT TIME ZONE b.timezone,'YYYY-MM-DD"T"HH24:MI'),
+            'ends',to_char(b.ends_at AT TIME ZONE b.timezone,'YYYY-MM-DD"T"HH24:MI')))
+        FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
+        JOIN door_access_teams t ON t.org_id=s.org_id AND t.enabled
+        WHERE lower(trim(u.nickname))=lower(:'account') AND u.status='active' AND s.name='厦门'
+           AND b.starts_at IN ('2026-12-07 12:00:00+08','2026-12-07 14:00:00+08') AND b.state='confirmed';
+        ROLLBACK;
+    """
+    target = json.loads(output("docker","exec","-i",postgres,"sh","-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -v "account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "plan-probe",account,input=sql))
+    read = vendor_client(application_credentials(service(project,"fitbest-server"),postgres))
+    for kind, path, field in (("plan","/time/v1/plan/list","timePlanName"),
+                              ("holiday","/time/v1/plan/holiday/group/list","holidayGroupName")):
+        response=read(path,{})
+        rows=response.get("data")
+        report={}
+        for slot in target or []:
+            fingerprint=hashlib.md5("|".join(slot[k] for k in ("team","opens","ends")).encode()).hexdigest()[:20]
+            report[slot["opens"]]=sum(row.get(field)=="FB-R-"+fingerprint for row in rows) if isinstance(rows,list) else None
+        print(json.dumps({"resource":kind,"code":response.get("code"),"target_matches":report}))
+        time.sleep(2)
+    raise SystemExit
 if operations == ["ownership"]:
     ownership(project, account)
     raise SystemExit

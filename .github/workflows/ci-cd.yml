@@ -7,7 +7,7 @@ on:
         type: string
       operation:
         type: choice
-        options: [readiness, ownership]
+        options: [readiness, ownership, plan-probe]
         default: readiness
 permissions:
   contents: read
