@@ -3,8 +3,8 @@ package com.ifitbest.server.module.cm;
 import com.ifitbest.server.infra.persistence.User;
 import com.ifitbest.server.infra.persistence.UserRepo;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.Period;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -46,19 +46,36 @@ public class CmReportImports {
     static final class Failure extends RuntimeException {
         final Code code;
         final List<Conflict> conflicts;
+        final String reason;
+        final UUID reportId;
 
         Failure(Code code) {
-            this(code, List.of());
+            this(code, List.of(), null, null);
         }
 
         Failure(Code code, List<Conflict> conflicts) {
+            this(code, conflicts, null, null);
+        }
+
+        Failure(Code code, List<Conflict> conflicts, String reason, UUID reportId) {
             super(code.message);
             this.code = code;
             this.conflicts = conflicts;
+            this.reason = reason;
+            this.reportId = reportId;
+        }
+
+        static Failure unavailable(String reason) {
+            return new Failure(Code.REPORT_UNAVAILABLE, List.of(), reason, null);
+        }
+
+        static Failure existing(Code code, UUID reportId) {
+            return new Failure(code, List.of(), null, reportId);
         }
     }
 
-    private record Existing(UUID id, UUID owner, String result, boolean deleted, String source, String fingerprint) {}
+    private record Existing(UUID id, UUID owner, String result, boolean deleted, String source, String fingerprint,
+                            LocalDate measurementLocalDate) {}
 
     private final JdbcTemplate db;
     private final CmMeasurements measurements;
@@ -73,12 +90,11 @@ public class CmReportImports {
     }
 
     @Transactional
-    public Result archive(UUID userId, String qr, SaveMode mode) {
-        CmSignedReport report = CmSignedReport.read(qr, measurements);
+    public Result archive(UUID userId, CmSignedReport report, SaveMode mode) {
         var key = devices.lockReportKey(report.deviceSn(), report.keyId());
-        if (key == null || !report.verifies(key) || "FITBEST_MEMBER".equals(report.sourceRole())) {
-            throw new Failure(Code.REPORT_UNAVAILABLE);
-        }
+        if (key.rejection() != null) throw Failure.unavailable(key.rejection().name());
+        if (!report.verifies(key.key())) throw Failure.unavailable("SIGNATURE_INVALID");
+        if ("FITBEST_MEMBER".equals(report.sourceRole())) throw Failure.unavailable("SOURCE_PROHIBITED");
         // Device uploads, deletes and key changes share the same device row lock.
         User user = users.findForUpdate(userId).filter(account -> "active".equals(account.getStatus()))
             .orElseThrow(() -> new Failure(Code.LOGIN_REQUIRED));
@@ -90,21 +106,28 @@ public class CmReportImports {
             SELECT encode(sha256(convert_to((?::jsonb)::text, 'UTF8')), 'hex')
             """, String.class, report.content().toString());
         var existing = db.query("""
-            SELECT id, user_id, result_type, deleted_at IS NOT NULL, source, source_fingerprint
+            SELECT id, user_id, result_type, deleted_at IS NOT NULL, source, source_fingerprint, measurement_local_date
             FROM cm_body_measurements WHERE device_sn = ? AND info_id = ?
             """, (row, i) -> new Existing(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
-            row.getString(3), row.getBoolean(4), row.getString(5), row.getString(6)),
+            row.getString(3), row.getBoolean(4), row.getString(5), row.getString(6), row.getObject(7, LocalDate.class)),
             report.deviceSn(), report.infoId()).stream().findFirst().orElse(null);
         if (existing != null) {
-            if (existing.deleted()) throw new Failure(Code.REPORT_DELETED);
-            if (!userId.equals(existing.owner())) throw new Failure(Code.REPORT_ALREADY_CLAIMED);
+            if (existing.deleted()) throw Failure.existing(Code.REPORT_DELETED, existing.id());
+            if (!userId.equals(existing.owner())) throw Failure.existing(Code.REPORT_ALREADY_CLAIMED, existing.id());
             if (!CmMeasurements.Source.MOBILE_QR_IMPORT.name().equals(existing.source())
-                || !Objects.equals(fingerprint, existing.fingerprint())) throw new Failure(Code.REPORT_CONTENT_CONFLICT);
+                || !Objects.equals(fingerprint, existing.fingerprint())) {
+                throw Failure.existing(Code.REPORT_CONTENT_CONFLICT, existing.id());
+            }
+            if (existing.measurementLocalDate() == null) {
+                db.update("UPDATE cm_body_measurements SET measurement_local_date = ? WHERE id = ?",
+                    report.measurementLocalDate(), existing.id());
+            }
             return new Result(existing.id(), existing.result(), true);
         }
 
         CmBodyData measured = mode == SaveMode.SAVE_FULL ? full(report, user) : weightOnly(report);
-        UUID id = measurements.insert(report.deviceSn(), userId, measured, CmMeasurements.Source.MOBILE_QR_IMPORT, fingerprint);
+        UUID id = measurements.insert(report.deviceSn(), userId, measured, CmMeasurements.Source.MOBILE_QR_IMPORT,
+            fingerprint, report.measurementLocalDate());
         return new Result(id, measured.result(), false);
     }
 
@@ -117,7 +140,7 @@ public class CmReportImports {
         Integer age = user.getBirthDate() == null || user.getBirthDate().isAfter(report.measurementLocalDate()) ? null
             : Period.between(user.getBirthDate(), report.measurementLocalDate()).getYears();
         compare(conflicts, "ageAtMeasurement", report.age(), age);
-        Integer height = user.getHeightCm() == null ? null : user.getHeightCm().setScale(0, RoundingMode.HALF_UP).intValueExact();
+        Integer height = user.getHeightCm() == null ? null : user.getHeightCm().intValue();
         compare(conflicts, "heightCm", report.height(), height);
         if (!conflicts.isEmpty()) throw new Failure(Code.PROFILE_REVIEW_REQUIRED, conflicts);
         var data = report.metrics().deepCopy().put("weightKg", report.weight());

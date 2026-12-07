@@ -80,6 +80,52 @@ class FlywayBaselinePostgresTest {
     }
 
     @Test
+    void preservesLegacyCmReportKeysAndDeletionMarkersWhenUpgradingV41() throws Exception {
+        String schema = testSchema();
+        try {
+            prepareLegacy(schema, "41");
+            try (var connection = DriverManager.getConnection(url, user, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("set search_path to " + schema);
+                statement.executeUpdate("""
+                    INSERT INTO cm_devices (serial_no, name, key_hash, report_signing_key_id, report_signing_key)
+                    VALUES ('active', 'Device', repeat('a', 64), 'factory', decode('abcd', 'hex'))
+                    """);
+                statement.executeUpdate("""
+                    INSERT INTO cm_devices (serial_no, name, key_hash, disabled_at)
+                    VALUES ('disabled', 'Device', repeat('b', 64), CURRENT_TIMESTAMP)
+                    """);
+                statement.executeUpdate("""
+                    INSERT INTO cm_body_measurements (id, device_sn, info_id, deleted_at)
+                    VALUES ('00000000-0000-4000-8000-000000000042', 'active', 'old-tombstone', CURRENT_TIMESTAMP)
+                    """);
+                prepareLegacy(schema, "42");
+                try (var devices = statement.executeQuery("""
+                    SELECT report_signing_key_id, encode(report_signing_key, 'hex'), report_signing_revoked_at
+                    FROM cm_devices ORDER BY serial_no
+                    """)) {
+                    assertThat(devices.next()).isTrue();
+                    assertThat(devices.getString(1)).isEqualTo("factory");
+                    assertThat(devices.getString(2)).isEqualTo("abcd");
+                    assertThat(devices.getObject(3)).isNull();
+                    assertThat(devices.next()).isTrue();
+                    assertThat(devices.getObject(3)).isNotNull();
+                    assertThat(devices.next()).isFalse();
+                }
+                try (var rows = statement.executeQuery("""
+                    SELECT deleted_at, measurement_local_date FROM cm_body_measurements WHERE info_id = 'old-tombstone'
+                    """)) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getObject(1)).isNotNull();
+                    assertThat(rows.getObject(2)).isNull();
+                }
+            }
+        } finally {
+            dropFixture(schema);
+        }
+    }
+
+    @Test
     void addsEquipmentCatalogToAnExistingV20Database() throws Exception {
         String schema = testSchema();
         try {

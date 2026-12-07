@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -64,31 +65,40 @@ public class CmReportImportController {
         content = @Content(schema = @Schema(implementation = ErrorBody.class)))
     @ApiResponse(responseCode = "422", description = "REPORT_DATA_INCOMPLETE",
         content = @Content(schema = @Schema(implementation = ErrorBody.class)))
-    public ResponseEntity<CmReportImports.Result> archive(@CurrentUser UUID userId, @RequestBody byte[] body) {
+    public ResponseEntity<CmReportImports.Result> archive(@CurrentUser UUID userId, @RequestBody byte[] body,
+        HttpServletResponse response) {
         var json = measurements.parse(body);
         if (json.size() != 3 || !json.hasNonNull("qrPayload") || !json.hasNonNull("saveMode")
             || !json.hasNonNull("requestId")) throw new Failure(Code.INVALID_REPORT_PAYLOAD);
         UUID requestId;
-        SaveMode mode;
         try {
             String id = CmBodyData.text(json, "requestId");
             requestId = UUID.fromString(id);
             if (!requestId.toString().equalsIgnoreCase(id)) throw new IllegalArgumentException();
-            mode = SaveMode.valueOf(CmBodyData.text(json, "saveMode"));
         } catch (IllegalArgumentException e) {
             throw new Failure(Code.INVALID_REPORT_PAYLOAD);
         }
+        response.setHeader("X-Request-Id", requestId.toString());
+        CmSignedReport report = null;
         try {
-            var result = imports.archive(userId, CmBodyData.text(json, "qrPayload"), mode);
-            log.info("CM import requestId={} reportId={} status=200", requestId, result.reportId());
+            var mode = SaveMode.valueOf(CmBodyData.text(json, "saveMode"));
+            report = CmSignedReport.read(CmBodyData.text(json, "qrPayload"), measurements);
+            var result = imports.archive(userId, report, mode);
+            logOutcome(requestId, report, result.reportId(), 200, "OK", null);
             return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(result);
         } catch (Failure e) {
-            log.info("CM import requestId={} code={}", requestId, e.code);
+            logOutcome(requestId, report, e.reportId, e.code.status, e.code.name(), e.reason);
             throw e;
-        } catch (BizException e) {
-            log.info("CM import requestId={} code={}", requestId, Code.INVALID_REPORT_PAYLOAD);
-            throw e;
+        } catch (IllegalArgumentException | BizException e) {
+            logOutcome(requestId, report, null, 400, Code.INVALID_REPORT_PAYLOAD.name(), null);
+            throw new Failure(Code.INVALID_REPORT_PAYLOAD);
         }
+    }
+
+    private static void logOutcome(UUID requestId, CmSignedReport report, UUID reportId, int status, String code, String reason) {
+        log.info("CM import requestId={} status={} code={} reason={} deviceSn={} keyId={} infoId={} reportId={}",
+            requestId, status, code, reason, report == null ? null : report.deviceSn(), report == null ? null : report.keyId(),
+            report == null ? null : report.infoId(), reportId);
     }
 
     @ExceptionHandler(Failure.class)

@@ -1,0 +1,132 @@
+{
+  "origin": "https://cm-qa.example.test:8443",
+  "register": {
+    "proofInput": "FB-CM-KEY:v1.aHR0cHM6Ly9jbS1xYS5leGFtcGxlLnRlc3Q6ODQ0Mw.Q00tUUEtVjEtVkVDVE9S.94a8e801e8138075037c7c897e39ff5d",
+    "request": {
+      "accountId": "CM-QA-V1-VECTOR",
+      "reportSigning": {
+        "qrVersion": 1,
+        "keyId": "94a8e801e8138075037c7c897e39ff5d",
+        "publicKey": "MCowBQYDK2VwAyEAqhTT3cIazb5E6hI2tPmkErLQuNQkCrXBrpjvk_bAvvc",
+        "proof": "95Kf6Cp2DimINn7Z1s9TAPTyW4CmIAy7VHFdTa6soQg7W65HCcmKlEoImL1IoDimxIAh3O5Mdy5JPumrkGCMBg"
+      }
+    },
+    "response": {
+      "code": 200,
+      "msg": "success",
+      "data": {
+        "accountId": "CM-QA-V1-VECTOR",
+        "userName": "main",
+        "userType": 0,
+        "userMode": 2,
+        "reportSigning": {
+          "state": "ACTIVE",
+          "qrVersion": 1,
+          "keyId": "94a8e801e8138075037c7c897e39ff5d"
+        }
+      }
+    }
+  },
+  "import": {
+    "asOf": "2025-06-14T16:32:00Z",
+    "currentProfile": {
+      "gender": "male",
+      "birthDate": "1995-06-15",
+      "heightCm": 174.5
+    },
+    "body": {
+      "kind": "CM_REPORT",
+      "version": 1,
+      "deviceSn": "CM-QA-V1-VECTOR",
+      "infoId": "synthetic-20250615-01",
+      "keyId": "94a8e801e8138075037c7c897e39ff5d",
+      "sourceRole": "GUEST",
+      "resultType": "composition",
+      "measuredAt": 1749918600000,
+      "measurementLocalDate": "2025-06-15",
+      "issuedAt": 1749918660000,
+      "expiresAt": 1750523460000,
+      "sex": 1,
+      "ageAtMeasurement": 30,
+      "heightCm": 174,
+      "weightKg": 68.4,
+      "metrics": {
+        "bmi": 22.6,
+        "fat": 18.2,
+        "bodyFatKg": 12.45,
+        "muscleKg": 52.3,
+        "skeletalMuscleKg": 30.5,
+        "musclePercentage": 76.5,
+        "waterKg": 40.4,
+        "waterPercentage": 59.1,
+        "waterICWKg": 24.7,
+        "waterECWKg": 15.7,
+        "proteinKg": 12.1,
+        "proteinPercentage": 17.7,
+        "mineralKg": 3.3,
+        "boneKg": 2.8,
+        "loseFatWeightKg": 55.95,
+        "vfPercentage": 3.2,
+        "visceralFat": 6,
+        "bmr": 1590,
+        "bodyScore": 80,
+        "bodyAge": 29,
+        "heartRate": 62,
+        "bodyFatKgLeftArm": 0.8,
+        "bodyFatRateLeftArm": 99.9,
+        "muscleKgLeftArm": 2.9,
+        "muscleRateLeftArm": 103.2,
+        "bodyFatKgRightArm": 0.8,
+        "bodyFatRateRightArm": 99.9,
+        "muscleKgRightArm": 2.9,
+        "muscleRateRightArm": 103.2,
+        "bodyFatKgLeftLeg": 0.8,
+        "bodyFatRateLeftLeg": 99.9,
+        "muscleKgLeftLeg": 2.9,
+        "muscleRateLeftLeg": 103.2,
+        "bodyFatKgRightLeg": 0.8,
+        "bodyFatRateRightLeg": 99.9,
+        "muscleKgRightLeg": 2.9,
+        "muscleRateRightLeg": 103.2,
+        "bodyFatKgTrunk": 0.8,
+        "bodyFatRateTrunk": 99.9,
+        "muscleKgTrunk": 2.9,
+        "muscleRateTrunk": 103.2
+      }
+    },
+    "signedInput": "FB-CM-REPORT:v1.eyJraW5kIjoiQ01fUkVQT1JUIiwidmVyc2lvbiI6MSwiZGV2aWNlU24iOiJDTS1RQS1WMS1WRUNUT1IiLCJpbmZvSWQiOiJzeW50aGV0aWMtMjAyNTA2MTUtMDEiLCJrZXlJZCI6Ijk0YThlODAxZTgxMzgwNzUwMzdjN2M4OTdlMzlmZjVkIiwic291cmNlUm9sZSI6IkdVRVNUIiwicmVzdWx0VHlwZSI6ImNvbXBvc2l0aW9uIiwibWVhc3VyZWRBdCI6MTc0OTkxODYwMDAwMCwibWVhc3VyZW1lbnRMb2NhbERhdGUiOiIyMDI1LTA2LTE1IiwiaXNzdWVkQXQiOjE3NDk5MTg2NjAwMDAsImV4cGlyZXNBdCI6MTc1MDUyMzQ2MDAwMCwic2V4IjoxLCJhZ2VBdE1lYXN1cmVtZW50IjozMCwiaGVpZ2h0Q20iOjE3NCwid2VpZ2h0S2ciOjY4LjQsIm1ldHJpY3MiOnsiYm1pIjoyMi42LCJmYXQiOjE4LjIsImJvZHlGYXRLZyI6MTIuNDUsIm11c2NsZUtnIjo1Mi4zLCJza2VsZXRhbE11c2NsZUtnIjozMC41LCJtdXNjbGVQZXJjZW50YWdlIjo3Ni41LCJ3YXRlcktnIjo0MC40LCJ3YXRlclBlcmNlbnRhZ2UiOjU5LjEsIndhdGVySUNXS2ciOjI0LjcsIndhdGVyRUNXS2ciOjE1LjcsInByb3RlaW5LZyI6MTIuMSwicHJvdGVpblBlcmNlbnRhZ2UiOjE3LjcsIm1pbmVyYWxLZyI6My4zLCJib25lS2ciOjIuOCwibG9zZUZhdFdlaWdodEtnIjo1NS45NSwidmZQZXJjZW50YWdlIjozLjIsInZpc2NlcmFsRmF0Ijo2LCJibXIiOjE1OTAsImJvZHlTY29yZSI6ODAsImJvZHlBZ2UiOjI5LCJoZWFydFJhdGUiOjYyLCJib2R5RmF0S2dMZWZ0QXJtIjowLjgsImJvZHlGYXRSYXRlTGVmdEFybSI6OTkuOSwibXVzY2xlS2dMZWZ0QXJtIjoyLjksIm11c2NsZVJhdGVMZWZ0QXJtIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRBcm0iOjAuOCwiYm9keUZhdFJhdGVSaWdodEFybSI6OTkuOSwibXVzY2xlS2dSaWdodEFybSI6Mi45LCJtdXNjbGVSYXRlUmlnaHRBcm0iOjEwMy4yLCJib2R5RmF0S2dMZWZ0TGVnIjowLjgsImJvZHlGYXRSYXRlTGVmdExlZyI6OTkuOSwibXVzY2xlS2dMZWZ0TGVnIjoyLjksIm11c2NsZVJhdGVMZWZ0TGVnIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRMZWciOjAuOCwiYm9keUZhdFJhdGVSaWdodExlZyI6OTkuOSwibXVzY2xlS2dSaWdodExlZyI6Mi45LCJtdXNjbGVSYXRlUmlnaHRMZWciOjEwMy4yLCJib2R5RmF0S2dUcnVuayI6MC44LCJib2R5RmF0UmF0ZVRydW5rIjo5OS45LCJtdXNjbGVLZ1RydW5rIjoyLjksIm11c2NsZVJhdGVUcnVuayI6MTAzLjJ9fQ",
+    "signature": "uLxUsYF7-ZSCb5GSAFP4wWu-RkfQukTu3AKBABXzAEGa1Ll_lEJXViZ0eYg-XoBZTZyLaK5ctfWvQMLlzXoWDg",
+    "request": {
+      "qrPayload": "FB-CM-REPORT:v1.eyJraW5kIjoiQ01fUkVQT1JUIiwidmVyc2lvbiI6MSwiZGV2aWNlU24iOiJDTS1RQS1WMS1WRUNUT1IiLCJpbmZvSWQiOiJzeW50aGV0aWMtMjAyNTA2MTUtMDEiLCJrZXlJZCI6Ijk0YThlODAxZTgxMzgwNzUwMzdjN2M4OTdlMzlmZjVkIiwic291cmNlUm9sZSI6IkdVRVNUIiwicmVzdWx0VHlwZSI6ImNvbXBvc2l0aW9uIiwibWVhc3VyZWRBdCI6MTc0OTkxODYwMDAwMCwibWVhc3VyZW1lbnRMb2NhbERhdGUiOiIyMDI1LTA2LTE1IiwiaXNzdWVkQXQiOjE3NDk5MTg2NjAwMDAsImV4cGlyZXNBdCI6MTc1MDUyMzQ2MDAwMCwic2V4IjoxLCJhZ2VBdE1lYXN1cmVtZW50IjozMCwiaGVpZ2h0Q20iOjE3NCwid2VpZ2h0S2ciOjY4LjQsIm1ldHJpY3MiOnsiYm1pIjoyMi42LCJmYXQiOjE4LjIsImJvZHlGYXRLZyI6MTIuNDUsIm11c2NsZUtnIjo1Mi4zLCJza2VsZXRhbE11c2NsZUtnIjozMC41LCJtdXNjbGVQZXJjZW50YWdlIjo3Ni41LCJ3YXRlcktnIjo0MC40LCJ3YXRlclBlcmNlbnRhZ2UiOjU5LjEsIndhdGVySUNXS2ciOjI0LjcsIndhdGVyRUNXS2ciOjE1LjcsInByb3RlaW5LZyI6MTIuMSwicHJvdGVpblBlcmNlbnRhZ2UiOjE3LjcsIm1pbmVyYWxLZyI6My4zLCJib25lS2ciOjIuOCwibG9zZUZhdFdlaWdodEtnIjo1NS45NSwidmZQZXJjZW50YWdlIjozLjIsInZpc2NlcmFsRmF0Ijo2LCJibXIiOjE1OTAsImJvZHlTY29yZSI6ODAsImJvZHlBZ2UiOjI5LCJoZWFydFJhdGUiOjYyLCJib2R5RmF0S2dMZWZ0QXJtIjowLjgsImJvZHlGYXRSYXRlTGVmdEFybSI6OTkuOSwibXVzY2xlS2dMZWZ0QXJtIjoyLjksIm11c2NsZVJhdGVMZWZ0QXJtIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRBcm0iOjAuOCwiYm9keUZhdFJhdGVSaWdodEFybSI6OTkuOSwibXVzY2xlS2dSaWdodEFybSI6Mi45LCJtdXNjbGVSYXRlUmlnaHRBcm0iOjEwMy4yLCJib2R5RmF0S2dMZWZ0TGVnIjowLjgsImJvZHlGYXRSYXRlTGVmdExlZyI6OTkuOSwibXVzY2xlS2dMZWZ0TGVnIjoyLjksIm11c2NsZVJhdGVMZWZ0TGVnIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRMZWciOjAuOCwiYm9keUZhdFJhdGVSaWdodExlZyI6OTkuOSwibXVzY2xlS2dSaWdodExlZyI6Mi45LCJtdXNjbGVSYXRlUmlnaHRMZWciOjEwMy4yLCJib2R5RmF0S2dUcnVuayI6MC44LCJib2R5RmF0UmF0ZVRydW5rIjo5OS45LCJtdXNjbGVLZ1RydW5rIjoyLjksIm11c2NsZVJhdGVUcnVuayI6MTAzLjJ9fQ.uLxUsYF7-ZSCb5GSAFP4wWu-RkfQukTu3AKBABXzAEGa1Ll_lEJXViZ0eYg-XoBZTZyLaK5ctfWvQMLlzXoWDg",
+      "saveMode": "SAVE_FULL",
+      "requestId": "00000000-0000-4000-8000-000000000036"
+    },
+    "response": {
+      "reportId": "00000000-0000-4000-8000-000000000035",
+      "resultType": "composition",
+      "alreadyImported": false
+    }
+  },
+  "upload": {
+    "response": {
+      "code": 200,
+      "msg": "success",
+      "data": {
+        "reportId": "00000000-0000-4000-8000-000000000035"
+      }
+    }
+  },
+  "view": {
+    "type": "fitbest.cm-report-view",
+    "version": 1,
+    "audience": "https://cm-qa.example.test:8443",
+    "reportId": "00000000-0000-4000-8000-000000000035"
+  },
+  "rejected": {
+    "wrongOrigin": "https://cm-qa.example.test",
+    "wrongDevice": "CM-QA-V1-VECTOR-OTHER",
+    "unknownVersion": "FB-CM-REPORT:v2.eyJraW5kIjoiQ01fUkVQT1JUIiwidmVyc2lvbiI6MSwiZGV2aWNlU24iOiJDTS1RQS1WMS1WRUNUT1IiLCJpbmZvSWQiOiJzeW50aGV0aWMtMjAyNTA2MTUtMDEiLCJrZXlJZCI6Ijk0YThlODAxZTgxMzgwNzUwMzdjN2M4OTdlMzlmZjVkIiwic291cmNlUm9sZSI6IkdVRVNUIiwicmVzdWx0VHlwZSI6ImNvbXBvc2l0aW9uIiwibWVhc3VyZWRBdCI6MTc0OTkxODYwMDAwMCwibWVhc3VyZW1lbnRMb2NhbERhdGUiOiIyMDI1LTA2LTE1IiwiaXNzdWVkQXQiOjE3NDk5MTg2NjAwMDAsImV4cGlyZXNBdCI6MTc1MDUyMzQ2MDAwMCwic2V4IjoxLCJhZ2VBdE1lYXN1cmVtZW50IjozMCwiaGVpZ2h0Q20iOjE3NCwid2VpZ2h0S2ciOjY4LjQsIm1ldHJpY3MiOnsiYm1pIjoyMi42LCJmYXQiOjE4LjIsImJvZHlGYXRLZyI6MTIuNDUsIm11c2NsZUtnIjo1Mi4zLCJza2VsZXRhbE11c2NsZUtnIjozMC41LCJtdXNjbGVQZXJjZW50YWdlIjo3Ni41LCJ3YXRlcktnIjo0MC40LCJ3YXRlclBlcmNlbnRhZ2UiOjU5LjEsIndhdGVySUNXS2ciOjI0LjcsIndhdGVyRUNXS2ciOjE1LjcsInByb3RlaW5LZyI6MTIuMSwicHJvdGVpblBlcmNlbnRhZ2UiOjE3LjcsIm1pbmVyYWxLZyI6My4zLCJib25lS2ciOjIuOCwibG9zZUZhdFdlaWdodEtnIjo1NS45NSwidmZQZXJjZW50YWdlIjozLjIsInZpc2NlcmFsRmF0Ijo2LCJibXIiOjE1OTAsImJvZHlTY29yZSI6ODAsImJvZHlBZ2UiOjI5LCJoZWFydFJhdGUiOjYyLCJib2R5RmF0S2dMZWZ0QXJtIjowLjgsImJvZHlGYXRSYXRlTGVmdEFybSI6OTkuOSwibXVzY2xlS2dMZWZ0QXJtIjoyLjksIm11c2NsZVJhdGVMZWZ0QXJtIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRBcm0iOjAuOCwiYm9keUZhdFJhdGVSaWdodEFybSI6OTkuOSwibXVzY2xlS2dSaWdodEFybSI6Mi45LCJtdXNjbGVSYXRlUmlnaHRBcm0iOjEwMy4yLCJib2R5RmF0S2dMZWZ0TGVnIjowLjgsImJvZHlGYXRSYXRlTGVmdExlZyI6OTkuOSwibXVzY2xlS2dMZWZ0TGVnIjoyLjksIm11c2NsZVJhdGVMZWZ0TGVnIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRMZWciOjAuOCwiYm9keUZhdFJhdGVSaWdodExlZyI6OTkuOSwibXVzY2xlS2dSaWdodExlZyI6Mi45LCJtdXNjbGVSYXRlUmlnaHRMZWciOjEwMy4yLCJib2R5RmF0S2dUcnVuayI6MC44LCJib2R5RmF0UmF0ZVRydW5rIjo5OS45LCJtdXNjbGVLZ1RydW5rIjoyLjksIm11c2NsZVJhdGVUcnVuayI6MTAzLjJ9fQ.uLxUsYF7-ZSCb5GSAFP4wWu-RkfQukTu3AKBABXzAEGa1Ll_lEJXViZ0eYg-XoBZTZyLaK5ctfWvQMLlzXoWDg",
+    "malformedLegacyPreview": "FB-CM-REPORT:v1.p256.eJw.AA",
+    "alteredWeight": "FB-CM-REPORT:v1.eyJraW5kIjoiQ01fUkVQT1JUIiwidmVyc2lvbiI6MSwiZGV2aWNlU24iOiJDTS1RQS1WMS1WRUNUT1IiLCJpbmZvSWQiOiJzeW50aGV0aWMtMjAyNTA2MTUtMDEiLCJrZXlJZCI6Ijk0YThlODAxZTgxMzgwNzUwMzdjN2M4OTdlMzlmZjVkIiwic291cmNlUm9sZSI6IkdVRVNUIiwicmVzdWx0VHlwZSI6ImNvbXBvc2l0aW9uIiwibWVhc3VyZWRBdCI6MTc0OTkxODYwMDAwMCwibWVhc3VyZW1lbnRMb2NhbERhdGUiOiIyMDI1LTA2LTE1IiwiaXNzdWVkQXQiOjE3NDk5MTg2NjAwMDAsImV4cGlyZXNBdCI6MTc1MDUyMzQ2MDAwMCwic2V4IjoxLCJhZ2VBdE1lYXN1cmVtZW50IjozMCwiaGVpZ2h0Q20iOjE3NCwid2VpZ2h0S2ciOjY5LjQsIm1ldHJpY3MiOnsiYm1pIjoyMi42LCJmYXQiOjE4LjIsImJvZHlGYXRLZyI6MTIuNDUsIm11c2NsZUtnIjo1Mi4zLCJza2VsZXRhbE11c2NsZUtnIjozMC41LCJtdXNjbGVQZXJjZW50YWdlIjo3Ni41LCJ3YXRlcktnIjo0MC40LCJ3YXRlclBlcmNlbnRhZ2UiOjU5LjEsIndhdGVySUNXS2ciOjI0LjcsIndhdGVyRUNXS2ciOjE1LjcsInByb3RlaW5LZyI6MTIuMSwicHJvdGVpblBlcmNlbnRhZ2UiOjE3LjcsIm1pbmVyYWxLZyI6My4zLCJib25lS2ciOjIuOCwibG9zZUZhdFdlaWdodEtnIjo1NS45NSwidmZQZXJjZW50YWdlIjozLjIsInZpc2NlcmFsRmF0Ijo2LCJibXIiOjE1OTAsImJvZHlTY29yZSI6ODAsImJvZHlBZ2UiOjI5LCJoZWFydFJhdGUiOjYyLCJib2R5RmF0S2dMZWZ0QXJtIjowLjgsImJvZHlGYXRSYXRlTGVmdEFybSI6OTkuOSwibXVzY2xlS2dMZWZ0QXJtIjoyLjksIm11c2NsZVJhdGVMZWZ0QXJtIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRBcm0iOjAuOCwiYm9keUZhdFJhdGVSaWdodEFybSI6OTkuOSwibXVzY2xlS2dSaWdodEFybSI6Mi45LCJtdXNjbGVSYXRlUmlnaHRBcm0iOjEwMy4yLCJib2R5RmF0S2dMZWZ0TGVnIjowLjgsImJvZHlGYXRSYXRlTGVmdExlZyI6OTkuOSwibXVzY2xlS2dMZWZ0TGVnIjoyLjksIm11c2NsZVJhdGVMZWZ0TGVnIjoxMDMuMiwiYm9keUZhdEtnUmlnaHRMZWciOjAuOCwiYm9keUZhdFJhdGVSaWdodExlZyI6OTkuOSwibXVzY2xlS2dSaWdodExlZyI6Mi45LCJtdXNjbGVSYXRlUmlnaHRMZWciOjEwMy4yLCJib2R5RmF0S2dUcnVuayI6MC44LCJib2R5RmF0UmF0ZVRydW5rIjo5OS45LCJtdXNjbGVLZ1RydW5rIjoyLjksIm11c2NsZVJhdGVUcnVuayI6MTAzLjJ9fQ.uLxUsYF7-ZSCb5GSAFP4wWu-RkfQukTu3AKBABXzAEGa1Ll_lEJXViZ0eYg-XoBZTZyLaK5ctfWvQMLlzXoWDg"
+  }
+}

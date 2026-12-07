@@ -1,14 +1,17 @@
 package com.ifitbest.server.module.cm;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.ifitbest.server.common.error.BizException;
+import com.ifitbest.server.config.FitbestProperties;
+import com.ifitbest.server.module.cm.CmReportSigning.State;
 import com.ifitbest.server.common.util.Times;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,12 +22,18 @@ public class CmDevices {
     private final JdbcTemplate db;
     private final SecureRandom random = new SecureRandom();
 
-    public CmDevices(JdbcTemplate db) {
+    private final String reportOrigin;
+
+    public CmDevices(JdbcTemplate db, FitbestProperties properties) {
         this.db = db;
+        reportOrigin = CmReportSigning.httpsOrigin(properties.getPublicBaseUrl());
     }
 
     public record Device(String serialNo, String name, String keyHash, boolean registered, boolean disabled) {}
     record Provisioned(String deviceSn, String deviceKey) {}
+    private record SigningKey(String keyId, byte[] der, boolean revoked, boolean registered, boolean disabled) {}
+    enum ReportKeyRejection { DEVICE_NOT_FOUND, DEVICE_NOT_REGISTERED, DEVICE_DISABLED, KEY_NOT_ENROLLED, KEY_REVOKED, KEY_ID_MISMATCH }
+    record ReportKey(PublicKey key, ReportKeyRejection rejection) {}
 
     @Transactional
     public Device forScanStart(String serialNo, String key) {
@@ -52,6 +61,29 @@ public class CmDevices {
     }
 
     @Transactional
+    public CmReportSigning.Receipt register(String serialNo, String key, JsonNode reportSigning) {
+        require(serialNo, key, false, false);
+        db.update("""
+            UPDATE cm_devices SET registered_at = CURRENT_TIMESTAMP
+            WHERE serial_no = ? AND registered_at IS NULL
+            """, serialNo);
+        if (reportSigning == null) return null;
+
+        var enrollment = CmReportSigning.read(reportSigning, reportOrigin, serialNo);
+        if (enrollment.rejection() != null) return enrollment.receipt(enrollment.rejection());
+        var current = lockSigningKey(serialNo);
+        if (current.revoked()) return enrollment.receipt(State.REVOKED);
+        byte[] der = enrollment.key().getEncoded();
+        if (current.der() != null) {
+            return enrollment.receipt(Arrays.equals(current.der(), der) ? State.ACTIVE : State.KEY_CONFLICT);
+        }
+        if (!canAssignKey(serialNo, der)) return enrollment.receipt(State.KEY_CONFLICT);
+        db.update("UPDATE cm_devices SET report_signing_key_id = ?, report_signing_key = ? WHERE serial_no = ?",
+            enrollment.keyId(), der, serialNo);
+        return enrollment.receipt(State.ACTIVE);
+    }
+
+    @Transactional
     public Provisioned provision(String serialNo, String name) {
         validateId(serialNo, 100, "设备 SN");
         if (name == null || name.isBlank() || name.length() > 100 || name.chars().anyMatch(Character::isISOControl)) {
@@ -74,6 +106,7 @@ public class CmDevices {
         validateId(serialNo, 100, "设备 SN");
         if (db.update("""
             UPDATE cm_devices SET disabled_at = COALESCE(disabled_at, CURRENT_TIMESTAMP),
+                report_signing_revoked_at = COALESCE(report_signing_revoked_at, CURRENT_TIMESTAMP),
                 report_signing_key_id = NULL, report_signing_key = NULL
             WHERE serial_no = ?
             """, serialNo) == 0) throw BizException.notFound("设备未登记");
@@ -85,30 +118,56 @@ public class CmDevices {
         validateId(serialNo, 100, "设备 SN");
         CmSignedReport.validateKeyId(keyId);
         PublicKey publicKey = CmSignedReport.readPublicKey(CmSignedReport.decodeBase64(encodedKey, 100));
-        try {
-            if (db.update("""
-                UPDATE cm_devices SET report_signing_key_id = ?, report_signing_key = ?
-                WHERE serial_no = ? AND disabled_at IS NULL
-                """, keyId, publicKey.getEncoded(), serialNo) == 0) throw BizException.notFound("设备未登记或已停用");
-        } catch (DuplicateKeyException e) {
-            throw BizException.conflict("公钥已配置给另一台设备");
-        }
+        var current = lockSigningKey(serialNo);
+        if (current == null || current.disabled()) throw BizException.notFound("设备未登记或已停用");
+        byte[] der = publicKey.getEncoded();
+        if (!canAssignKey(serialNo, der)) throw BizException.conflict("公钥已配置给另一台设备");
+        db.update("""
+            UPDATE cm_devices SET report_signing_key_id = ?, report_signing_key = ?, report_signing_revoked_at = NULL
+            WHERE serial_no = ?
+            """, keyId, der, serialNo);
     }
 
     @Transactional
     public void revokeReportKey(String serialNo) {
         validateId(serialNo, 100, "设备 SN");
         if (db.update("""
-            UPDATE cm_devices SET report_signing_key_id = NULL, report_signing_key = NULL WHERE serial_no = ?
+            UPDATE cm_devices SET report_signing_key_id = NULL, report_signing_key = NULL,
+                report_signing_revoked_at = COALESCE(report_signing_revoked_at, CURRENT_TIMESTAMP)
+            WHERE serial_no = ?
             """, serialNo) == 0) throw BizException.notFound("设备未登记");
     }
 
-    PublicKey lockReportKey(String serialNo, String keyId) {
+    ReportKey lockReportKey(String serialNo, String keyId) {
+        var current = lockSigningKey(serialNo);
+        if (current == null) return new ReportKey(null, ReportKeyRejection.DEVICE_NOT_FOUND);
+        if (current.disabled()) return new ReportKey(null, ReportKeyRejection.DEVICE_DISABLED);
+        if (!current.registered()) return new ReportKey(null, ReportKeyRejection.DEVICE_NOT_REGISTERED);
+        if (current.revoked()) return new ReportKey(null, ReportKeyRejection.KEY_REVOKED);
+        if (current.der() == null) return new ReportKey(null, ReportKeyRejection.KEY_NOT_ENROLLED);
+        // Existing admin-configured aliases and the canonical ID for that same key are both valid.
+        if (!keyId.equals(current.keyId()) && !keyId.equals(CmReportSigning.keyId(current.der()))) {
+            return new ReportKey(null, ReportKeyRejection.KEY_ID_MISMATCH);
+        }
+        return new ReportKey(CmSignedReport.readPublicKey(current.der()), null);
+    }
+
+    private SigningKey lockSigningKey(String serialNo) {
         return db.query("""
-            SELECT report_signing_key FROM cm_devices
-            WHERE serial_no = ? AND report_signing_key_id = ? AND registered_at IS NOT NULL AND disabled_at IS NULL
-            FOR UPDATE
-            """, (row, i) -> CmSignedReport.readPublicKey(row.getBytes(1)), serialNo, keyId).stream().findFirst().orElse(null);
+            SELECT report_signing_key_id, report_signing_key, report_signing_revoked_at IS NOT NULL,
+                registered_at IS NOT NULL, disabled_at IS NOT NULL
+            FROM cm_devices WHERE serial_no = ? FOR UPDATE
+            """, (row, i) -> new SigningKey(row.getString(1), row.getBytes(2), row.getBoolean(3),
+                row.getBoolean(4), row.getBoolean(5)), serialNo).stream().findFirst().orElse(null);
+    }
+
+    private boolean canAssignKey(String serialNo, byte[] der) {
+        // Keep a concurrent registration conflict from aborting the ordinary registration transaction.
+        db.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", row -> {},
+            "fitbest.cm.report-signing:" + CmReportSigning.keyId(der));
+        return !Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM cm_devices WHERE report_signing_key = ? AND serial_no <> ?)
+            """, Boolean.class, der, serialNo));
     }
 
     private void revokeSessions(String serialNo) {

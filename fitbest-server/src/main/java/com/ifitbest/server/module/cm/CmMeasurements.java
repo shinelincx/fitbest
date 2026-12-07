@@ -37,11 +37,11 @@ public class CmMeasurements {
 
     private static final String SELECT = """
         SELECT r.id, r.user_id, r.device_sn, r.info_id, r.measured_at, r.received_at, r.deleted_at,
-            r.result_type, r.weight_kg, r.fat_percentage, r.bmi, r.heart_rate, r.source
+            r.result_type, r.weight_kg, r.fat_percentage, r.bmi, r.heart_rate, r.source, r.measurement_local_date
         """;
     private static final String FROM = " FROM cm_body_measurements r ";
     private static final RowMapper<Summary> SUMMARY = (row, i) -> new Summary(
-        row.getObject("id", UUID.class), readTime(row, "measured_at"),
+        row.getObject("id", UUID.class), readTime(row, "measured_at"), row.getObject("measurement_local_date", LocalDate.class),
         readTime(row, "received_at"), row.getString("result_type"),
         row.getBigDecimal("weight_kg"), row.getBigDecimal("fat_percentage"), row.getBigDecimal("bmi"),
         row.getObject("heart_rate", Integer.class));
@@ -51,7 +51,7 @@ public class CmMeasurements {
 
     public record Binding(UUID fitbestUserId, UUID cmUid, String nickname, Integer sex, String birthDate,
                           BigDecimal heightCm, String avatarUrl, List<String> missingFields, List<String> fillableFields) {}
-    public record Summary(UUID id, String measuredAt, String receivedAt, String resultType,
+    public record Summary(UUID id, String measuredAt, LocalDate measurementLocalDate, String receivedAt, String resultType,
                           BigDecimal weightKg, BigDecimal fatPercentage, BigDecimal bmi, Integer heartRate) {}
     public record AdminRow(Summary summary, UUID userId, String deviceSn, String infoId, String deletedAt, Source source) {}
     public record Report(Summary summary, Integer sex, Integer age, BigDecimal heightCm,
@@ -153,14 +153,6 @@ public class CmMeasurements {
     }
 
     @Transactional
-    public void register(String serialNo, String key) {
-        devices.require(serialNo, key, false, false);
-        db.update("""
-            UPDATE cm_devices SET registered_at = COALESCE(registered_at, CURRENT_TIMESTAMP) WHERE serial_no = ?
-            """, serialNo);
-    }
-
-    @Transactional
     public void upsertMember(String serialNo, String key, ObjectNode data) {
         devices.require(serialNo, key, true, false);
         UUID uid = CmBodyData.uid(CmBodyData.text(data, "uid"));
@@ -190,38 +182,43 @@ public class CmMeasurements {
             serialNo, CmBodyData.uid(cmUid)) == 0) throw BizException.notFound("设备成员不存在");
     }
 
+    private record Upload(UUID reportId, boolean deleted, boolean matches) {}
+
     @Transactional
-    public void save(String serialNo, String key, ObjectNode data) {
+    public UUID save(String serialNo, String key, ObjectNode data) {
         devices.require(serialNo, key, true, false);
         var measured = CmBodyData.read(data);
         String payload = measured.data().toString();
         var existing = db.query("""
-            SELECT deleted_at IS NOT NULL, source = 'DEVICE_UPLOAD' AND device_data = ?::jsonb
+            SELECT id, deleted_at IS NOT NULL, source = 'DEVICE_UPLOAD' AND cm_uid = ? AND device_data = ?::jsonb
             FROM cm_body_measurements WHERE device_sn = ? AND info_id = ?
-            """, (row, i) -> row.getBoolean(1) || row.getBoolean(2), payload, serialNo, measured.infoId());
-        if (!existing.isEmpty()) {
-            if (!existing.get(0)) throw BizException.conflict("infoId 已用于不同测量数据");
-            return;
+            """, (row, i) -> new Upload(row.getObject(1, UUID.class), row.getBoolean(2), row.getBoolean(3)),
+            measured.uid(), payload, serialNo, measured.infoId()).stream().findFirst().orElse(null);
+        if (existing != null) {
+            if (existing.deleted()) throw new BizException(410, "体测记录已删除");
+            if (!existing.matches()) throw BizException.conflict("infoId 已用于不同测量数据");
+            return existing.reportId();
         }
         User user = db.query("""
             SELECT user_id FROM cm_members WHERE device_sn = ? AND cm_uid = ? AND active
             """, (row, i) -> row.getObject(1, UUID.class), serialNo, measured.uid()).stream().findFirst()
             .flatMap(users::findForUpdate).filter(account -> "active".equals(account.getStatus()))
             .orElseThrow(() -> BizException.notFound("设备成员未绑定或已停用"));
-        insert(serialNo, user.getId(), measured, Source.DEVICE_UPLOAD, null);
+        UUID reportId = insert(serialNo, user.getId(), measured, Source.DEVICE_UPLOAD, null, null);
         measured.applyTo(user);
+        return reportId;
     }
 
-    UUID insert(String serialNo, UUID owner, CmBodyData measured, Source source, String fingerprint) {
+    UUID insert(String serialNo, UUID owner, CmBodyData measured, Source source, String fingerprint, LocalDate measurementLocalDate) {
         UUID reportId = UUID.randomUUID();
         db.update("""
             INSERT INTO cm_body_measurements
                 (id, device_sn, info_id, cm_uid, user_id, measured_at, sex, age, height_cm, weight_kg,
-                 fat_percentage, bmi, heart_rate, result_type, device_data, source, source_fingerprint)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+                 fat_percentage, bmi, heart_rate, result_type, device_data, source, source_fingerprint, measurement_local_date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
             """, reportId, serialNo, measured.infoId(), measured.uid(), owner, measured.measuredAt(),
             measured.sex(), measured.age(), measured.height(), measured.weight(), measured.fat(), measured.bmi(),
-            measured.heartRate(), measured.result(), measured.data().toString(), source.name(), fingerprint);
+            measured.heartRate(), measured.result(), measured.data().toString(), source.name(), fingerprint, measurementLocalDate);
         return reportId;
     }
 
@@ -238,7 +235,7 @@ public class CmMeasurements {
             ON CONFLICT (device_sn, info_id) DO UPDATE SET
                 deleted_at = COALESCE(cm_body_measurements.deleted_at, EXCLUDED.deleted_at),
                 sex = NULL, age = NULL, height_cm = NULL, weight_kg = NULL, fat_percentage = NULL,
-                bmi = NULL, heart_rate = NULL, device_data = NULL
+                bmi = NULL, heart_rate = NULL, device_data = NULL, measurement_local_date = NULL
             """, ids.stream().map(id -> new Object[]{UUID.randomUUID(), serialNo, id}).toList());
     }
 

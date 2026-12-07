@@ -1,13 +1,18 @@
 package com.ifitbest.server.module.cm;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ifitbest.server.common.error.BizException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
-import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.CacheControl;
@@ -27,18 +32,33 @@ import org.springframework.web.bind.annotation.RestController;
 public class CmDeviceController {
     private static final Logger log = LoggerFactory.getLogger(CmDeviceController.class);
     private final CmMeasurements cm;
+    private final CmDevices devices;
 
-    public CmDeviceController(CmMeasurements cm) {
+    public CmDeviceController(CmMeasurements cm, CmDevices devices) {
         this.cm = cm;
+        this.devices = devices;
     }
 
     public record Reply(int code, String msg, Object data) {}
+    public record RegisterBody(String accountId, ReportSigningBody reportSigning) {}
+    public record ReportSigningBody(Integer qrVersion, String keyId, String publicKey, String proof) {}
+    public record Registered(String accountId, String userName, int userType, int userMode,
+        @JsonInclude(JsonInclude.Include.NON_NULL) CmReportSigning.Receipt reportSigning) {}
+    public record RegistrationReply(int code, String msg, Registered data) {}
+    public record Uploaded(UUID reportId) {}
+    public record UploadReply(int code, String msg, Uploaded data) {}
 
     @PostMapping("/register")
+    @Operation(summary = "CM 设备注册及可选报告公钥登记",
+        requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
+            content = @Content(schema = @Schema(implementation = RegisterBody.class))))
+    @ApiResponse(responseCode = "200", description = "设备业务回包，报告公钥状态独立返回",
+        content = @Content(schema = @Schema(implementation = RegistrationReply.class)))
     public ResponseEntity<Reply> register(HttpServletRequest request) throws IOException {
-        String serial = account(request, CmBodyData.text(body(request), "accountId"));
-        cm.register(serial, key(request));
-        return reply(200, "success", Map.of("accountId", serial, "userName", "main", "userType", 0, "userMode", 2));
+        ObjectNode body = body(request);
+        String serial = account(request, CmBodyData.text(body, "accountId"));
+        var receipt = devices.register(serial, key(request), body.get("reportSigning"));
+        return reply(200, "success", new Registered(serial, "main", 0, 2, receipt));
     }
 
     @PostMapping("/user/upsert")
@@ -55,10 +75,13 @@ public class CmDeviceController {
     }
 
     @PostMapping("/bodyData")
+    @Operation(summary = "CM 设备上报体测并返回稳定报告 ID")
+    @ApiResponse(responseCode = "200", description = "设备业务回包，首次保存与同内容重试返回相同报告 ID",
+        content = @Content(schema = @Schema(implementation = UploadReply.class)))
     public ResponseEntity<Reply> upload(HttpServletRequest request) throws IOException {
         ObjectNode body = body(request);
-        cm.save(account(request, CmBodyData.text(body, "accountId")), key(request), body);
-        return reply(200, "success", null);
+        var reportId = cm.save(account(request, CmBodyData.text(body, "accountId")), key(request), body);
+        return reply(200, "success", new Uploaded(reportId));
     }
 
     @DeleteMapping("/bodyData/{infoIds}")

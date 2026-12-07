@@ -146,6 +146,10 @@ record CmSignedReport(String deviceSn, String infoId, String keyId, String sourc
     }
 
     boolean verifies(PublicKey key) {
+        return verify(key, signedBytes, signature);
+    }
+
+    static boolean verify(PublicKey key, byte[] signedBytes, byte[] signature) {
         try {
             Signature verifier = Signature.getInstance("Ed25519");
             verifier.initVerify(key);

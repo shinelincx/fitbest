@@ -54,6 +54,7 @@ class CmPostgresTest {
     private static final String USER_REPORTS = "/api/v1/me/body-measurements";
     private static final String IMPORT = USER_REPORTS + "/import";
     private static final String ADMIN_REPORTS = "/api/v1/admin/body-measurements";
+    private static final String REPORT_ORIGIN = "https://cm-qa.example.test:8443";
     private static final long ENCODED_IMPEDANCE = 9_007_199_254_740_993L;
 
     @DynamicPropertySource
@@ -62,6 +63,7 @@ class CmPostgresTest {
         config.add("spring.datasource.username", () -> System.getenv("FITBEST_SYNC_PG_USER"));
         config.add("spring.datasource.password", () -> System.getenv("FITBEST_SYNC_PG_PASSWORD"));
         config.add("spring.data.redis.url", () -> System.getenv("FITBEST_FEEDBACK_REDIS_URL"));
+        config.add("fitbest.public-base-url", () -> "HTTPS://CM-QA.EXAMPLE.TEST:8443/fitbest/");
     }
 
     @Autowired JdbcTemplate db;
@@ -154,9 +156,19 @@ class CmPostgresTest {
         replay.put("flag", 1);
         replay.put("tlogTraceId", "retry");
         var concurrent = CompletableFuture.supplyAsync(() -> cm(HttpMethod.POST, "/cm/bodyData", delayed, serial, key));
-        code(cm(HttpMethod.POST, "/cm/bodyData", replay, serial, key), 200);
-        code(concurrent.get(10, TimeUnit.SECONDS), 200);
+        var retried = cm(HttpMethod.POST, "/cm/bodyData", replay, serial, key);
+        var uploaded = concurrent.get(10, TimeUnit.SECONDS);
+        code(retried, 200);
+        code(uploaded, 200);
+        String reportId = uploaded.getBody().path("data").path("reportId").asText();
+        assertThat(UUID.fromString(reportId)).isNotNull();
+        assertThat(retried.getBody()).isEqualTo(uploaded.getBody());
         replay.put("weightKg", 61.0);
+        var conflictingUpload = cm(HttpMethod.POST, "/cm/bodyData", replay, serial, key);
+        code(conflictingUpload, 409);
+        assertThat(conflictingUpload.getBody().path("data").isNull()).isTrue();
+        replay.put("weightKg", 68.4);
+        replay.put("uid", bobUid);
         code(cm(HttpMethod.POST, "/cm/bodyData", replay, serial, key), 409);
 
         var failed = measurement(serial, aliceUid, "failed", 68.4);
@@ -172,6 +184,8 @@ class CmPostgresTest {
         JsonNode row = rows.path("items").get(1);
         assertThat(row.path("resultType").asText()).isEqualTo("composition");
         assertThat(row.path("heartRate").isNull()).isTrue();
+        assertThat(row.path("id").asText()).isEqualTo(reportId);
+        assertThat(row.path("measurementLocalDate").isNull()).isTrue();
         String path = USER_REPORTS + "/" + row.path("id").asText();
         JsonNode report = ok(get(path, aliceMobile));
         assertThat(report.path("heightCm").asDouble()).isEqualTo(174.5);
@@ -192,8 +206,8 @@ class CmPostgresTest {
         code(cm(HttpMethod.DELETE, "/cm/user/" + aliceUid, null, serial, key), 200);
         assertThat(ok(get(path, aliceMobile)).path("summary").path("id").asText()).isEqualTo(row.path("id").asText());
         code(cm(HttpMethod.DELETE, "/cm/bodyData/delayed,never-uploaded", null, serial, key), 200);
-        code(cm(HttpMethod.POST, "/cm/bodyData", delayed, serial, key), 200);
-        code(cm(HttpMethod.POST, "/cm/bodyData", measurement(serial, bobUid, "never-uploaded", 75.2), serial, key), 200);
+        code(cm(HttpMethod.POST, "/cm/bodyData", delayed, serial, key), 410);
+        code(cm(HttpMethod.POST, "/cm/bodyData", measurement(serial, bobUid, "never-uploaded", 75.2), serial, key), 410);
         assertThat(get(path, aliceMobile).getStatusCode().value()).isEqualTo(404);
         JsonNode deleted = ok(get(adminDetail, platform));
         assertThat(deleted.path("record").path("deletedAt").isTextual()).isTrue();
@@ -464,7 +478,7 @@ class CmPostgresTest {
         assertThat(current.path("fatPercentage").asDouble()).isEqualTo(20);
         assertThat(current.path("muscleKg").asDouble()).isEqualTo(30);
         code(cm(HttpMethod.DELETE, "/cm/bodyData/wednesday", null, serial, key), 200);
-        code(cm(HttpMethod.POST, "/cm/bodyData", wednesday, serial, key), 200);
+        code(cm(HttpMethod.POST, "/cm/bodyData", wednesday, serial, key), 410);
         assertThat(ok(get(url, mobile))).isEqualTo(current);
         assertThat(ok(get(url, jwt.signAccess(bob.toString()))).path("weightKg").isNull()).isTrue();
     }
@@ -660,6 +674,105 @@ class CmPostgresTest {
     }
 
     @Test
+    void enrollsReportKeysIndependentlyOfOrdinaryDeviceLogin() throws Exception {
+        String deviceKey = provision(serial);
+        String otherDeviceKey = provision(secondSerial);
+        var keys = KeyPairGenerator.getInstance("Ed25519");
+        var signingKey = keys.generateKeyPair();
+        var replacement = keys.generateKeyPair();
+        ObjectNode request = enrollment(serial, REPORT_ORIGIN, signingKey);
+        String keyId = request.path("keyId").asText();
+        String mobile = jwt.signAccess(alice.toString());
+
+        var ordinary = cm(HttpMethod.POST, "/cm/register", Map.of("accountId", serial), serial, deviceKey);
+        code(ordinary, 200);
+        assertThat(ordinary.getBody().path("data")).isEqualTo(json.valueToTree(
+            Map.of("accountId", serial, "userName", "main", "userType", 0, "userMode", 2)));
+        signIn(serial, deviceKey, mobile);
+
+        String qr = sign(report(serial, "enrolled").put("keyId", keyId), signingKey);
+        UUID requestId = UUID.randomUUID();
+        var unenrolled = call(HttpMethod.POST, IMPORT, Map.of("qrPayload", qr, "saveMode", "SAVE_WEIGHT_ONLY",
+            "requestId", requestId), mobile, null, null);
+        importError(unenrolled, 403, "REPORT_UNAVAILABLE");
+        assertThat(unenrolled.getHeaders().getFirst("X-Request-Id")).isEqualTo(requestId.toString());
+        assertThat(unenrolled.getBody().toString()).doesNotContain("KEY_NOT_ENROLLED", serial, keyId);
+        assertThat(register(serial, deviceKey, request.deepCopy().put("qrVersion", 2))).isEqualTo(json.valueToTree(
+            Map.of("state", "UNSUPPORTED_QR_VERSION", "qrVersion", 2)));
+        assertThat(register(serial, deviceKey, request.deepCopy().put("qrVersion", 1.0)).path("state").asText())
+            .isEqualTo("UNSUPPORTED_QR_VERSION");
+        assertThat(register(serial, deviceKey, request.deepCopy().put("keyId", keyId.toUpperCase())).path("state").asText())
+            .isEqualTo("INVALID_KEY");
+        assertThat(register(serial, deviceKey, enrollment(serial, "https://other.example.test", signingKey)).path("state").asText())
+            .isEqualTo("INVALID_PROOF");
+        assertThat(register(serial, deviceKey, enrollment(secondSerial, REPORT_ORIGIN, signingKey)).path("state").asText())
+            .isEqualTo("INVALID_PROOF");
+        assertThat(register(serial, deviceKey, request.deepCopy().put("proof", request.path("proof").asText() + "="))
+            .path("state").asText()).isEqualTo("INVALID_PROOF");
+        signIn(serial, deviceKey, mobile);
+
+        // A key that was already provisioned by an administrator can transition without losing its alias.
+        assertThat(configureSigningKey(serial, "factory-qa", signingKey, platform).getStatusCode().value()).isEqualTo(204);
+        JsonNode active = json.valueToTree(Map.of("state", "ACTIVE", "qrVersion", 1, "keyId", keyId));
+        assertThat(register(serial, deviceKey, request)).isEqualTo(active);
+        assertThat(register(serial, deviceKey, request)).isEqualTo(active);
+        assertThat(register(secondSerial, otherDeviceKey, enrollment(secondSerial, REPORT_ORIGIN, signingKey))
+            .path("state").asText()).isEqualTo("KEY_CONFLICT");
+        assertThat(register(serial, deviceKey, enrollment(serial, REPORT_ORIGIN, replacement)).path("state").asText())
+            .isEqualTo("KEY_CONFLICT");
+        assertThat(ok(importReport(qr, "SAVE_WEIGHT_ONLY", mobile)).path("resultType").asText()).isEqualTo("weight_only");
+        assertThat(ok(importReport(sign(report(serial, "alias").put("keyId", "factory-qa"), signingKey),
+            "SAVE_WEIGHT_ONLY", mobile)).path("resultType").asText()).isEqualTo("weight_only");
+
+        assertThat(call(HttpMethod.DELETE, signingKeyPath(serial), null, platform, null, null).getStatusCode().value()).isEqualTo(204);
+        assertThat(register(serial, deviceKey, request).path("state").asText()).isEqualTo("REVOKED");
+        importError(importReport(qr, "SAVE_WEIGHT_ONLY", mobile), 403, "REPORT_UNAVAILABLE");
+        signIn(serial, deviceKey, mobile);
+        var revokedAt = db.queryForObject("SELECT report_signing_revoked_at FROM cm_devices WHERE serial_no = ?",
+            java.time.OffsetDateTime.class, serial);
+        assertThat(revokedAt).isNotNull();
+        assertThat(configureSigningKey(serial, "recovered", replacement, viewer).getStatusCode().value()).isEqualTo(403);
+        assertThat(configureSigningKey(serial, "recovered", replacement, platform).getStatusCode().value()).isEqualTo(204);
+        assertThat(register(serial, deviceKey, enrollment(serial, REPORT_ORIGIN, replacement)).path("state").asText())
+            .isEqualTo("ACTIVE");
+        importError(importReport(qr, "SAVE_WEIGHT_ONLY", mobile), 403, "REPORT_UNAVAILABLE");
+    }
+
+    @Test
+    void concurrentFirstEnrollmentOfTheSameKeyKeepsBothDevicesRegistered() throws Exception {
+        String firstKey = provision(serial);
+        String secondKey = provision(secondSerial);
+        var key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        var firstRequest = enrollment(serial, REPORT_ORIGIN, key);
+        var secondRequest = enrollment(secondSerial, REPORT_ORIGIN, key);
+        var pending = CompletableFuture.supplyAsync(() -> register(serial, firstKey, firstRequest));
+        var other = register(secondSerial, secondKey, secondRequest);
+        assertThat(List.of(pending.get(10, TimeUnit.SECONDS).path("state").asText(), other.path("state").asText()))
+            .containsExactlyInAnyOrder("ACTIVE", "KEY_CONFLICT");
+        String mobile = jwt.signAccess(alice.toString());
+        signIn(serial, firstKey, mobile);
+        signIn(secondSerial, secondKey, mobile);
+    }
+
+    private ObjectNode enrollment(String sn, String origin, KeyPair key) throws Exception {
+        byte[] der = key.getPublic().getEncoded();
+        String keyId = CmReportSigning.keyId(der);
+        String input = "FB-CM-KEY:v1." + base64(origin.getBytes(StandardCharsets.UTF_8)) + "."
+            + base64(sn.getBytes(StandardCharsets.UTF_8)) + "." + keyId;
+        Signature signer = Signature.getInstance("Ed25519");
+        signer.initSign(key.getPrivate());
+        signer.update(input.getBytes(StandardCharsets.US_ASCII));
+        return json.createObjectNode().put("qrVersion", 1).put("keyId", keyId).put("publicKey", base64(der))
+            .put("proof", base64(signer.sign()));
+    }
+
+    private JsonNode register(String device, String auth, ObjectNode reportSigning) {
+        var reply = cm(HttpMethod.POST, "/cm/register", Map.of("accountId", device, "reportSigning", reportSigning), device, auth);
+        code(reply, 200);
+        return reply.getBody().path("data").path("reportSigning");
+    }
+
+    @Test
     void importsSignedCompositionAndReusesTheArchivedResultAfterProfileOrKeyChanges() throws Exception {
         JsonNode operation = ok(get("/v3/api-docs", null)).path("paths").path(IMPORT).path("post");
         assertThat(operation.path("security").get(0).has("userBearer")).isTrue();
@@ -683,9 +796,12 @@ class CmPostgresTest {
         String id = imported.path("reportId").asText();
         JsonNode detail = ok(get(USER_REPORTS + "/" + id, mobile));
         assertThat(detail.path("age").asInt()).isEqualTo(30);
-        assertThat(detail.path("heightCm").asInt()).isEqualTo(175);
+        assertThat(detail.path("heightCm").asInt()).isEqualTo(174);
+        assertThat(detail.path("summary").path("measurementLocalDate").asText()).isEqualTo("2025-06-15");
         assertThat(detail.path("groups").toString()).contains("bodyFatKgLeftArm");
-        assertThat(ok(get(USER_REPORTS, mobile)).path("total").asInt()).isOne();
+        var history = ok(get(USER_REPORTS, mobile));
+        assertThat(history.path("total").asInt()).isOne();
+        assertThat(history.path("items").get(0).path("measurementLocalDate").asText()).isEqualTo("2025-06-15");
         assertThat(get(USER_REPORTS + "/" + id, jwt.signAccess(bob.toString())).getStatusCode().value()).isEqualTo(404);
         JsonNode adminResult = ok(get(ADMIN_REPORTS + "?source=MOBILE_QR_IMPORT&deviceSn=" + serial, platform));
         assertThat(adminResult.path("total").asInt()).isOne();
@@ -695,11 +811,14 @@ class CmPostgresTest {
         assertThat(adminDetail.path("cmUid").isNull()).isTrue();
         assertThat(adminDetail.path("deviceData").asText()).doesNotContain("ageAtMeasurement", "measurementLocalDate", "keyId");
 
+        db.update("UPDATE cm_body_measurements SET measurement_local_date = NULL WHERE id = ?", UUID.fromString(id));
         ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("heightCm", 180), mobile, null, null));
         JsonNode replay = ok(importReport(qr, "SAVE_WEIGHT_ONLY", mobile));
         assertThat(replay.path("reportId").asText()).isEqualTo(id);
         assertThat(replay.path("alreadyImported").asBoolean()).isTrue();
         assertThat(replay.path("resultType").asText()).isEqualTo("composition");
+        assertThat(ok(get(USER_REPORTS + "/" + id, mobile)).path("summary").path("measurementLocalDate").asText())
+            .isEqualTo("2025-06-15");
         Session deviceSession = signIn(serial, deviceKey, mobile);
         String uid = ok(bind(serial, deviceKey, deviceSession.scanId(), deviceSession.access())).path("cmUid").asText();
         code(cm(HttpMethod.POST, "/cm/bodyData", measurement(serial, uid, "import-full", 68.4), serial, deviceKey), 409);
@@ -751,6 +870,7 @@ class CmPostgresTest {
         String id = weight.path("reportId").asText();
         JsonNode detail = ok(get(USER_REPORTS + "/" + id, mobile));
         assertThat(detail.path("summary").path("weightKg").asDouble()).isEqualTo(68.4);
+        assertThat(detail.path("summary").path("measurementLocalDate").asText()).isEqualTo("2025-06-15");
         assertThat(detail.path("summary").path("fatPercentage").isNull()).isTrue();
         assertThat(detail.path("heightCm").isNull()).isTrue();
         assertThat(detail.path("sex").isNull()).isTrue();
@@ -842,7 +962,7 @@ class CmPostgresTest {
             .put("infoId", infoId).put("keyId", "qa-1").put("sourceRole", "GUEST").put("resultType", "composition")
             .put("measuredAt", Instant.parse("2025-06-14T16:30:00Z").toEpochMilli()).put("measurementLocalDate", "2025-06-15")
             .put("issuedAt", now.minusSeconds(1).toEpochMilli()).put("expiresAt", now.plusSeconds(3600).toEpochMilli())
-            .put("sex", 1).put("ageAtMeasurement", 30).put("heightCm", 175).put("weightKg", 68.4);
+            .put("sex", 1).put("ageAtMeasurement", 30).put("heightCm", 174).put("weightKg", 68.4);
         report.putObject("metrics").put("fat", 18.2).put("bmi", 22.3).put("bodyFatKgLeftArm", 0.8).put("heartRate", 62);
         return report;
     }
