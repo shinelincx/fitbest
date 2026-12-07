@@ -146,18 +146,28 @@ def ownership(project, account):
 
 
 project, account, *operations = sys.argv[1:]
-if operations == ["plan-probe"]:
+if operations in (["plan-probe"], ["prepare-confirmed-slots"]):
     import hashlib
     import time
     from uuid import UUID
 
+    prepare = operations == ["prepare-confirmed-slots"]
+    if prepare and account.lower() != "shine888":
+        raise RuntimeError("Account is outside the approved repair")
     postgres = service(project,"postgres")
     sql = """
         BEGIN READ ONLY;
         SELECT json_agg(json_build_object('team',t.auth_team_no,'opens',to_char(b.opens_at AT TIME ZONE b.timezone,'YYYY-MM-DD"T"HH24:MI'),
-            'ends',to_char(b.ends_at AT TIME ZONE b.timezone,'YYYY-MM-DD"T"HH24:MI')))
+            'ends',to_char(b.ends_at AT TIME ZONE b.timezone,'YYYY-MM-DD"T"HH24:MI'),
+            'prepare', b.timezone='Asia/Shanghai' AND b.opens_at>now()+interval '5 minutes' AND b.entered_at IS NULL
+                AND g.state='failed' AND g.allowed AND g.failure='海康接口错误 400029'
+                AND g.batch_no IS NULL AND g.remote_group IS NULL AND g.reservation_plan_id IS NULL
+                AND g.next_attempt>now()+interval '90 seconds' AND m.remote_person IS NOT NULL
+                AND m.face_id IS NOT NULL AND m.face_id=m.remote_face_id AND m.remote_face_key IS NOT NULL))
         FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
         JOIN door_access_teams t ON t.org_id=s.org_id AND t.enabled
+        JOIN door_access_grants g ON g.reservation_id=b.id
+        JOIN door_access_members m ON m.org_id=s.org_id AND m.user_id=u.id AND m.remote_team=t.auth_team_no
         WHERE lower(trim(u.nickname))=lower(:'account') AND u.status='active' AND s.name='厦门'
            AND b.starts_at IN ('2026-12-07 12:00:00+08','2026-12-07 14:00:00+08') AND b.state='confirmed';
         ROLLBACK;
@@ -166,17 +176,84 @@ if operations == ["plan-probe"]:
         'exec psql -qXAt -v ON_ERROR_STOP=1 -v "account=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
         "plan-probe",account,input=sql))
     read = vendor_client(application_credentials(service(project,"fitbest-server"),postgres))
+    def request(path, body, method="GET"):
+        time.sleep(3)
+        return read(path,body,method)
+
+    names = {}
+    for slot in target or []:
+        seed="|".join(slot[k] for k in ("team","opens","ends")).encode()
+        names[slot["opens"]]="FB-R-"+UUID(bytes=hashlib.md5(seed).digest(),version=3).hex[:20]
+    resources = {}
     for kind, path, field in (("plan","/time/v1/plan/list","timePlanName"),
                               ("holiday","/time/v1/plan/holiday/group/list","holidayGroupName")):
-        response=read(path,{})
+        response=request(path,{})
         rows=response.get("data")
-        report={}
-        for slot in target or []:
-            seed="|".join(slot[k] for k in ("team","opens","ends")).encode()
-            fingerprint=UUID(bytes=hashlib.md5(seed).digest(),version=3).hex[:20]
-            report[slot["opens"]]=sum(row.get(field)=="FB-R-"+fingerprint for row in rows) if isinstance(rows,list) else None
-        print(json.dumps({"resource":kind,"code":response.get("code"),"target_matches":report}))
-        time.sleep(2)
+        resources[kind]={slot:[row for row in rows if row.get(field)==name] for slot,name in names.items()} if response.get("code")==0 and isinstance(rows,list) else None
+        counts={slot:len(matches) for slot,matches in resources[kind].items()} if resources[kind] is not None else None
+        print(json.dumps({"resource":kind,"code":response.get("code"),"target_matches":counts}))
+    if prepare:
+        if any(value is None for value in resources.values()) or not target:
+            raise RuntimeError("Plan and holiday inventories must both be readable")
+        prepared=[]
+        for slot in sorted(target,key=lambda row: row["opens"]):
+            starts,ends=slot["opens"],slot["ends"]
+            if not slot["prepare"] or starts[:10]!=ends[:10] or resources["plan"][starts]:
+                continue
+            holidays=resources["holiday"][starts]
+            if len(holidays)!=1 or not str(holidays[0].get("id","")).isdigit():
+                raise RuntimeError("Expected exactly one matching holiday")
+            holiday_id=str(holidays[0]["id"])
+            def matches_window(record):
+                days=record.get("holidayList") if isinstance(record,dict) else None
+                if not isinstance(days,list) or len(days)!=1:
+                    return False
+                day=days[0]
+                periods=day.get("periodList")
+                return (day.get("holidayStartDate")==day.get("holidayEndDate")==starts[:10]
+                    and isinstance(periods,list) and len(periods)==1
+                    and periods[0].get("startTime") in (starts[11:],starts[11:]+":00")
+                    and periods[0].get("endTime") in (ends[11:],ends[11:]+":00"))
+
+            holiday=request("/time/v1/plan/holiday/group/detail",{"id":holiday_id,"showDetail":"true"})
+            details=holiday.get("data")
+            if isinstance(details,list) and len(details)==1:
+                details=details[0]
+            if holiday.get("code")!=0 or not matches_window(details) or details.get("holidayGroupName")!=names[starts]:
+                raise RuntimeError("Holiday did not match the exact original reservation window")
+            reply=request("/time/v1/plan/add",{
+                "timePlanName":names[starts],"timePlanDesc":"Fitbest booking","timePlanHolidayGroupId":int(holiday_id),
+                "timePlanWorkdayDTOList":[{"weekday":day,"periodList":[]} for day in range(1,8)]},"POST")
+            plan_id=str(reply.get("data",""))
+            print(json.dumps({"slot":starts,"plan_add_code":reply.get("code")}))
+            if reply.get("code")!=0 or not plan_id.isdigit():
+                continue
+            proof=request("/time/v1/plan/detail",{"id":plan_id,"showDetail":"true"})
+            actual=proof.get("data")
+            weekdays=actual.get("timePlanWorkdayVOList") if isinstance(actual,dict) else None
+            if (proof.get("code")!=0 or not isinstance(weekdays,list) or len(weekdays)!=7
+                    or any(day.get("periodList")!=[] for day in weekdays) or actual.get("isDefault")!=0
+                    or actual.get("timePlanName")!=names[starts] or not matches_window(actual.get("timePlanHolidayGroupVO"))):
+                raise RuntimeError("Created plan did not yet yield exact-window proof")
+            prepared.append(starts)
+            print(json.dumps({"slot":starts,"plan_exact_readback":True}))
+        for index,starts in enumerate(prepared):
+            retry = """
+                WITH resumed AS (
+                    UPDATE door_access_grants g SET next_attempt=LEAST(g.next_attempt,now()+make_interval(secs=>:'delay'::int))
+                    FROM store_reservations b JOIN users u ON u.id=b.user_id JOIN gyms s ON s.id=b.gym_id
+                    WHERE g.reservation_id=b.id AND lower(trim(u.nickname))=lower(:'account') AND u.status='active'
+                      AND s.name='厦门' AND b.timezone='Asia/Shanghai' AND b.opens_at=:'opens'::timestamp AT TIME ZONE b.timezone
+                      AND b.starts_at IN ('2026-12-07 12:00:00+08','2026-12-07 14:00:00+08')
+                      AND b.opens_at>now()+interval '3 minutes' AND b.state='confirmed' AND b.entered_at IS NULL
+                      AND g.allowed AND g.state='failed' AND g.failure='海康接口错误 400029'
+                    RETURNING 1
+                ) SELECT count(*) FROM resumed;
+            """
+            response=output("docker","exec","-i",postgres,"sh","-c",
+                'exec psql -qXAt -v ON_ERROR_STOP=1 -v "account=$1" -v "opens=$2" -v "delay=$3" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+                "slot-retry",account,starts,str(30+index*100),input=retry)
+            print(json.dumps({"slot":starts,"worker_retry_queued":int(response)}))
     raise SystemExit
 if operations == ["ownership"]:
     ownership(project, account)
