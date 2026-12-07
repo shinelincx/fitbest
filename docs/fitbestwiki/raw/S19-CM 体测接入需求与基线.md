@@ -86,3 +86,4 @@ GitHub Issue #35 更新于 2026-12-06 18:32（太平洋时间）。要求三端�
 ## 2026-12-06 · Issue 35 服务端扩展生产发布
 
 太平洋时间 22:59:29，生产流水线确认运行提交 `c8a8588360dadbb6e4f8b2062d24d10535888e99`。首轮后台浏览器用例超时，整条流水线重跑通过，其中浏览器验收 39 项通过，服务端与浏览器集成 159 项中 156 项通过、3 项跳过。23:00:08，公网健康为 `UP`，OpenAPI 显示公钥回执、UUID 报告 ID 和当地日期。合成未登记设备返回 HTTP 200、业务 402，匿名导入返回 HTTP 401 `LOGIN_REQUIRED`。23:01:15，只读核对确认在用镜像提交、公钥证明使用的生产 HTTPS origin、V42 成功记录、校验值 `-256215406`、两列及撤销约束。已注册启用的 CM 设备仍为 1 台，已登记报告公钥为 0 台。 [构建与测试日志](https://github.com/shinelincx/fitbest/actions/runs/47765464176/job/146451276631) · [生产部署日志](https://github.com/shinelincx/fitbest/actions/runs/47765464176/job/146455391455) · [生产迁移与配置只读核对](https://github.com/shinelincx/fitbest/actions/runs/47768404374/job/146458795724)
+2026-12-07 查阅 [Issue 35](https://github.com/shinelincx/fitbest/issues/35) 正文第 2.4 节及三端验收清单，对照 App Home、BodyReportImport 源码。

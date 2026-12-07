@@ -14,6 +14,7 @@
   "身体摘要读取失败": "No se pudieron cargar las mediciones corporales",
   "身体资料选填，用于完善个人档案。": "Las medidas corporales son opcionales.",
   "{{label}}需填写 {{min}}–{{max}} 范围内的整数": "Introduce un número entero entre {{min}} y {{max}} para {{label}}.",
+  "查看明细": "Ver detalles",
   "发现新版本": "Nueva versión disponible",
   "版本 {{version}}": "Versión {{version}}",
   "更新说明": "Novedades",
@@ -843,6 +844,9 @@
   "上一页": "Página anterior",
   "下一页": "Página siguiente",
   "查看预约": "Ver reserva",
+  "门店预约": "Reservas de gimnasio",
+  "约个时间，去门店练练吧": "Elige una hora y ven a entrenar",
+  "选择门店，预约到店时段": "Elige un gimnasio y reserva una franja horaria",
   "请在手机网页版查看预约": "Abre la versión web móvil para ver la reserva",
   "标记已读失败，请重试": "No se pudo marcar como leído. Inténtalo de nuevo.",
   "{{count}} 条未读消息": "{{count}} mensajes sin leer"

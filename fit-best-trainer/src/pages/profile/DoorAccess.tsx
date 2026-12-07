@@ -1,3 +1,4 @@
+import AppLoading from '../../components/AppLoading'
 import { useNativeBack } from '../../platform/NativeRuntime'
 import { X, Trash2, Camera, CreditCard, ScanFace, ClipboardList, ChevronRight, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -245,7 +246,7 @@ function DoorAccessDetail({ item }: { item: typeof menu[number] }) {
         </button>
       )} />
       {error && <p role="alert" className="rounded-md border border-danger/30 bg-surface p-3 text-sm text-danger">{error}</p>}
-      {!snapshot && !error && <p role="status" className="rounded-lg border border-border bg-surface p-4 text-sm leading-relaxed text-text-sub">{t('加载中…')}</p>}
+      {!snapshot && !error && <AppLoading className="rounded-lg border border-border bg-surface p-4 text-sm leading-relaxed text-text-sub" />}
       {item.path !== 'status' && snapshot && !snapshot.phoneReady && (
         <p className={panel}>{t('开通门禁前请先绑定已验证的 11 位手机号。')}{' '}
           <Link className="font-semibold text-primary underline" to="/profile/identities">{t('绑定手机号')}</Link>

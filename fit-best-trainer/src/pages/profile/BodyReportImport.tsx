@@ -1,5 +1,6 @@
+import { Clipboard } from '@capacitor/clipboard'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ClipboardCheck } from 'lucide-react'
 import { hasAccessFor } from '../../api/client'
@@ -94,10 +95,12 @@ function ReportPreview({ report }: { report: CmReportPreview }) {
 export default function BodyReportImport() {
   const { user, authPending } = useAuth()
   const member = user && hasAccessFor(user.id) ? user : null
-  return <ImportPage key={member?.id ?? 'guest'} member={member} authPending={authPending} />
+  const [params] = useSearchParams()
+  const draftId = params.get('draft') ?? undefined
+  return <ImportPage key={JSON.stringify([member?.id, draftId])} member={member} authPending={authPending} draftId={draftId} />
 }
 
-function ImportPage({ member, authPending }: { member: Account | null; authPending: boolean }) {
+function ImportPage({ member, authPending, draftId }: { member: Account | null; authPending: boolean; draftId?: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const toast = useToast()
@@ -105,7 +108,10 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState<CmReportImportError>()
   const [confirm, setConfirm] = useState<'weight' | 'discard'>()
-  const [confirmedOwner, setConfirmedOwner] = useState(false)
+  const [drafts, setDrafts] = useState<CmReportDraft[]>([])
+  const [temporary, setTemporary] = useState(false)
+  const [failedRequestId, setFailedRequestId] = useState<string>()
+  const ownerId = member?.id
   const [busy, setBusy] = useState(false)
   const [online, setOnline] = useState(() => navigator.onLine)
   const request = useRef<AbortController | null>(null)
@@ -115,9 +121,11 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
 
   useEffect(() => {
     let mounted = true
-    void readCmReportDraftState().then(({ draft: pending, expired }) => {
+    void readCmReportDraftState(ownerId, draftId).then(({ draft: pending, drafts, expired, temporary }) => {
       if (!mounted) return
       setDraft(pending ?? null)
+      setDrafts(drafts)
+      setTemporary(temporary)
       if (expired) setMessage(expiredMessage)
     }).catch(() => {
       if (!mounted) return
@@ -133,16 +141,17 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
       window.removeEventListener('online', updateOnline)
       window.removeEventListener('offline', updateOnline)
     }
-  }, [])
+  }, [ownerId, draftId])
 
   async function submit(saveMode: CmReportSaveMode) {
     if (saveMode === 'SAVE_FULL' && !canSubmitFull) return
-    if (!draft || !member || !preview || needsOwnerConfirmation || request.current || !navigator.onLine || !hasAccessFor(member.id)) return
+    if (!draft || !member || !preview || request.current || !navigator.onLine || !hasAccessFor(member.id)) return
     const controller = new AbortController()
     request.current = controller
     setBusy(true)
     setConfirm(undefined)
     setFailure(undefined)
+    setFailedRequestId(undefined)
     setMessage('')
     const prepared = {
       ...draft, saveMode, ownerId: member.id,
@@ -171,7 +180,8 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
         setMessage(expiredMessage)
       } else if (error instanceof CmReportImportError) {
         setFailure(error)
-        if (error.status === 410) {
+        setFailedRequestId(prepared.requestId)
+        if (error.status === 410 && error.code !== 'REPORT_DELETED') {
           await clearCmReportDraft(prepared).catch(() => false)
           if (!controller.signal.aborted) setDraft(null)
         }
@@ -195,7 +205,7 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
         setDraft(null)
         return
       }
-      navigate('/', { replace: true })
+      navigate(CM_REPORT_IMPORT_PATH, { replace: true })
     } catch {
       setMessage('暂时无法移除待导入的报告，请重试。')
     } finally {
@@ -208,9 +218,8 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
   const profileReview = failure?.code === 'PROFILE_REVIEW_REQUIRED'
   const incomplete = failure?.status === 422 || failure?.code === 'REPORT_DATA_INCOMPLETE'
   const terminal = failure && !profileReview && !incomplete && [400, 403, 409, 410, 413].includes(failure.status)
-  const needsOwnerConfirmation = Boolean(draft?.ownerId && member && draft.ownerId !== member.id && !confirmedOwner)
   const draftPreview = draft ? readCmReportPreview(draft.qrPayload) : null
-  const preview = !loginRequired && !needsOwnerConfirmation ? draftPreview : null
+  const preview = draftPreview
   const expiresAt = draftPreview?.expiresAt
   const weightOnly = preview?.resultType === 'weight_only'
   const canSubmitFull = !profileReview && !incomplete && !weightOnly
@@ -224,9 +233,11 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
     let active = true
     const timer = window.setTimeout(() => {
       if (request.current) return
-      void readCmReportDraftState().then(({ draft: pending, expired }) => {
+      void readCmReportDraftState(ownerId, draftId).then(({ draft: pending, drafts, expired, temporary }) => {
         if (!active || request.current) return
         setDraft(pending ?? null)
+        setDrafts(drafts)
+        setTemporary(temporary)
         if (expired || !pending) {
           setConfirm(undefined)
           setMessage(expiredMessage)
@@ -241,7 +252,7 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
       active = false
       window.clearTimeout(timer)
     }
-  }, [draft, expiresAt, busy])
+  }, [draft, expiresAt, busy, draftId, ownerId])
 
   useEffect(() => {
     const target = confirm ? confirmationPanel.current : errorMessage ? feedback.current : null
@@ -250,11 +261,20 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
   }, [confirm, errorMessage, failure])
 
   return <div className="mx-auto max-w-xl px-5 pt-5 pb-8">
-    <PageHeader title="导入体测报告" onBack={() => { if (!busy) navigate('/') }} />
+    <PageHeader title={draftId ? "导入体测报告" : "待导入报告"} onBack={() => { if (!busy) navigate(draftId ? CM_REPORT_IMPORT_PATH : '/profile') }} />
     <div className="space-y-4">
       {(draft === undefined || authPending) && <p role="status" className="text-sm text-text-sub">{t('正在加载…')}</p>}
       {!showReport && errorMessage && <p role="alert" className="rounded-md border border-danger/25 bg-danger/5 p-3 text-sm text-danger">{t(errorMessage)}</p>}
-      {draft === null && !errorMessage && <p className={card + ' text-sm text-text-sub'}>{t('暂无待导入的体测报告，请从首页扫码。')}</p>}
+      {!draftId && !authPending && drafts.map(item => {
+        const report = readCmReportPreview(item.qrPayload)
+        return report && <Link key={item.draftId} className={card + ' flex min-h-11 items-center justify-between gap-3'}
+          to={CM_REPORT_IMPORT_PATH + '?draft=' + item.draftId}>
+          <span>{report.measurementLocalDate}</span>
+          <span className="text-sm text-text-sub">{report.weightKg} kg · {t('查看报告')}</span>
+        </Link>
+      })}
+      {draftId && draft === null && !errorMessage && <p className={card}>{t('这份待导入报告已移除、过期或不属于当前账号。')}</p>}
+      {!draftId && draft === null && drafts.length === 0 && !errorMessage && <p className={card + ' text-sm text-text-sub'}>{t('暂无待导入的体测报告，请从首页扫码。')}</p>}
       {showReport && <>
         <section className={card + ' space-y-3'} aria-label={t('扫码确认')}>
           <div className="flex items-center gap-3">
@@ -271,21 +291,31 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
               <dt className="text-text-sub">{t('保存到当前账号')}</dt>
               <dd className="break-all font-semibold">{member.nickname}{accountHint && ` · ${accountHint}`}</dd>
             </dl>
-            {needsOwnerConfirmation && <p className="text-sm text-text-sub">
-              {t('登录账号已切换，请确认该报告属于当前账号本人。')}
-            </p>}
+
           </>}
         </section>
 
         {preview && <ReportPreview report={preview} />}
-        {!loginRequired && !needsOwnerConfirmation && !preview && <p role="status" className="text-sm text-text-sub">
+        {!loginRequired && !preview && <p role="status" className="text-sm text-text-sub">
           {t('无法读取报告预览，请核对秤端报告或重新出码。')}
         </p>}
+        {temporary && <p role="status" className={card + ' text-sm text-text-sub'}>
+          {t('这份报告暂未保存到本机，请重试。')}
+        </p>}
         {!online && <p role="status" className={card + ' text-sm text-text-sub'}>
-          {t(isNative ? '手机当前离线，报告已暂存在本机。联网后请回来确认保存。' : '当前离线。请保留此页面，联网后再确认保存。')}
+          {t(isNative && !temporary ? '手机当前离线，报告已暂存在本机。联网后请回来确认保存。' : '当前离线。请保留此页面，联网后再确认保存。')}
         </p>}
         {errorMessage && <div ref={feedback} tabIndex={-1} className="space-y-3 rounded-md border border-danger/25 bg-danger/5 p-3">
           <p role="alert" className="text-sm font-medium text-danger">{t(errorMessage)}</p>
+          {failedRequestId && <div className="space-y-2">
+            <p className="break-all text-xs text-text-sub">{t('请求编号')} {failedRequestId}</p>
+            <button type="button" className={button} onClick={() => {
+              void Clipboard.write({ string: failedRequestId }).then(
+                () => toast(t('已复制请求编号')),
+                () => toast(t('复制失败，请手动复制请求编号')),
+              )
+            }}>{t('复制请求编号')}</button>
+          </div>}
           {profileReview && failure.conflicts.length > 0 && <ConflictDetails conflicts={failure.conflicts} />}
           {(profileReview || incomplete) && <p className="text-sm text-text-sub">{t('也可以用正确资料重新测量，再扫描新报告。')}</p>}
         </div>}
@@ -301,10 +331,9 @@ function ImportPage({ member, authPending }: { member: Account | null; authPendi
             </button>
           </div>
         </section> : <div className="space-y-2">
-          {loginRequired ? <Link to="/login" state={{ returnTo: CM_REPORT_IMPORT_PATH }} className={primary + ' w-full'}>{t('去登录')}</Link>
-          : needsOwnerConfirmation ? <button type="button" className={primary + ' w-full'} onClick={() => setConfirmedOwner(true)}>
-            {t('这是我的报告，继续')}
-          </button> : !terminal && preview && <>
+          {loginRequired ? <Link to="/login" state={{ returnTo: CM_REPORT_IMPORT_PATH + '?draft=' + draftId }} className={primary + ' w-full'}>{t('去登录')}</Link>
+          : !terminal && preview && <>
+
             {canSubmitFull && <button type="button" className={(preferWeight ? button : primary) + ' w-full'} disabled={busy || !online}
               onClick={() => void submit('SAVE_FULL')}>{t('确认保存完整报告')}</button>}
             {(!incomplete || draft?.saveMode !== 'SAVE_WEIGHT_ONLY') && <button type="button" className={(preferWeight ? primary : button) + ' w-full'} disabled={busy || !online}

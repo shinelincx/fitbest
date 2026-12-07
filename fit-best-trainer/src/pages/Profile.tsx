@@ -1,5 +1,9 @@
+import { hasAccessFor } from '../api/client'
+import { readCmReportPreview } from '../api/cmReportPreview'
+import { readCmReportDraftState } from '../utils/cmReportDraft'
+import { CM_REPORT_IMPORT_PATH } from '../utils/loginReturn'
 import MessageCenterLink from '../components/MessageCenterLink'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
@@ -9,6 +13,7 @@ import {
   ClipboardList,
   CalendarDays,
   CreditCard,
+  FileCheck,
   Flame,
   HeartPulse,
   KeyRound,
@@ -68,8 +73,9 @@ function Row({ to, href, icon, label, desc }: { icon: ReactNode; label: string; 
 
 function ProfileShortcuts() {
   const { t } = useTranslation()
-  const link = 'flex min-h-[72px] min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-surface-2 px-3 text-sm font-medium transition-colors active:bg-border'
+  const link = 'flex min-h-[72px] min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-lg bg-surface-2 px-1 text-center text-sm font-medium transition-colors active:bg-border'
   return <nav className="flex gap-3 border-t border-border p-3">
+    <Link to="/profile/membership" className={link}><CreditCard size={17} className="text-primary" aria-hidden="true" />{t('会员卡')}</Link>
     <Link to="/profile/body-measurements" className={link}><HeartPulse size={17} className="text-primary" aria-hidden="true" />{t('体测记录')}</Link>
     {supportsDoorAccess && <Link to="/profile/door-access" className={link}><KeyRound size={17} className="text-primary" aria-hidden="true" />{t('门禁信息')}</Link>}
   </nav>
@@ -79,6 +85,39 @@ export default function Profile() {
   const { t } = useTranslation()
   const [weeklyOpen, setWeeklyOpen] = useState(false)
   const { user, sessionExpired } = useAuth()
+  const [pendingReport, setPendingReport] = useState(false)
+  const reportOwner = user && !sessionExpired && hasAccessFor(user.id) ? user.id : undefined
+
+  useEffect(() => {
+    let mounted = true
+    let refreshTimer: number | undefined
+    function refreshDraft() {
+      void readCmReportDraftState(reportOwner).then(({ drafts }) => {
+        if (!mounted) return
+        window.clearTimeout(refreshTimer)
+        setPendingReport(drafts.length > 0)
+        const expiry = Math.min(...drafts.map(draft => readCmReportPreview(draft.qrPayload)?.expiresAt ?? Infinity))
+        if (Number.isFinite(expiry)) refreshTimer = window.setTimeout(refreshDraft, Math.max(0, expiry - Date.now()))
+      }).catch(() => {
+        if (!mounted) return
+        window.clearTimeout(refreshTimer)
+        setPendingReport(false)
+      })
+    }
+    function refreshVisibleDraft() {
+      if (document.visibilityState === 'visible') refreshDraft()
+    }
+    refreshDraft()
+    window.addEventListener('focus', refreshDraft)
+    document.addEventListener('visibilitychange', refreshVisibleDraft)
+    return () => {
+      mounted = false
+      window.clearTimeout(refreshTimer)
+      window.removeEventListener('focus', refreshDraft)
+      document.removeEventListener('visibilitychange', refreshVisibleDraft)
+    }
+  }, [reportOwner])
+
   const overview = useTrainingOverview(user?.id ?? null, sessionExpired)
   const { counted, lifetime: summary, weekly } = overview
   const sessions = counted.filter((item) => item.app === 'cardio')
@@ -144,6 +183,14 @@ export default function Profile() {
               </Link>
             </>
           )}
+
+          {pendingReport && <Link to={CM_REPORT_IMPORT_PATH}
+            className="flex min-h-12 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2.5 text-sm font-semibold">
+            <FileCheck size={18} aria-hidden="true" className="shrink-0 text-primary" />
+            <span className="flex-1">{t('待导入体测报告')}</span>
+            <ChevronRight size={16} aria-hidden="true" className="text-text-sub" />
+          </Link>}
+
 
           {/* 本周目标 */}
           {user && (
@@ -239,7 +286,6 @@ export default function Profile() {
             {supportsDoorAccess && <Row to="/profile/store-lockers" icon={<Package size={16} aria-hidden="true" />} label={t('门店储物柜')} desc={t('查看空闲箱格、存物和取物')} />}
           </section>)}
           <section className="overflow-hidden rounded-md border border-border bg-surface">
-            <Row to="/profile/membership" icon={<CreditCard size={16} />} label={t('我的会员卡')} desc={t('查看权益和消费明细')} />
             <Row to="/profile/settings" icon={<Settings size={16} />} label={t('设置')} desc={t('首页提醒 · 安全 · 数据 · 偏好')} />
           </section>
         </div>

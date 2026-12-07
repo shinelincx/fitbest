@@ -11,7 +11,7 @@ const IS_HD = import.meta.env.VITE_BUILD === 'hd'
 
 export default function Layout() {
   const { t } = useTranslation()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const main = useRef<HTMLElement>(null)
   const profilePositions = useRef(new Map<string, number>())
   const { user, sessionExpired } = useAuth()
@@ -99,12 +99,12 @@ export default function Layout() {
       {/* 手机版顶部安全区 */}
       {!IS_HD && <div className="h-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))] shrink-0" />}
 
-      <main ref={main} className={`${mainPaddingCls} ${isProfileForm ? 'scroll-pb-24' : ''}`}>
+      <main ref={main} data-page-scroll className={`${mainPaddingCls} ${isProfileForm ? 'scroll-pb-24' : ''}`}>
         <div className={contentWrapCls}>
           {sessionExpired && !isAuth && !isTraining && !isShare && (
             <div role="status" className="mx-5 mt-3 rounded-md border border-border bg-surface px-3 py-2 text-[13px]">
               {t('登录已失效，本机记录和待同步训练已保留。')}{' '}
-              <Link to="/login" state={{ returnTo: loginReturn(pathname) }} className="font-semibold underline">{t('重新登录')}</Link>
+              <Link to="/login" state={{ returnTo: loginReturn(pathname, search) }} className="font-semibold underline">{t('重新登录')}</Link>
             </div>
           )}
           {update && (pathname === '/' || pathname === '/profile/settings') && (

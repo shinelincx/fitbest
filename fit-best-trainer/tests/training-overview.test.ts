@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { summarizeTraining } from '../src/utils/trainingOverview'
 import type { MachineSession, StrengthSession } from '../src/types'
 import type { ActivityEntry } from '../src/utils/activity'
-import { loginReturn } from '../src/utils/loginReturn'
+import { afterLoginPath, loginReturn } from '../src/utils/loginReturn'
 
 vi.mock('../src/i18n', () => ({ default: { t: (text: string) => text } }))
 
@@ -38,6 +38,18 @@ it('统一周界、训练分类、去重与秒数合计', () => {
 
 it('登录后只能回到已知的账号页', () => {
   expect(loginReturn('/profile/goals')).toBe('/profile/goals')
-  expect(loginReturn('//example.test')).toBe('/profile')
-  expect(loginReturn('/s/example')).toBe('/profile')
+  const gyms = '/profile/store-reservations?view=gyms'
+  expect(loginReturn('/profile/store-reservations', '?view=gyms')).toBe(gyms)
+  expect(loginReturn(gyms)).toBe(gyms)
+  expect(loginReturn('/profile/store-reservations', '?view=other')).toBe('/profile/store-reservations')
+  expect(loginReturn('//example.test')).toBe('/')
+  expect(loginReturn('/s/example')).toBe('/')
+})
+
+it('普通登录回首页，预约等业务入口按原目的地继续', () => {
+  for (const previous of [undefined, '/', '/profile/settings', '/profile/security']) {
+    expect(afterLoginPath(previous)).toBe('/')
+  }
+  expect(afterLoginPath('/profile/membership')).toBe('/profile/membership')
+  expect(afterLoginPath('/profile/store-reservations?view=gyms')).toBe('/profile/store-reservations?view=gyms')
 })

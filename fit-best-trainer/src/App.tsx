@@ -41,10 +41,10 @@ function AccountPage({ children, requireLogin = false, cloudOnly = false }: {
 }) {
   const { user, authPending } = useAuth()
   const { t } = useTranslation()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   if (authPending) return <p role="status" className="px-5 py-6 text-sm text-text-sub">{t('正在恢复登录…')}</p>
   if (!user || (cloudOnly && !isCloudAuthed()) || (requireLogin && user.id === 'guest' && !isCloudAccount())) {
-    return <Navigate to="/login" replace state={{ returnTo: loginReturn(pathname) }} />
+    return <Navigate to="/login" replace state={{ returnTo: loginReturn(pathname, search) }} />
   }
   return children
 }

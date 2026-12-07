@@ -5,7 +5,7 @@ import { ArrowLeft, Eye, EyeOff, Loader2, MessageCircle } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../components/Toast'
 import { EMAIL_RE, PHONE_RE, getSessionUser, maskEmail, maskPhone, normalizeEmail, sendEmailCode, sendSmsCode } from '../utils/auth'
-import { loginReturn } from '../utils/loginReturn'
+import { afterLoginPath } from '../utils/loginReturn'
 
 type Tab = 'phone' | 'email' | 'wechat'
 
@@ -25,7 +25,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const location = useLocation()
   const scanId = location.state?.deviceLoginScanId
   const scanReturn = typeof scanId === 'string' && /^[a-f0-9]{32}$/.test(scanId)
-  const returnTo = scanReturn ? '/' : loginReturn(location.state?.returnTo)
+  const returnTo = scanReturn ? '/' : afterLoginPath(location.state?.returnTo)
   const returnState = scanReturn ? { deviceLoginScanId: scanId } : undefined
   const recovery = location.state?.recovery === true
   const toast = useToast()
@@ -81,14 +81,24 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const errorProps = (field: string) => ({
     id: field,
     'aria-invalid': Boolean(error && errorField === field),
-    'aria-describedby': error && errorField === field ? 'auth-error' : undefined,
+    'aria-describedby': error && errorField === field ? field + '-error' : undefined,
   })
+
+  function fieldError(field: string) {
+    return error && errorField === field
+      ? <span id={field + '-error'} role="alert" className="mt-1 block text-[14px] text-danger">{t(error)}</span>
+      : null
+  }
 
   const inputClass =
     'mt-1.5 w-full rounded-md border border-border bg-surface px-4 py-3 text-sm text-text outline-none transition-colors placeholder:text-text-sub/50 focus:border-text'
 
   async function sendSms(target: string, setLeft: (n: number) => void) {
     if (sending || busy || !online) return
+    if (!PHONE_RE.test(target)) {
+      showError(t('请输入正确的 11 位手机号'), tab === 'phone' ? 'phone' : 'wx-phone')
+      return
+    }
     setSending(true)
     try {
       const { devCode: code, cooldown, expiresIn } = await sendSmsCode(target)
@@ -98,7 +108,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       setError('')
       if (tab === 'phone') document.getElementById('sms-code')?.focus()
     } catch (err) {
-      showError(err instanceof Error ? err.message : t('发送失败，请重试'), tab === 'phone' ? 'phone' : '')
+      showError(err instanceof Error ? err.message : t('发送失败，请重试'), tab === 'phone' ? 'phone' : 'wx-phone')
     } finally {
       setSending(false)
     }
@@ -164,7 +174,9 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         await loginWithEmail(email, emailCode, recovery || undefined)
         toast(t('登录成功'))
       } else if (wechatStep === 'new') {
+        field = 'wx-phone'
         if (!PHONE_RE.test(wxPhone.trim())) throw new Error(t('请输入正确的 11 位手机号'))
+        field = 'wx-code'
         if (!wxCode.trim()) throw new Error(t('请输入验证码'))
         await loginWithWechatPhone(wxPhone, wxCode)
         toast(t('微信登录成功'))
@@ -189,7 +201,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         setWechatStep('new')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('微信授权失败，请重试'))
+      showError(err instanceof Error ? err.message : t('微信授权失败，请重试'))
     } finally {
       setBusy(false)
     }
@@ -282,13 +294,14 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                 {...errorProps('phone')}
                 value={phone}
                 readOnly={busy || sending}
-                onChange={(e) => { setPhone(e.target.value.replace(/\D/g, '').slice(0, 11)); setSmsCode('') }}
+                onChange={(e) => { if (errorField === 'phone') setError(''); setPhone(e.target.value.replace(/\D/g, '').slice(0, 11)); setSmsCode('') }}
                 type="tel"
                 inputMode="numeric"
                 autoComplete="tel"
                 placeholder={t('11 位手机号')}
                 className={inputClass}
               />
+            {fieldError('phone')}
             </label>
 
             {phoneMode === 'code' ? (
@@ -316,7 +329,8 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                     {smsLeft > 0 && sent?.target === phone ? t('{{count}} 秒后重发', { count: smsLeft }) : t('获取验证码')}
                   </button>
                 </div>
-              </label>
+              {fieldError('sms-code')}
+            </label>
             ) : (
               <label className="block">
                 <span className="text-[14px] text-text-sub">{t('密码')}</span>
@@ -339,7 +353,8 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                     {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-              </label>
+              {fieldError('password')}
+            </label>
             )}
           </>
         )}
@@ -359,6 +374,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                 placeholder="name@example.com"
                 className={inputClass}
               />
+            {fieldError('email')}
             </label>
             <label className="block">
               <span className="text-[14px] text-text-sub">{t('验证码')}</span>
@@ -384,6 +400,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                   {emailLeft > 0 && sent?.target === normalizeEmail(email) ? t('{{count}} 秒后重发', { count: emailLeft }) : t('获取验证码')}
                 </button>
               </div>
+            {fieldError('email-code')}
             </label>
           </>
         )}
@@ -414,6 +431,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                 <label className="mb-4 block">
                   <span className="text-[14px] text-text-sub">{t('手机号')}</span>
                   <input
+                    {...errorProps('wx-phone')}
                     value={wxPhone}
                     onChange={(e) => setWxPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
                     type="tel"
@@ -422,11 +440,13 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                     placeholder={t('11 位手机号')}
                     className={inputClass}
                   />
-                </label>
+                {fieldError('wx-phone')}
+            </label>
                 <label className="block">
                   <span className="text-[14px] text-text-sub">{t('验证码')}</span>
                   <div className="flex gap-2">
                     <input
+                      {...errorProps('wx-code')}
                       value={wxCode}
                       onChange={(e) => setWxCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       type="tel"
@@ -446,7 +466,8 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                       {wxLeft > 0 ? `${wxLeft}s` : t('获取验证码')}
                     </button>
                   </div>
-                </label>
+                {fieldError('wx-code')}
+            </label>
                 <button
                   type="button"
                   onClick={() => setWechatStep('idle')}
@@ -477,7 +498,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
           {t('无法使用已绑定的手机号和邮箱？')}{' '}
           <a href="/fitbestwebsite/#contact" target="_blank" rel="noopener" className="underline">{t('联系支持')}</a>
         </p>}
-        <div id="auth-error" role="alert" className="mt-3 text-[14px] text-danger">{error && t(error)}</div>
+        {error && !errorField && <div role="alert" className="mt-3 text-[14px] text-danger">{t(error)}</div>}
 
         <label className="mt-4 flex items-start gap-2 text-[13px] text-text-sub">
           <input
@@ -498,6 +519,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
             </Link>
           </span>
         </label>
+        {fieldError('auth-agreement')}
 
         {(tab !== 'wechat' || wechatStep === 'new') && (
           <button

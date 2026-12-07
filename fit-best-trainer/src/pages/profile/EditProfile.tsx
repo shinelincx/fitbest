@@ -1,3 +1,4 @@
+import AppLoading from '../../components/AppLoading'
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -393,7 +394,7 @@ function CloudDetails({ id }: { id: string }) {
     <PageHeader title="编辑资料" />
     {failed ? <div role="alert"><p>{t('资料加载失败')}</p>
       <button type="button" className="mt-3 min-h-11 underline" onClick={() => setAttempt(n => n + 1)}>{t('重试')}</button>
-    </div> : <p role="status">{t('加载中…')}</p>}
+    </div> : <AppLoading />}
   </div>
 }
 

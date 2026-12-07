@@ -1,3 +1,4 @@
+import AppLoading from '../../components/AppLoading'
 import { useEffect, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -36,7 +37,7 @@ function Loading({ error, retry }: { error?: 'missing' | 'failed'; retry: () => 
   return error ? <div role="alert" className={panel}>
     <p className="mb-3">{t('消息加载失败')}</p>
     <button className={button} type="button" onClick={retry}>{t('重试')}</button>
-  </div> : <p className="text-text-sub" role="status">{t('加载中…')}</p>
+  </div> : <AppLoading className="text-text-sub" />
 }
 
 function MessageList({ userId, page, entry }: { userId: string; page: number; entry: unknown }) {

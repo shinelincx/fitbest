@@ -1,3 +1,4 @@
+import AppLoading from '../../components/AppLoading'
 import { Activity, Award, BicepsFlexed, Bone, CalendarDays, ChartNoAxesColumnIncreasing, ChartPie, ChevronRight, CircleDot, Dna, Droplet, Droplets, Dumbbell, Egg, Flame, Gauge, Gem, HeartPulse, Layers, Percent, PersonStanding, Scale, Scan, Waves, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -77,7 +78,7 @@ function LoadState({ error, retry }: { error?: 'missing' | 'failed'; retry: () =
       <p className="mb-3">{t('体测记录加载失败')}</p>
       <button className={button} type="button" onClick={retry}>{t('重试')}</button>
     </div>
-  ) : <p className="text-text-sub" role="status">{t('加载中…')}</p>
+  ) : <AppLoading className="text-text-sub" />
 }
 
 function MeasurementDate({ value, list = false }: { value: Summary; list?: boolean }) {

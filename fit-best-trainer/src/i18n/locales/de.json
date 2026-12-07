@@ -14,6 +14,7 @@
   "身体摘要读取失败": "Körpermesswerte konnten nicht geladen werden",
   "身体资料选填，用于完善个人档案。": "Körpermaße sind freiwillige Angaben.",
   "{{label}}需填写 {{min}}–{{max}} 范围内的整数": "Für {{label}} bitte eine ganze Zahl zwischen {{min}} und {{max}} eingeben.",
+  "查看明细": "Details ansehen",
   "发现新版本": "Neue Version verfügbar",
   "版本 {{version}}": "Version {{version}}",
   "更新说明": "Neuerungen",
@@ -843,6 +844,9 @@
   "上一页": "Vorherige Seite",
   "下一页": "Nächste Seite",
   "查看预约": "Reservierung ansehen",
+  "门店预约": "Studioreservierungen",
+  "约个时间，去门店练练吧": "Such dir eine Zeit aus und komm zum Training",
+  "选择门店，预约到店时段": "Wähle ein Studio und reserviere ein Zeitfenster",
   "请在手机网页版查看预约": "Öffne die mobile Website, um die Reservierung anzusehen",
   "标记已读失败，请重试": "Konnte nicht als gelesen markiert werden. Bitte erneut versuchen.",
   "{{count}} 条未读消息": "{{count}} ungelesene Nachrichten"

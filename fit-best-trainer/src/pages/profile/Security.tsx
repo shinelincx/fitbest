@@ -51,7 +51,7 @@ export default function Security() {
       if (cloud && recovering && user?.passwordHash && passwordVerification) {
         await recoverPassword(newPw, passwordVerification)
         toast(t('密码已重设，请重新登录'))
-        navigate('/login', { replace: true, state: { returnTo: '/profile/security' } })
+        navigate('/login', { replace: true })
       } else if (user?.passwordHash) {
         await changePassword(oldPw, newPw)
         toast(t('密码已更新'))

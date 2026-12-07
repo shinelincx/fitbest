@@ -1,3 +1,4 @@
+import AppLoading from '../../components/AppLoading'
 import { Check, ChevronRight, CircleAlert, Info, LockKeyhole, Package, Phone, RefreshCw, Store } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -249,7 +250,7 @@ export default function StoreLockers() {
       {notice && <p role="status" className={card + ' flex items-start gap-2 text-sm'}>
         <Info size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />{t(notice)}
       </p>}
-      {!selectedData && loading && <p role="status" className={card + ' text-sm text-text-sub'}>{t('加载中…')}</p>}
+      {!selectedData && loading && <AppLoading className={card + ' text-sm text-text-sub'} />}
       {selected && !loading && !error && !selectedData && gyms.length > 0 && <p className={card + ' text-sm text-text-sub'}>{t('该门店当前暂无可用储物服务。')}</p>}
       {own && <section className="space-y-4 rounded-lg border border-primary/25 bg-surface p-4" aria-labelledby="own-locker-title">
         <div className="flex items-center gap-3">

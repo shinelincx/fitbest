@@ -48,7 +48,7 @@ export function TrainingStepButton({ label, direction, target, step, min, max, d
   }, [])
 
   return <button ref={button} type="button" aria-label={label} disabled={disabled}
-    className="grid h-11 min-w-11 touch-none select-none place-items-center rounded-md bg-text px-1 text-xl font-bold text-bg disabled:opacity-30"
+    className="grid h-11 min-w-11 touch-none select-none place-items-center rounded-md bg-text px-1 text-bg disabled:opacity-30"
     onContextMenu={event => event.preventDefault()}
     onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0 || held.current) return
@@ -82,6 +82,9 @@ export function TrainingStepButton({ label, direction, target, step, min, max, d
     }}
     onPointerCancel={cancel} onLostPointerCapture={cancel}
     onClick={event => { if (event.detail === 0 && !disabled) onCommit(target) }}>
-    {direction < 0 ? '−' : '+'}
+    <span aria-hidden="true" className="pointer-events-none relative size-4">
+      <span className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-current" />
+      {direction > 0 && <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 rounded-full bg-current" />}
+    </span>
   </button>
 }

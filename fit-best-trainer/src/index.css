@@ -83,6 +83,44 @@ body {
   height: 0;
 }
 
+.gym-picker-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.gym-picker-list::-webkit-scrollbar-track {
+  background: var(--color-surface-2);
+  border-radius: 999px;
+}
+
+.gym-picker-list::-webkit-scrollbar-thumb {
+  background: var(--color-text-sub);
+  border-radius: 999px;
+}
+
+.fitbest-loading-orbit {
+  border: 3px solid var(--color-surface-2);
+  border-top-color: var(--color-primary);
+  border-right-color: var(--color-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fitbest-loading-orbit {
+    animation: fitbest-orbit 900ms linear infinite;
+  }
+
+  .fitbest-loading-mark {
+    animation: fitbest-breathe 900ms ease-in-out infinite alternate;
+  }
+}
+
+@keyframes fitbest-orbit {
+  to { transform: rotate(1turn); }
+}
+
+@keyframes fitbest-breathe {
+  from { transform: scale(.94); }
+  to { transform: scale(1.05); }
+}
 /* Page load staggered reveal */
 @keyframes revealUp {
   from {
@@ -121,4 +159,16 @@ body {
 }
 .sheet-up {
   animation: sheetUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.android-app body {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.android-app :is(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
 }

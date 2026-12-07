@@ -39,7 +39,7 @@ export default function LogoutSection() {
                     return
                   }
                   toast(t('已退出登录'))
-                  navigate('/profile', { replace: true })
+                  navigate('/', { replace: true })
                 }}
                 className="flex-1 rounded-md bg-text py-2.5 text-sm font-semibold text-bg"
               >

@@ -8,6 +8,19 @@ import { DeviceProvider } from './context/DeviceContext'
 import NativeRuntime from './platform/NativeRuntime'
 import { initPwa } from './platform/pwa'
 
+import { isAndroid } from './platform/runtime'
+
+if (isAndroid) {
+  document.documentElement.classList.add('android-app')
+
+  const preventPageSelection = (event: Event) => {
+    const target = event.target
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea'))) return
+    event.preventDefault()
+  }
+  document.addEventListener('contextmenu', preventPageSelection, true)
+  document.addEventListener('selectstart', preventPageSelection, true)
+}
 initPwa()
 
 createRoot(document.getElementById('root')!).render(

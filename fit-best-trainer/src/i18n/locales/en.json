@@ -14,6 +14,7 @@
   "身体摘要读取失败": "Couldn’t load body measurements",
   "身体资料选填，用于完善个人档案。": "Body measurements are optional.",
   "{{label}}需填写 {{min}}–{{max}} 范围内的整数": "Enter a whole number from {{min}} to {{max}} for {{label}}.",
+  "查看明细": "View details",
   "发现新版本": "New version available",
   "版本 {{version}}": "Version {{version}}",
   "更新说明": "What’s new",
@@ -889,6 +890,9 @@
   "暂无消息": "No messages yet",
   "消息分页": "Message pages",
   "查看预约": "View reservation",
+  "门店预约": "Gym reservations",
+  "约个时间，去门店练练吧": "Pick a time and come train with us",
+  "选择门店，预约到店时段": "Choose a gym and reserve a time slot",
   "请在手机网页版查看预约": "Open the mobile website to view the reservation",
   "标记已读失败，请重试": "Could not mark as read. Try again.",
   "{{count}} 条未读消息": "{{count}} unread messages"

@@ -1,5 +1,5 @@
 import MessageCenterLink from '../components/MessageCenterLink'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
@@ -7,8 +7,8 @@ import {
   ArrowUpRight,
   ChevronRight,
   Dumbbell,
-  FileCheck,
   ScanLine,
+  Store,
 } from 'lucide-react'
 import { useTrainingOverview } from '../hooks/useTrainingOverview'
 import { MACHINES, EXTERNAL_APPS } from '../mock/data'
@@ -28,9 +28,9 @@ import { useToast } from '../components/Toast'
 import { WeekBars } from '../components/Charts'
 import { formatDate, startOfWeek } from '../utils/stats'
 import { getPrefs } from '../utils/prefs'
-import { CmReportDraftExpiredError, readCmReportDraftState, saveCmReportDraft } from '../utils/cmReportDraft'
-import { CM_REPORT_IMPORT_PATH } from '../utils/loginReturn'
-import { isNative, openExternal } from '../platform/runtime'
+import { CmReportDraftExpiredError, stageCmReportDraft } from '../utils/cmReportDraft'
+import { CM_REPORT_IMPORT_PATH, STORE_RESERVATION_GYMS_PATH } from '../utils/loginReturn'
+import { isNative, openExternal, supportsDoorAccess } from '../platform/runtime'
 import { dismissAppUpdate, useAppUpdates } from '../platform/appUpdates'
 
 // 是否 HD 平板版（由 .env.hd 的 VITE_BUILD=hd 决定）
@@ -68,7 +68,6 @@ export default function Home() {
   const { t } = useTranslation()
   const [scanOpen, setScanOpen] = useState(false)
   const [connectingFromScan, setConnectingFromScan] = useState(false)
-  const [pendingReport, setPendingReport] = useState(false)
   const [deviceLogin, setDeviceLogin] = useState<{ scanId: string; userId: string | null } | null>(null)
   const update = useAppUpdates(state => state.automaticUpdate)
   const { devices, connectDevice, machineNavigation } = useDevices()
@@ -77,36 +76,10 @@ export default function Home() {
   const toast = useToast()
   const navigate = useNavigate()
   const location = useLocation()
+  const scanSequence = useRef(0)
+  const reportOwner = user && !sessionExpired && hasAccessFor(user.id) ? user.id : undefined
 
-  useEffect(() => {
-    let mounted = true
-    let refreshTimer: number | undefined
-    function refreshDraft() {
-      void readCmReportDraftState().then(({ draft }) => {
-        if (!mounted) return
-        window.clearTimeout(refreshTimer)
-        setPendingReport(Boolean(draft))
-        const preview = draft && readCmReportPreview(draft.qrPayload)
-        if (preview) refreshTimer = window.setTimeout(refreshDraft, Math.max(0, preview.expiresAt - Date.now()))
-      }).catch(() => {
-        if (!mounted) return
-        window.clearTimeout(refreshTimer)
-        setPendingReport(false)
-      })
-    }
-    function refreshVisibleDraft() {
-      if (document.visibilityState === 'visible') refreshDraft()
-    }
-    refreshDraft()
-    window.addEventListener('focus', refreshDraft)
-    document.addEventListener('visibilitychange', refreshVisibleDraft)
-    return () => {
-      mounted = false
-      window.clearTimeout(refreshTimer)
-      window.removeEventListener('focus', refreshDraft)
-      document.removeEventListener('visibilitychange', refreshVisibleDraft)
-    }
-  }, [])
+  useEffect(() => () => { scanSequence.current++ }, [reportOwner])
 
   useEffect(() => {
     const scanId = location.state?.deviceLoginScanId
@@ -116,6 +89,7 @@ export default function Home() {
   }, [location.state, navigate, user])
 
   const handleScanned = useCallback(async (raw: string) => {
+    const sequence = ++scanSequence.current
     setScanOpen(false)
     const report = parseCmReportQr(raw)
     if (report.kind === 'report') {
@@ -134,16 +108,10 @@ export default function Home() {
         return
       }
       try {
-        const { draft: pending } = await readCmReportDraftState()
-        const stored = pending ? pending.qrPayload === report.qrPayload : await saveCmReportDraft({
-          qrPayload: report.qrPayload,
-          requestId: crypto.randomUUID(),
-          saveMode: 'SAVE_FULL',
-          ownerId: user && hasAccessFor(user.id) ? user.id : undefined,
-        })
-        if (!stored) toast(t('请先处理待导入的体测报告，再扫描新码。'))
-        navigate(CM_REPORT_IMPORT_PATH)
+        const draftId = await stageCmReportDraft(report.qrPayload, reportOwner)
+        if (sequence === scanSequence.current) navigate(CM_REPORT_IMPORT_PATH + '?draft=' + draftId)
       } catch (error) {
+        if (sequence !== scanSequence.current) return
         toast(t(error instanceof CmReportDraftExpiredError
           ? '体测报告码已失效，请在秤端重新出码。' : '体测报告暂存失败，请重试。'))
       }
@@ -185,7 +153,7 @@ export default function Home() {
     const alreadyConnected = device.connected && (!hit.name || device.name?.toLowerCase() === hit.name.toLowerCase())
     setConnectingFromScan(true)
     try {
-      if (alreadyConnected || await connectDevice(hit.type, undefined, hit.name || undefined, Boolean(hit.name))) {
+      if ((alreadyConnected || await connectDevice(hit.type, undefined, hit.name || undefined, Boolean(hit.name))) && sequence === scanSequence.current) {
         navigate(`/train/${hit.type}`)
       }
     } catch {
@@ -193,7 +161,7 @@ export default function Home() {
     } finally {
       setConnectingFromScan(false)
     }
-  }, [connectDevice, devices, machineNavigation, navigate, sessionExpired, t, toast, user])
+  }, [connectDevice, devices, machineNavigation, navigate, reportOwner, sessionExpired, t, toast, user])
 
   const onDeviceLoginConfirmed = useCallback(() => {
     setDeviceLogin(null)
@@ -263,13 +231,6 @@ export default function Home() {
           </button>
         </div>
       </header>
-
-      {pendingReport && <Link to={CM_REPORT_IMPORT_PATH}
-        className="mt-5 flex min-h-12 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2.5 text-sm font-semibold">
-        <FileCheck size={18} aria-hidden="true" className="shrink-0 text-primary" />
-        <span className="flex-1">{t('待导入体测报告')}</span>
-        <ChevronRight size={16} aria-hidden="true" className="text-text-sub" />
-      </Link>}
 
       {reminderDue && (
         <Link
@@ -395,6 +356,21 @@ export default function Home() {
         </div>
       </section>
 
+      {supportsDoorAccess && (
+        <section className="reveal reveal-3 mt-3">
+          <Link to={STORE_RESERVATION_GYMS_PATH}
+            className="flex items-center gap-3 rounded-md border border-border bg-surface p-4 transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:scale-[0.98]">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm bg-surface-2 text-primary">
+              <Store size={19} aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-base font-bold">{t('门店预约')}</h2>
+              <p className="mt-0.5 text-[13px] text-text-sub">{t('约个时间，去门店练练吧')}</p>
+            </div>
+            <ChevronRight size={14} className="shrink-0 text-text-sub" aria-hidden="true" />
+          </Link>
+        </section>
+      )}
       {/* 力量训练 */}
       <section className="reveal reveal-3 mt-3">
         <Link
