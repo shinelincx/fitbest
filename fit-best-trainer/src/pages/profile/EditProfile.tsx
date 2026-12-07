@@ -9,7 +9,7 @@ import { useToast } from '../../components/Toast'
 import { useAuth } from '../../context/AuthContext'
 import { isCloudAccount, type Account, type ProfilePatch } from '../../utils/auth'
 import { fileToAvatar } from '../../utils/image'
-import { bodyNumbers, habitNumbers, profileNumbers } from '../../utils/profileNumbers'
+import { bodyNumbers, habitNumbers, numberDraft, profileNumbers } from '../../utils/profileNumbers'
 
 const inputClass =
   'mt-1.5 min-h-11 w-full rounded-md border border-border bg-surface px-4 py-3 text-base outline-none placeholder:text-text-sub/70 focus:border-text'
@@ -165,10 +165,6 @@ const genderOptions = [
   { value: 'other', label: '保密' },
 ] as const
 
-function numberDraft(user: Account) {
-  return Object.fromEntries(profileNumbers.map(({ id }) => [id, String(user[id] ?? '')]))
-}
-
 const goalFields = [
   { id: 'goalSessions', label: '训练次数', max: 100 },
   { id: 'goalMinutes', label: '训练时长（分钟）', max: 10000 },
@@ -185,6 +181,7 @@ function EditDetails({ user: initial }: { user: Account }) {
   const [gender, setGender] = useState<NonNullable<Account['gender']> | ''>(user.gender ?? '')
   const [birthDate, setBirthDate] = useState(user.birthDate ?? '')
   const [numbers, setNumbers] = useState(() => numberDraft(user))
+  const [measurementRevision, setMeasurementRevision] = useState(0)
   const [preferences, setPreferences] = useState(user.sportPreferences ?? [])
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
@@ -256,6 +253,7 @@ function EditDetails({ user: initial }: { user: Account }) {
     try {
       const saved = await updateProfile(patch)
       setUser(saved)
+      setMeasurementRevision(previous => previous + 1)
       setNickname(saved.nickname)
       setAvatar(saved.avatar ?? '')
       setGender(saved.gender ?? '')
@@ -309,7 +307,7 @@ function EditDetails({ user: initial }: { user: Account }) {
               setError(null)
             }} render={(v, change) => <BirthdayPicker value={v} today={today} onChange={change} />} />
           {bodyNumbers.map(numberField)}
-          {isCloudAccount() && <BodyComposition userId={user.id} />}
+          {isCloudAccount() && <BodyComposition key={measurementRevision} userId={user.id} />}
         </div>
       </section>
       <section className="px-1">

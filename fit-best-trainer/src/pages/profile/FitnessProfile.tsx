@@ -6,7 +6,7 @@ import PageHeader from '../../components/PageHeader'
 import { useAuth } from '../../context/AuthContext'
 import { type Account, type ClearableProfileField, type ProfilePatch } from '../../utils/auth'
 import { loginReturn } from '../../utils/loginReturn'
-import { profileNumbers } from '../../utils/profileNumbers'
+import { numberDraft, profileNumbers } from '../../utils/profileNumbers'
 
 const fieldClass = 'mt-1.5 min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2'
 
@@ -24,7 +24,7 @@ function FitnessForm({ user }: { user: Account }) {
   const scan = typeof scanId === 'string' && /^[a-f0-9]{32}$/.test(scanId)
   const returnTo = scan ? '/' : loginReturn(location.state?.returnTo)
   const returnState = scan ? { deviceLoginScanId: scanId } : undefined
-  const [values, setValues] = useState(() => Object.fromEntries(profileNumbers.map(({ id }) => [id, String(user[id] ?? '')])))
+  const [values, setValues] = useState(() => numberDraft(user))
   const [birthDate, setBirthDate] = useState(user.birthDate ?? '')
   const [preferences, setPreferences] = useState(user.sportPreferences ?? [])
   const [busy, setBusy] = useState(false)
@@ -76,14 +76,18 @@ function FitnessForm({ user }: { user: Account }) {
     <form onSubmit={submit} aria-busy={busy}>
       <fieldset disabled={busy} className="grid grid-cols-2 gap-4">
         <label className="col-span-2 text-sm">{t('生日')}
-          <input type="date" min="1900-01-01" max={maxBirthDate} value={birthDate} className={fieldClass}
+          <input type="date" min={birthDate === user.birthDate ? undefined : '1900-01-01'}
+            max={birthDate === user.birthDate ? undefined : maxBirthDate} value={birthDate} className={fieldClass}
             onChange={event => setBirthDate(event.target.value)} />
         </label>
-        {profileNumbers.map(({ id, label, min, max, step }) => <label key={id} className="text-sm">
-          {t(label)}<input type="number" inputMode={step === 1 ? 'numeric' : 'decimal'} min={min} max={max}
-            step={step} value={values[id]} className={fieldClass}
-            onChange={event => setValues({ ...values, [id]: event.target.value })} />
-        </label>)}
+        {profileNumbers.map(({ id, label, min, max, step }) => {
+          const unchanged = values[id] !== '' && Number(values[id]) === user[id]
+          return <label key={id} className="text-sm">
+            {t(label)}<input type="number" inputMode={step === 1 ? 'numeric' : 'decimal'}
+              min={unchanged ? undefined : min} max={unchanged ? undefined : max} step={unchanged ? 'any' : step}
+              value={values[id]} className={fieldClass} onChange={event => setValues({ ...values, [id]: event.target.value })} />
+          </label>
+        })}
         <SportPreferences value={preferences} onChange={setPreferences} />
         {error && <p role="alert" className="col-span-2 text-sm text-danger">{error}</p>}
         <button type="submit" className="col-span-2 min-h-11 rounded-md bg-text text-bg">{t('保存资料')}</button>

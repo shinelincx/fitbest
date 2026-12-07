@@ -26,10 +26,10 @@ async function session() {
 }
 
 async function verify(page, type, target) {
-  if (type === 'email') await page.getByRole('button', { name: '邮箱', exact: true }).click()
-  await page.locator(type === 'email' ? '#email' : '#phone').fill(target)
   const wait = (nextVerification.get(target) ?? 0) - Date.now()
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
+  if (type === 'email') await page.getByRole('button', { name: '邮箱', exact: true }).click()
+  await page.locator(type === 'email' ? '#email' : '#phone').fill(target)
   const delivery = page.waitForResponse(response => response.url().endsWith('/' + type + '/send'))
   await page.getByRole('button', { name: '获取验证码', exact: true }).click()
   const delivered = await delivery
@@ -72,16 +72,18 @@ try {
   await second.page.getByRole('link', { name: '编辑资料', exact: true }).click()
   await expect(second.page.getByRole('button', { name: /体重（kg）.*68\.5/ })).toBeVisible()
   await expect(second.page.getByLabel('跑步', { exact: true })).toBeChecked()
+  await expect(second.page.getByLabel('体脂率', { exact: true })).toHaveText('未测量')
   await second.page.getByRole('button', { name: /每周运动次数/ }).click()
   const edit = second.page.getByRole('dialog', { name: '每周运动次数' })
   await edit.getByRole('textbox', { name: '每周运动次数' }).fill('4')
   await edit.getByRole('button', { name: '确定' }).click()
-  const updated = second.page.waitForResponse(response => response.url().endsWith('/me') && response.request().method() === 'PATCH')
-  await second.page.getByRole('button', { name: '保存资料' }).click()
-  const result = await updated
+  const [result] = await Promise.all([
+    second.page.waitForResponse(response => response.url().endsWith('/me') && response.request().method() === 'PATCH'),
+    second.page.waitForResponse(response => response.url().endsWith('/me/body-summary') && response.ok()),
+    second.page.getByRole('button', { name: '保存资料' }).click(),
+  ])
   assert.equal(result.status(), 200)
   assert.deepEqual(result.request().postDataJSON(), { habitSessions: 4 })
-  await expect(second.page.getByText('资料已保存')).toBeVisible()
   await second.page.reload()
   await expect(second.page.getByRole('button', { name: /每周运动次数.*4/ })).toBeVisible()
   await expect(second.page.getByRole('button', { name: /体重（kg）.*68\.5/ })).toBeVisible()
@@ -149,10 +151,41 @@ try {
     await expect(measured.page.getByRole('button', { name: /每次运动时长（分钟）.*45/ })).toBeVisible()
     for (const sport of ['跑步', '游泳']) await expect(measured.page.getByLabel(sport, { exact: true })).toBeChecked()
     if (process.env.FITBEST_PROFILE_SCREENSHOT) {
+      await measured.page.getByText('登录成功', { exact: true }).waitFor({ state: 'hidden' })
       await measured.page.screenshot({ path: process.env.FITBEST_PROFILE_SCREENSHOT, fullPage: true })
+      await measured.page.getByRole('checkbox', { name: '其他', exact: true }).scrollIntoViewIfNeeded()
+      await measured.page.screenshot({ path: process.env.FITBEST_PROFILE_SCREENSHOT.replace(/\.png$/, '-habits.png') })
     }
+    await measured.page.getByRole('button', { name: '返回' }).click()
+    await measured.page.getByRole('link', { name: '体测记录', exact: true }).click()
+    await measured.page.getByRole('link').filter({ hasText: /71\.5/ }).click()
+    await expect(measured.page.getByRole('heading', { name: '体测详情' })).toBeVisible()
+    await expect(measured.page.getByText('71.5', { exact: true })).toBeVisible()
     await measured.context.close()
     console.log('PASS · 已绑定设备测量后的统一资料及两个只读指标')
+  }
+  if (process.env.FITBEST_PROFILE_PENDING_PHONE) {
+    // This pending-registration fixture already has a device-measured weight beyond the manual-entry range.
+    const pending = await session()
+    await pending.page.goto(web.href + '#/login')
+    await verify(pending.page, 'sms', process.env.FITBEST_PROFILE_PENDING_PHONE)
+    const weight = pending.page.getByLabel('体重（kg）', { exact: true })
+    await expect(weight).toHaveValue('350')
+    await weight.fill('351')
+    await pending.page.getByRole('button', { name: '保存资料' }).click()
+    await expect(weight).toBeFocused()
+    await weight.fill('350')
+    await pending.page.getByLabel('每次运动时长（分钟）', { exact: true }).fill('35')
+    const saved = pending.page.waitForResponse(response => response.url().endsWith('/me') && response.request().method() === 'PATCH')
+    await pending.page.getByRole('button', { name: '保存资料' }).click()
+    const result = await saved
+    assert.equal(result.status(), 200)
+    assert.deepEqual(result.request().postDataJSON(), { fitnessSetup: 'saved', habitMinutes: 35 })
+    await pending.page.getByRole('link', { name: '编辑资料', exact: true }).click()
+    await expect(pending.page.getByRole('button', { name: /体重（kg）.*350/ })).toBeVisible()
+    await expect(pending.page.getByRole('button', { name: /每次运动时长（分钟）.*35/ })).toBeVisible()
+    await pending.context.close()
+    console.log('PASS · 已有设备测量的注册引导能独立保存习惯，手填体重仍校验范围')
   }
 } finally {
   await browser.close()

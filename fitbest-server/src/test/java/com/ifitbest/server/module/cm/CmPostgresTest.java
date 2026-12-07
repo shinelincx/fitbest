@@ -515,6 +515,27 @@ class CmPostgresTest {
     }
 
     @Test
+    void aDeviceClockAheadOfTheServerDoesNotBlockManualChanges() {
+        clearProfile(alice);
+        String mobile = jwt.signAccess(alice.toString());
+        String key = provisionRegistered(serial);
+        Session session = signIn(serial, key, mobile);
+        String uid = ok(bind(serial, key, session.scanId(), session.access())).path("cmUid").asText();
+        String summary = "/api/v1/me/body-summary";
+        var ahead = measurement(serial, uid, "one-minute-ahead", 75);
+        ahead.putAll(Map.of("timestamp", Instant.now().plusSeconds(60).toEpochMilli(), "height", 171, "fat", 23));
+        code(cm(HttpMethod.POST, "/cm/bodyData", ahead, serial, key), 200);
+
+        var updated = ok(call(HttpMethod.PATCH, "/api/v1/me", Map.of("heightCm", 175.5, "weightKg", 69.2),
+            mobile, null, null));
+        assertThat(updated.path("heightCm").asDouble()).isEqualTo(175.5);
+        assertThat(updated.path("weightKg").asDouble()).isEqualTo(69.2);
+        var current = ok(get(summary, mobile));
+        assertThat(current.path("fatPercentage").isNull()).isTrue();
+        assertThat(ok(get("/api/v1/me/body-measurements", mobile)).path("items").size()).isEqualTo(1);
+    }
+
+    @Test
     void onlyValidFieldsOfTimedBoundReportsUpdateTheProfile() {
         clearProfile(alice);
         String mobile = jwt.signAccess(alice.toString());

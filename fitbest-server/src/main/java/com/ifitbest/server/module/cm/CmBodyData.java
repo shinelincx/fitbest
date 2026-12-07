@@ -68,7 +68,7 @@ record CmBodyData(String infoId, UUID uid, OffsetDateTime measuredAt, Integer se
     }
 
     void applyTo(User user) {
-        if (measuredAt == null || measuredAt.isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(5))
+        if (measuredAt == null || measuredAt.isAfter(OffsetDateTime.now(ZoneOffset.UTC))
             || "failed".equals(result)) return;
         boolean composition = "composition".equals(result);
         var rawMuscle = data.path("muscleKg");
