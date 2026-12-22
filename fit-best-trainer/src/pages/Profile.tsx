@@ -24,6 +24,7 @@ import {
   Trophy,
 } from 'lucide-react'
 import Avatar from '../components/Avatar'
+import { LifetimeTotals } from '../components/TrainingOverviewCharts'
 import WeeklyShareSheet from '../components/WeeklyShareSheet'
 import { useAuth } from '../context/AuthContext'
 import { useTrainingOverview } from '../hooks/useTrainingOverview'
@@ -213,22 +214,12 @@ export default function Profile() {
                 {overview.failed && overview.online && <button type="button" className="underline" onClick={overview.retry}>{t('重试')}</button>}
               </p>
             )}
-            <div className="grid grid-cols-2 gap-2 hd:lg:gap-3">
-              {[
-                { label: '总次数', value: `${summary.count}`, unit: '次' },
-                { label: '总时长', value: formatDuration(summary.durationSec) },
-                { label: '总距离', value: formatDistance(summary.distanceM) },
-                { label: '总消耗', value: `${summary.calories}`, unit: 'kcal' },
-              ].map((it) => (
-                <div key={it.label} className="rounded-md border border-border bg-surface px-3 py-3 hd:lg:px-4 hd:lg:py-4">
-                  <p className="whitespace-nowrap font-mono text-lg font-bold tabular-nums hd:lg:text-xl">
-                    {it.value}
-                    {it.unit && <span className="ml-1 font-body text-[11px] font-normal text-text-sub">{t(it.unit)}</span>}
-                  </p>
-                  <p className="mt-0.5 text-[13px] text-text-sub">{t(it.label)}</p>
-                </div>
-              ))}
-            </div>
+            <LifetimeTotals allowWide={import.meta.env.VITE_BUILD === 'hd'} metrics={[
+              { label: t('总次数'), value: summary.count, unit: t('次') },
+              { label: t('总时长'), value: formatDuration(summary.durationSec) },
+              { label: t('总距离'), value: formatDistance(summary.distanceM) },
+              { label: t('总消耗'), value: summary.calories, unit: t('kcal') },
+            ]} />
           </section>
         </div>
 

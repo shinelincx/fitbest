@@ -1,0 +1,35 @@
+{
+  "name": "fitbest-native",
+  "version": "1.0.6",
+  "private": true,
+  "main": "index.tsx",
+  "dependencies": {
+    "expo": "58.1.2",
+    "react": "19.3.1",
+    "react-native": "0.88.2",
+    "react-native-ble-plx": "3.5.1",
+    "base64-js": "1.5.1",
+    "expo-secure-store": "58.0.4",
+    "expo-crypto": "58.0.9",
+    "expo-sqlite": "58.0.18",
+    "expo-camera": "58.0.14",
+    "react-native-nfc-manager": "4.3.1",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-svg": "15.16.0",
+    "lucide-react-native": "1.89.0",
+    "expo-application": "58.1.2",
+    "expo-sharing": "58.0.24",
+    "expo-document-picker": "58.0.5",
+    "expo-image-picker": "58.0.10",
+    "expo-file-system": "58.0.17",
+    "expo-image-manipulator": "58.0.16",
+    "@react-native-community/datetimepicker": "9.2.1"
+  },
+  "expo": {
+    "autolinking": {
+      "searchPaths": [
+        "../node_modules"
+      ]
+    }
+  }
+}

@@ -3,17 +3,12 @@ import { Bluetooth, LoaderCircle, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { scanNearbyDevices } from '../platform/ble/native'
 import type { BleDeviceRef } from '../platform/ble'
+import type { BluetoothSearchRequest } from '../platform/ble/searchRequest'
 
 const LIST_REFRESH_MS = 3000
 const SEARCH_HINT_DELAY_MS = 30_000
 
-export interface BluetoothSearchRequest {
-  allowUnfiltered?: boolean
-  autoSelect?: boolean
-  deviceTypeLabel?: (device: BleDeviceRef) => string | undefined
-  matches: (device: BleDeviceRef, services: string[]) => boolean
-  finish: (device: BleDeviceRef | null, error?: unknown) => void
-}
+export type { BluetoothSearchRequest } from '../platform/ble/searchRequest'
 
 export default function BluetoothSearchDialog({ request }: { request: BluetoothSearchRequest }) {
   const { t } = useTranslation()

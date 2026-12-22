@@ -7,7 +7,8 @@ import PageHeader from '../../components/PageHeader'
 import { request } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
 import { useNativeBack } from '../../platform/NativeRuntime'
-import type { Booking } from './StoreReservations'
+import type { Booking } from '../../api/storeReservationModel'
+import { nextStorageWindow } from '../../api/lockerWindow'
 
 const api = '/me/lockers'
 const card = 'rounded-lg border border-border bg-surface p-4'
@@ -36,26 +37,6 @@ type BoxList = { gym: Gym; canStore: boolean; boxes: Box[] }
 type Result = { result: string }
 type Open = 'deposit' | 'add' | 'pickup'
 const pickupAccepted = (result: string | null) => result === 'opened' || result === 'acknowledged'
-
-function nextStorageWindow(bookings: Booking[], gymId: string, now: number) {
-  const windows = bookings
-    .filter(booking => booking.gym_id === gymId && booking.state === 'confirmed')
-    .map(booking => ({
-      opensAt: Date.parse(booking.opens_at), endsAt: Date.parse(booking.ends_at),
-      timezone: booking.timezone,
-    }))
-    .filter(({ opensAt, endsAt }) => opensAt < endsAt && now < endsAt)
-    .sort((a, b) => a.opensAt - b.opensAt)
-  const [nearest, ...following] = windows
-  if (!nearest) return
-
-  let endsAt = nearest.endsAt
-  for (const window of following) {
-    if (window.opensAt > endsAt) break
-    endsAt = Math.max(endsAt, window.endsAt)
-  }
-  return { ...nearest, endsAt }
-}
 
 export default function StoreLockers() {
   const { t, i18n } = useTranslation()

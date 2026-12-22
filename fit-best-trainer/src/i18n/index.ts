@@ -1,5 +1,6 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { localData } from '../platform/localData'
 
 // 支持的语言；中文为源语言（代码里的中文原文即 key，无需中文翻译文件）
 export const LANGS = [
@@ -29,13 +30,13 @@ const loaders: Record<OtherLang, () => Promise<{ default: Record<string, string>
 }
 
 export function getLangSetting(): LangSetting {
-  const v = localStorage.getItem(LANG_KEY)
+  const v = localData.getItem(LANG_KEY)
   return LANGS.some((l) => l.code === v) ? (v as LangCode) : 'system'
 }
 
 function resolve(setting: LangSetting): LangCode {
   if (setting !== 'system') return setting
-  const nav = (navigator.language || 'zh-CN').toLowerCase()
+  const nav = (globalThis.navigator?.language || Intl.DateTimeFormat().resolvedOptions().locale || 'zh-CN').toLowerCase()
   if (nav.startsWith('zh')) return 'zh-CN'
   const hit = LANGS.find((l) => l.code !== 'zh-CN' && nav.startsWith(l.code))
   return hit ? hit.code : 'en'
@@ -53,14 +54,14 @@ void i18n.use(initReactI18next).init({
 })
 
 export async function setLanguage(setting: LangSetting): Promise<void> {
-  localStorage.setItem(LANG_KEY, setting)
+  localData.setItem(LANG_KEY, setting)
   const lang = resolve(setting)
   if (lang !== 'zh-CN' && !i18n.hasResourceBundle(lang, 'translation')) {
     const mod = await loaders[lang as OtherLang]()
     i18n.addResourceBundle(lang, 'translation', mod.default, true, true)
   }
   await i18n.changeLanguage(lang)
-  document.documentElement.lang = lang
+  if (typeof document !== 'undefined') document.documentElement.lang = lang
 }
 
 export function currentLangLabel(): string {

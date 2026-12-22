@@ -1,23 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ApiError, request } from '../api/client'
+import { ApiError } from '../api/client'
+import { formatDeviceLoginName, submitDeviceLogin, type DeviceLoginPreview } from '../api/deviceLogin'
 import { useNativeBack } from '../platform/NativeRuntime'
 
-interface Preview {
-  deviceName: string | null
-}
-
-export function parseDeviceLoginQr(raw: string): { scanId: string | null } | null {
-  if (!raw.trimStart().startsWith('{')) return null
-  try {
-    const payload = JSON.parse(raw)
-    if (payload?.type !== 'fitbest.device-login') return null
-    const { version, scanId } = payload
-    return { scanId: version === 1 && typeof scanId === 'string' && /^[a-f0-9]{32}$/.test(scanId) ? scanId : null }
-  } catch {
-    return null
-  }
-}
+export { parseDeviceLoginQr } from '../api/deviceLogin'
 
 export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, onConfirmed }: {
   scanId: string
@@ -29,7 +16,7 @@ export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, o
   const { t } = useTranslation()
   const dialog = useRef<HTMLDialogElement>(null)
   const active = useRef<AbortController | null>(null)
-  const [preview, setPreview] = useState<Preview | null>(null)
+  const [preview, setPreview] = useState<DeviceLoginPreview | null>(null)
   const [busy, setBusy] = useState(Boolean(userId))
   const [error, setError] = useState<number | null>(null)
 
@@ -49,9 +36,7 @@ export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, o
     setError(null)
     const timeout = window.setTimeout(() => controller.abort(), 10_000)
     try {
-      const result = await request<Preview>(`/auth/device-login/${operation}`, {
-        method: 'POST', body: { scanId }, userId, signal: controller.signal,
-      })
+      const result = await submitDeviceLogin(operation, scanId, userId, controller.signal)
       if (active.current !== controller) return
       if (operation === 'inspect') setPreview(result)
       else onConfirmed()
@@ -91,7 +76,7 @@ export default function DeviceLoginDialog({ scanId, userId, onClose, onSignIn, o
         </p>
       ) : preview && !unavailable ? (
         <div className="mt-3 rounded-xl bg-surface p-4">
-          <p className="break-words text-sm font-semibold">{preview.deviceName?.trim().replace(/\s*·\s*[a-f\d]{32}$/i, '').trim() || t('设备端应用')}</p>
+          <p className="break-words text-sm font-semibold">{formatDeviceLoginName(preview.deviceName) || t('设备端应用')}</p>
         </div>
       ) : null}
       {busy && <p role="status" className="mt-3 text-sm text-text-sub">{t('正在处理…')}</p>}

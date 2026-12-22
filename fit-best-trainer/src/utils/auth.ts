@@ -5,6 +5,7 @@
 import { loadJSON, removeKey, saveJSON } from './storage'
 import i18n from '../i18n'
 import { clearTokens, getAccessUserId, request, setTokens } from '../api/client'
+import { codeLogin, passwordLogin, revokeCloudSession, sendCloudCode, type CodeDelivery, type CodeScene } from '../api/cloudLogin'
 import { clearCmReportDraftOnLogout } from './cmReportDraft'
 
 export interface Account {
@@ -41,7 +42,7 @@ export type ProfilePatch = Partial<
 
 export type IdentityKind = 'phone' | 'email' | 'wechat'
 export type Verification = { channel: 'phone' | 'email'; code: string }
-export type CodeDelivery = { devCode?: string; cooldown?: number; expiresIn?: number }
+export type { CodeDelivery } from '../api/cloudLogin'
 
 const USERS_KEY = 'fitbest:users'
 const SESSION_KEY = 'fitbest:session'
@@ -280,7 +281,6 @@ function consumeCode(purpose: 'sms' | 'email', target: string, code: string) {
   saveJSON(CODES_KEY, codes)
 }
 
-type CodeScene = 'login' | 'bind'
 
 export function sendSecurityCode(id: string, channel: Verification['channel']): Promise<CodeDelivery> {
   if (!isCloudUser(id)) throw new Error(i18n.t('请先登录'))
@@ -291,22 +291,14 @@ export async function sendSmsCode(phone: string, scene: CodeScene = 'login'): Pr
   const p = phone.trim()
   if (!PHONE_RE.test(p)) throw new Error('请输入正确的 11 位手机号')
   if (scene === 'bind' && !isCloudAccount()) return { devCode: issueCode('sms', p), cooldown: 60, expiresIn: 300 }
-  return request<CodeDelivery>('/auth/sms/send', {
-    method: 'POST',
-    body: { phone: p, scene },
-    noRefresh: true,
-  })
+  return sendCloudCode('sms', p, scene)
 }
 
 export async function sendEmailCode(email: string, scene: CodeScene = 'login'): Promise<CodeDelivery> {
   const e = normalizeEmail(email)
   if (!EMAIL_RE.test(e)) throw new Error('请输入正确的邮箱地址')
   if (scene === 'bind' && !isCloudAccount()) return { devCode: issueCode('email', e), cooldown: 60, expiresIn: 300 }
-  return request<CodeDelivery>('/auth/email/send', {
-    method: 'POST',
-    body: { email: e, scene },
-    noRefresh: true,
-  })
+  return sendCloudCode('email', e, scene)
 }
 
 // —— 本地账号（游客 / 演示遗留数据）——
@@ -329,34 +321,21 @@ export async function registerAccount(input: {
   return cloudLogin(result)
 }
 
-export async function loginAccount(phone: string, password: string): Promise<Account> {
-  const result = await request<LoginResult>('/auth/password/login', {
-    method: 'POST',
-    body: { account: phone.trim(), password, device: 'trainer-web' },
-    noRefresh: true,
-  })
-  return cloudLogin(result)
+export async function loginAccount(phone: string, password: string, device = 'trainer-web'): Promise<Account> {
+  return cloudLogin(await passwordLogin<LoginResult>(phone, password, device))
 }
 
-export async function loginWithSms(phone: string, code: string, existingOnly?: boolean): Promise<Account> {
+export async function loginWithSms(phone: string, code: string, existingOnly?: boolean, device = 'trainer-web'): Promise<Account> {
   const p = phone.trim()
   if (!PHONE_RE.test(p)) throw new Error('请输入正确的 11 位手机号')
-  const result = await request<LoginResult>('/auth/sms/login', {
-    method: 'POST',
-    body: { phone: p, code: code.trim(), device: 'trainer-web', existingOnly },
-    noRefresh: true,
-  })
+  const result = await codeLogin<LoginResult>('sms', p, code, device, existingOnly)
   return cloudLogin(result)
 }
 
-export async function loginWithEmail(email: string, code: string, existingOnly?: boolean): Promise<Account> {
+export async function loginWithEmail(email: string, code: string, existingOnly?: boolean, device = 'trainer-web'): Promise<Account> {
   const e = normalizeEmail(email)
   if (!EMAIL_RE.test(e)) throw new Error('请输入正确的邮箱地址')
-  const result = await request<LoginResult>('/auth/email/login', {
-    method: 'POST',
-    body: { email: e, code: code.trim(), device: 'trainer-web', existingOnly },
-    noRefresh: true,
-  })
+  const result = await codeLogin<LoginResult>('email', e, code, device, existingOnly)
   return cloudLogin(result)
 }
 
@@ -477,9 +456,8 @@ export async function logoutAccount(): Promise<void> {
     const userId = id.slice(CLOUD_PREFIX.length)
     const subject = getAccessUserId()
     if (subject && subject !== userId) return
-    const refresh = localStorage.getItem('fitbest:refresh')
     try {
-      await request('/auth/logout', { method: 'POST', body: refresh ? { refreshToken: refresh } : {}, userId })
+      await revokeCloudSession(userId)
     } catch {
       // 令牌已失效时忽略
     }

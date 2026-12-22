@@ -1,0 +1,6 @@
+export const Svg = 'svg'
+export const Circle = 'circle'
+export const Ellipse = 'ellipse'
+export const Line = 'line'
+export const Path = 'path'
+export const Rect = 'rect'

@@ -5,7 +5,8 @@ import { getBindingByPinId, removePinBinding, savePinBinding } from '../api'
 import { PIN_NAME_PREFIX, PIN_SERVICE, PIN_STATE_CHAR, parsePinPacket } from '../ble/pin'
 import { bleAdapter, type BleConnection, type BleDeviceRef } from '../platform/ble'
 import type { BluetoothSearchRequest } from '../components/BluetoothSearchDialog'
-import { isNative, isCancellation } from '../platform/runtime'
+import { hasFitBestDevicePicker } from '../platform/deviceRuntime'
+import { isCancellation } from '../platform/cancellation'
 
 export type PinStatus = 'idle' | 'scanning' | 'connecting' | 'connected' | 'failed'
 
@@ -78,7 +79,7 @@ export function useSmartPin(machine: PinMachine | null, ownerId: string | null) 
       setStatus('scanning')
       let connection: BleConnection | undefined
       try {
-        const dev = isNative ? await new Promise<BleDeviceRef | null>((resolve, reject) => {
+        const dev = hasFitBestDevicePicker ? await new Promise<BleDeviceRef | null>((resolve, reject) => {
           setSearchRequest({
             matches: (device) => device.name?.toUpperCase().includes(PIN_NAME_PREFIX) ?? false,
             deviceTypeLabel: () => '智能插销',

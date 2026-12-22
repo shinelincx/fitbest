@@ -1,4 +1,18 @@
-import type { IntervalConfig, TrainMode } from '../types'
+import type { IntervalConfig, MachineType, TrainMode } from '../types'
+import type { DeviceMetrics } from '../ble/ftms'
+
+export const INTERVAL_PRESETS: IntervalConfig[] = [
+  { work: 30, rest: 30, rounds: 8 },
+  { work: 45, rest: 15, rounds: 8 },
+  { work: 60, rest: 60, rounds: 6 },
+]
+
+export function canSaveCardioWorkout(machine: MachineType, elapsed: number, distance: number, metrics: DeviceMetrics) {
+  return elapsed >= 10 && (distance >= 50
+    || ((machine === 'rower' || machine === 'ski') && (metrics.strokeCount ?? 0) >= 10)
+    || (machine === 'stair'
+      && ((metrics.strokeCount ?? metrics.strideCount ?? 0) >= 10 || (metrics.elevationGain ?? 0) >= 3 || (metrics.floors ?? 0) >= 1)))
+}
 
 export function intervalProgress(elapsed: number, config: IntervalConfig) {
   const cycle = config.work + config.rest

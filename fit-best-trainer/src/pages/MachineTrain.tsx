@@ -29,13 +29,16 @@ import QuickConnect from '../components/QuickConnect'
 import ShareSheet from '../components/ShareSheet'
 import { fetchSessions, getMachineSessionOwner, saveSession } from '../api'
 import { formatTime } from '../utils/format'
+import { comparableWorkouts } from '../utils/comparableWorkouts'
+import { machineSessionMetrics } from '../utils/machineSessionMetrics'
+import SessionMetricCards from '../components/SessionMetricCards'
 import { getPrefs } from '../utils/prefs'
 import { beep, vibrate } from '../utils/feedback'
 import { useToast } from '../components/Toast'
 import { applyTreadmillCounterOffsets, formatTreadmillPace, resumeTreadmillCounters, type TreadmillCounterOffsets } from '../ble/treadmillCounters'
 import type { DeviceMetrics } from '../ble/ftms'
 import { isResistanceDisabled } from '../api/machineNavigation'
-import { intervalProgress, trainingGoal } from '../utils/trainingGoals'
+import { canSaveCardioWorkout, INTERVAL_PRESETS, intervalProgress, trainingGoal } from '../utils/trainingGoals'
 
 const MACHINE_ICON = {
   treadmill: TreadmillIcon,
@@ -52,27 +55,6 @@ const MODES: TrainMode[] = ['free', 'interval', 'distance', 'time']
 
 /** 主指标显示速度（km/h）的器械；其余显示功率（W） */
 const SPEED_MACHINES: MachineType[] = ['treadmill', 'bike', 'spin', 'upright']
-
-const INTERVAL_PRESETS: IntervalConfig[] = [
-  { work: 30, rest: 30, rounds: 8 },
-  { work: 45, rest: 15, rounds: 8 },
-  { work: 60, rest: 60, rounds: 6 },
-]
-
-function comparableWorkouts(
-  history: MachineSession[],
-  workout: Pick<MachineSession, 'machine' | 'mode' | 'target'> & { id?: string },
-) {
-  if (workout.mode === 'free') return []
-  // 旧记录只保存间歇组数。组数相同但训练和休息设置不同的方案不能区分。
-  if (workout.mode === 'interval' && INTERVAL_PRESETS.filter(({ rounds }) => rounds === workout.target).length !== 1) return []
-  if (!(workout.target && workout.target > 0)) return []
-  return history
-    .filter((session) => session.completed === true && session.id !== workout.id &&
-      session.machine === workout.machine && session.mode === workout.mode &&
-      session.target === workout.target && session.durationSec > 0)
-    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
-}
 
 function hrZone(bpm: number) {
   if (!bpm) return { label: '未连接', color: 'text-text-sub', idx: -1, pct: 0 }
@@ -256,11 +238,7 @@ export default function MachineTrain() {
 
   const elapsed = running || paused ? metrics.elapsedTime ?? (machineType === 'treadmill' ? 0 : localElapsed) : 0
   const distance = running || paused ? metrics.distance ?? 0 : 0
-  const hasMinimumMovement = distance >= 50 ||
-    ((machineType === 'rower' || machineType === 'ski') && (metrics.strokeCount ?? 0) >= 10) ||
-    (machineType === 'stair' &&
-      ((metrics.strokeCount ?? metrics.strideCount ?? 0) >= 10 || (metrics.elevationGain ?? 0) >= 3 || (metrics.floors ?? 0) >= 1))
-  const canSaveWorkout = Boolean(resultRef.current) || (elapsed >= 10 && hasMinimumMovement)
+  const canSaveWorkout = Boolean(resultRef.current) || canSaveCardioWorkout(machineType, elapsed, distance, metrics)
   const speed = metrics.speed ?? 0
   const calories = metrics.calories ?? 0
   type Readout = [label: string, value: string | number | undefined, unit?: string]
@@ -557,18 +535,7 @@ export default function MachineTrain() {
     const prev = past[0]
     const bestTime = past.length ? Math.min(...past.map((s) => s.durationSec)) : 0
     const delta = prev ? prev.durationSec - finished.durationSec : 0
-    const statItems = [
-      { label: t('平均功率'), value: finished.power ? `${finished.power} W` : '—' },
-      finished.mode === 'distance'
-        ? { label: t('总用时'), value: formatTime(finished.durationSec) }
-        : { label: t('距离'), value: `${(finished.distanceM / 1000).toFixed(2)} km` },
-      { label: t('消耗'), value: `${finished.calories} kcal` },
-      { label: t('平均心率'), value: finished.avgHr ? `${finished.avgHr} bpm` : '—' },
-      { label: t('平均速度'), value: finished.avgSpeed ? `${finished.avgSpeed} km/h` : '—' },
-      { label: t('平均{{label}}', { label: t(cadenceLabel) }), value: finished.cadence ? `${finished.cadence} ${cadenceUnit}` : '—' },
-      ...(machineType === 'treadmill' ? [{ label: t('平均配速'), value: finished.distanceM > 0 && finished.durationSec > 0
-        ? `${formatTreadmillPace(finished.durationSec * 1000 / finished.distanceM)} /km` : '—' }] : []),
-    ]
+    const statItems = machineSessionMetrics(finished, t, true)
 
     return (
       <div className="px-5 pt-5 pb-6 hd:lg:mx-auto hd:lg:max-w-[820px] hd:lg:px-8 hd:lg:pt-8">
@@ -599,14 +566,7 @@ export default function MachineTrain() {
             <p className="mt-1.5 text-[17px] text-text-sub">{finished.mode === 'distance' ? t('公里') : t('时:分:秒')}</p>
           </div>
 
-          <div className="mt-4 grid grid-cols-3 gap-2 text-left">
-            {statItems.map((it) => (
-              <div key={it.label} className="rounded-md bg-surface-2 px-3 py-2.5">
-                <p className="font-mono text-[18px] font-semibold">{it.value}</p>
-                <p className="mt-0.5 text-[15px] text-text-sub">{it.label}</p>
-              </div>
-            ))}
-          </div>
+          <SessionMetricCards metrics={statItems} />
 
           {prev && (
             <p className="mt-4 text-[16px] text-text-sub">

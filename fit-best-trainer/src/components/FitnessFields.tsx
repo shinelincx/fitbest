@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { request } from '../api/client'
+import { sportOptions } from '../utils/sportPreferences'
 
 const measuredFields = [
   { id: 'fatPercentage', label: '体脂率', unit: '%' },
@@ -37,13 +38,11 @@ export function BodyComposition({ userId }: { userId: string }) {
     </div>)}</dl>
 }
 
-const sports = ['跑步', '骑行', '游泳', '力量训练', '团课', '瑜伽', '球类运动', '其他']
-
 export function SportPreferences({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
   const { t } = useTranslation()
   return <fieldset className="col-span-2">
     <legend className="mb-2 text-sm">{t('运动偏好（可多选）')}</legend>
-    <div className="grid grid-cols-2 gap-2">{[...new Set([...sports, ...value])].map(sport =>
+    <div className="grid grid-cols-2 gap-2">{sportOptions(value).map(sport =>
       <label key={sport} className="flex min-h-11 items-center gap-2 rounded-md border border-border px-3">
         <input type="checkbox" checked={value.includes(sport)} onChange={event => onChange(
           event.target.checked ? [...value, sport] : value.filter(item => item !== sport))} />

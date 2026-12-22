@@ -4,6 +4,7 @@ import type { MachineSession, StrengthSession } from '../types'
 import { ACTIVITY_KEY, fetchActivity, type ActivityEntry } from '../utils/activity'
 import { isCloudAccount } from '../utils/auth'
 import { summarizeTraining } from '../utils/trainingOverview'
+import { subscribeOverview } from '../platform/trainingOverviewEvents'
 
 type Snapshot = {
   owner: string | null
@@ -16,7 +17,7 @@ type Snapshot = {
 export function useTrainingOverview(owner: string | null, sessionExpired = false) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [time, setTime] = useState(() => new Date())
-  const [online, setOnline] = useState(() => navigator.onLine)
+  const [online, setOnline] = useState(() => globalThis.navigator?.onLine !== false)
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
@@ -28,7 +29,7 @@ export function useTrainingOverview(owner: string | null, sessionExpired = false
       controller?.abort()
       controller = new AbortController()
       setTime(new Date())
-      setOnline(navigator.onLine)
+      setOnline(globalThis.navigator?.onLine !== false)
       let failed = false
       const [cardio, weights, race] = await Promise.allSettled([
         fetchSessions({ onCloudError: () => { failed = true } }),
@@ -46,26 +47,19 @@ export function useTrainingOverview(owner: string | null, sessionExpired = false
       setTime(new Date())
     }
 
-    const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === ACTIVITY_KEY || /^(fitbest:(sessions|strength)|(hyrox|btwe):(sessions|record-outbox|record-deletions)):/.test(event.key)) void refresh()
     }
     const unsubscribe = subscribeToMachineSessions(() => void refresh())
-    window.addEventListener('online', refresh)
-    window.addEventListener('offline', refresh)
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('storage', onStorage)
-    const timer = window.setInterval(() => setTime(new Date()), 15_000)
+    const unsubscribeOverview = subscribeOverview(() => void refresh(), onStorage)
+    const timer = setInterval(() => setTime(new Date()), 15_000)
     void refresh()
     return () => {
       active = false
       controller?.abort()
       unsubscribe()
-      window.removeEventListener('online', refresh)
-      window.removeEventListener('offline', refresh)
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('storage', onStorage)
-      window.clearInterval(timer)
+      unsubscribeOverview()
+      clearInterval(timer)
     }
   }, [owner, retry, sessionExpired])
 

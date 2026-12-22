@@ -67,7 +67,7 @@ export async function fetchActivity(owner: string, cloud: boolean, signal: Abort
     let remote = cached
     let complete = false
     let failed = false
-    if (cloud && navigator.onLine && hasAccessFor(owner)) {
+    if (cloud && globalThis.navigator?.onLine !== false && hasAccessFor(owner)) {
       try {
         remote = await fetchRaces(app, owner, signal)
         const live = new Set(remote.map((row) => row.clientKey ?? row.id))

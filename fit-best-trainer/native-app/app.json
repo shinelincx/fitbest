@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "FitBest Native",
+    "slug": "fitbest-native",
+    "version": "1.0.6",
+    "platforms": [
+      "android",
+      "ios"
+    ],
+    "plugins": [
+      "expo-secure-store",
+      ["expo-camera", { "cameraPermission": "允许 FitBest 扫码并拍摄门禁申请照片。", "recordAudioAndroid": false }],
+      ["react-native-nfc-manager", { "nfcPermission": "允许 FitBest 读取器械 NFC 标签。" }],
+      [
+        "react-native-ble-plx",
+        {
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "允许 FitBest 连接智能训练器械。"
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.ifitbest.app",
+      "versionCode": 1006
+    },
+    "ios": {
+      "bundleIdentifier": "com.ifitbest.nativeapp"
+    }
+  }
+}

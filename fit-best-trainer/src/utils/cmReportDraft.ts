@@ -1,5 +1,4 @@
-import { KeychainAccess, SecureStorage } from '@aparajita/capacitor-secure-storage'
-import { Capacitor } from '@capacitor/core'
+import { reportDraftStore, useSecureDraftStore } from '../platform/reportDraftStore'
 import { getHttpsApiOrigin } from '../api/client'
 import type { CmReportSaveMode } from '../api/cmReportImport'
 import { hasFutureCmReportIssueTime, readCmReportPreview } from '../api/cmReportPreview'
@@ -43,12 +42,6 @@ function sameDraft(left?: CmReportDraft, right?: CmReportDraft) {
     && left.saveMode === right.saveMode && left.ownerId === right.ownerId
 }
 
-function platform() {
-  const name = Capacitor.getPlatform()
-  if (name !== 'android' && name !== 'ios' && name !== 'web') throw new Error('当前设备不支持安全暂存')
-  return name
-}
-
 function serialize<T>(operation: () => Promise<T>): Promise<T> {
   const result = pendingOperation.then(operation)
   pendingOperation = result.then(() => undefined, () => undefined)
@@ -61,20 +54,20 @@ function currentOrigin() {
 }
 
 async function writeDrafts(drafts: CmReportDraft[]) {
-  if (platform() === 'web') browserDrafts = drafts
-  else await SecureStorage.set(collectionKey, drafts, false, false, KeychainAccess.whenUnlockedThisDeviceOnly)
+  if (!useSecureDraftStore()) browserDrafts = drafts
+  else await reportDraftStore.set(collectionKey, drafts)
 }
 
 async function readDrafts(): Promise<CmReportDraft[]> {
-  if (platform() === 'web') return browserDrafts
-  const stored = await SecureStorage.get(collectionKey, false, false)
+  if (!useSecureDraftStore()) return browserDrafts
+  const stored = await reportDraftStore.get(collectionKey)
   if (Array.isArray(stored)) return stored.map(decodeDraft)
   if (stored !== null) throw new Error('体测报告暂存数据不可用')
-  const legacy = await SecureStorage.get(storageKey, false, false)
+  const legacy = await reportDraftStore.get(storageKey)
   if (legacy === null) return []
   const drafts = [decodeDraft(legacy)]
   await writeDrafts(drafts)
-  await SecureStorage.remove(storageKey, false).catch(() => false)
+  await reportDraftStore.remove(storageKey).catch(() => false)
   return drafts
 }
 
@@ -116,7 +109,7 @@ export function readCmReportDraftState(ownerId?: string, draftId?: string) {
 export function stageCmReportDraft(qrPayload: string, ownerId?: string) {
   return serialize(async () => {
     const next: CmReportDraft = {
-      draftId: crypto.randomUUID(), requestId: crypto.randomUUID(),
+      draftId: reportDraftStore.uuid(), requestId: reportDraftStore.uuid(),
       origin: currentOrigin(), qrPayload, ownerId, saveMode: 'SAVE_FULL',
     }
     if (expired(next)) throw new CmReportDraftExpiredError()

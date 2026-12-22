@@ -3,6 +3,8 @@ import { MACHINE_MAP, MODE_LABELS } from '../mock/data'
 import { loadJSON, removeKey } from '../utils/storage'
 import { currentUserId, isCloudAccount, isCloudAuthed } from '../utils/auth'
 import { ApiError, request } from './client'
+import { localData } from '../platform/localData'
+import { notifyMachineRecords, subscribeMachineRecords, subscribeTrainingSync } from '../platform/machineRecordEvents'
 
 const delay = (ms = 250) => new Promise((r) => setTimeout(r, ms))
 
@@ -26,7 +28,7 @@ function readSessions(userId = currentUserId()): LocalMachineSession[] {
 
 function writeSessions(list: LocalMachineSession[], userId = currentUserId()) {
   // 写入失败应通知调用方，避免用户误以为训练已保存。
-  localStorage.setItem(sessionsKey(userId), JSON.stringify(list))
+  localData.setItem(sessionsKey(userId), JSON.stringify(list))
 }
 
 /**
@@ -93,7 +95,6 @@ function toCloud(s: MachineSession) {
   }
 }
 
-const SESSION_SYNC_EVENT = 'fitbest:machine-sessions-changed'
 const syncJobs = new Map<string, Promise<void>>()
 const dataChanges = new Set<string>()
 
@@ -101,14 +102,7 @@ export function getMachineSessionOwner() {
   return { userId: currentUserId(), cloud: isCloudAccount() }
 }
 
-export function subscribeToMachineSessions(listener: () => void) {
-  window.addEventListener(SESSION_SYNC_EVENT, listener)
-  return () => window.removeEventListener(SESSION_SYNC_EVENT, listener)
-}
-
-function notifySessionChange() {
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_SYNC_EVENT))
-}
+export const subscribeToMachineSessions = subscribeMachineRecords
 
 function online() {
   return typeof navigator === 'undefined' || navigator.onLine !== false
@@ -155,7 +149,7 @@ async function flushSessionsForUser(userId: string, retryFailed: boolean) {
   } catch {
     // 存储不可写时保留原队列，后续可使用同一幂等键重试。
   } finally {
-    if (changed) notifySessionChange()
+    if (changed) notifyMachineRecords()
   }
 }
 
@@ -173,13 +167,7 @@ export function flushMachineSessions(retryFailed = false): Promise<void> {
   return job
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => void flushMachineSessions())
-  window.addEventListener('storage', (event) => {
-    if (event.key === 'fitbest:access' || event.key === 'fitbest:session') void flushMachineSessions()
-    if (event.key === sessionsKey()) notifySessionChange()
-  })
-}
+subscribeTrainingSync(() => void flushMachineSessions(), sessionsKey)
 
 function sortSessions(sessions: MachineSession[]) {
   return sessions.sort((a, b) => b.date.localeCompare(a.date))
@@ -231,7 +219,7 @@ export async function saveSession(session: MachineSession, owner = getMachineSes
   if (existing) return existing
   const stored: MachineSession = { ...session, syncState: owner.cloud ? 'pending' : undefined }
   writeSessions([stored, ...list], owner.userId)
-  notifySessionChange()
+  notifyMachineRecords()
   if (owner.cloud && owner.userId === currentUserId()) void flushMachineSessions()
   return stored
 }
@@ -245,7 +233,7 @@ export async function deleteSession(id: string): Promise<void> {
       })
       if (result?.ok !== true) throw new Error('云端删除失败，请重试')
       writeSessions(readSessions(owner).filter((s) => s.id !== id), owner)
-      notifySessionChange()
+      notifyMachineRecords()
     })
     return
   }
@@ -280,7 +268,7 @@ export async function clearSessions({ userId, cloud } = getMachineSessionOwner()
       if (typeof result?.deleted !== 'number') throw new Error('云端清空失败，请重试')
       const clearedIds = new Set(local.map((s) => s.id))
       writeSessions(readSessions(owner).filter((s) => !clearedIds.has(s.id)), owner)
-      notifySessionChange()
+      notifyMachineRecords()
     })
     return
   }
@@ -337,7 +325,7 @@ export function importSessions(sessions: MachineSession[], owner = getMachineSes
     byId.set(session.id, { ...record, syncState: 'pending', restoreFromBackup: true })
   }
   writeSessions([...byId.values()], owner.userId)
-  notifySessionChange()
+  notifyMachineRecords()
   if (currentUserId() === owner.userId) void flushMachineSessions()
   return sessions.length
 }
@@ -365,7 +353,7 @@ export async function fetchStrengthSessions(userId = currentUserId()): Promise<S
  */
 export async function saveStrengthSession(session: StrengthSession, userId = currentUserId()): Promise<StrengthSession> {
   await delay(300)
-  localStorage.setItem(strengthKey(userId), JSON.stringify([session, ...readStrength(userId).filter((s) => s.id !== session.id)]))
+  localData.setItem(strengthKey(userId), JSON.stringify([session, ...readStrength(userId).filter((s) => s.id !== session.id)]))
   return session
 }
 
@@ -374,7 +362,7 @@ export async function saveStrengthSession(session: StrengthSession, userId = cur
  */
 export async function deleteStrengthSession(id: string, userId = currentUserId()): Promise<void> {
   await delay(200)
-  localStorage.setItem(
+  localData.setItem(
     strengthKey(userId),
     JSON.stringify(readStrength(userId).filter((s) => s.id !== id)),
   )
@@ -390,7 +378,7 @@ export function importStrengthSessions(list: StrengthSession[], owner = getMachi
   for (const session of list) {
     if (!byId.has(session.id)) byId.set(session.id, session)
   }
-  localStorage.setItem(key, JSON.stringify([...byId.values()]))
+  localData.setItem(key, JSON.stringify([...byId.values()]))
 }
 
 // ===== 智能插销与器械绑定 =====
@@ -415,7 +403,7 @@ export async function fetchPinBindings(userId = currentUserId()): Promise<PinBin
  */
 export async function savePinBinding(binding: PinBinding, userId = currentUserId()): Promise<PinBinding> {
   await delay(200)
-  localStorage.setItem(
+  localData.setItem(
     pinKey(userId),
     JSON.stringify([binding, ...readPins(userId).filter((p) => p.pinId !== binding.pinId)]),
   )
@@ -427,7 +415,7 @@ export async function savePinBinding(binding: PinBinding, userId = currentUserId
  */
 export async function removePinBinding(pinId: string, userId = currentUserId()): Promise<void> {
   await delay(150)
-  localStorage.setItem(
+  localData.setItem(
     pinKey(userId),
     JSON.stringify(readPins(userId).filter((p) => p.pinId !== pinId)),
   )
@@ -438,5 +426,5 @@ export function getBindingByPinId(pinId: string, userId = currentUserId()): PinB
 }
 
 export async function clearStrengthSessions(userId = currentUserId()): Promise<void> {
-  localStorage.removeItem(strengthKey(userId))
+  localData.removeItem(strengthKey(userId))
 }

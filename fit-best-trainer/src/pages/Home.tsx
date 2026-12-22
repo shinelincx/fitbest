@@ -25,7 +25,8 @@ import { parseCmReportQr, parseCmReportViewQr } from '../api/cmReportImport'
 import { hasFutureCmReportIssueTime, readCmReportPreview } from '../api/cmReportPreview'
 import { parseEquipmentLabel } from '../ble/equipmentLabel'
 import { useToast } from '../components/Toast'
-import { WeekBars } from '../components/Charts'
+import { WeekBars, WeeklyTotals } from '../components/TrainingOverviewCharts'
+import StartTrainingCard from '../components/StartTrainingCard'
 import { formatDate, startOfWeek } from '../utils/stats'
 import { getPrefs } from '../utils/prefs'
 import { CmReportDraftExpiredError, stageCmReportDraft } from '../utils/cmReportDraft'
@@ -247,18 +248,14 @@ export default function Home() {
 
       <div className="mt-5 grid grid-cols-1 gap-4 hd:lg:mt-6 hd:lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] hd:lg:items-start hd:lg:gap-6">
         <div className="space-y-4 [&>*:first-child]:mt-0 hd:lg:space-y-5">
-      <section className="rounded-md border border-border bg-surface p-4">
-        <h2 className="font-display text-xl font-bold">{t('开始训练')}</h2>
-        {!user && <p className="mt-1 text-[13px] text-text-sub">{t('游客也可以直接开练，记录保存在本机。')}</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
+      <StartTrainingCard guest={!user}>
           <Link to="/discover" className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md bg-text px-3 text-center text-sm font-semibold text-bg">
             {t('搜索设备')} <ArrowRight size={16} aria-hidden="true" />
           </Link>
           <Link to="/machines" className="flex min-h-11 flex-1 items-center justify-center rounded-md border border-border px-3 text-center text-sm font-semibold">
             {t('浏览器械')}
           </Link>
-        </div>
-      </section>
+      </StartTrainingCard>
       {(!overview.online || overview.failed) && (
         <div role="status" className="rounded-md border border-border bg-surface px-3 py-2 text-[13px] text-text-sub">
           {!overview.online ? t('当前离线，显示此设备可用的训练记录。') : t('部分训练记录加载失败，已显示此设备可用的记录。')}{' '}
@@ -284,17 +281,7 @@ export default function Home() {
             <WeekBars values={dayCounts} labels={DAY_LABELS.map((day) => t(day))} todayIndex={todayIndex} />
           </div>
 
-          <div className="mt-4 grid grid-cols-3 divide-x divide-border border-t border-border pt-3">
-            {stats.map((it, i) => (
-              <div key={it.label} className={i === 0 ? 'pr-3' : i === 2 ? 'pl-3' : 'px-3'}>
-                <p className="font-mono text-2xl font-bold leading-none tabular-nums">
-                  {it.value}
-                  <span className="ml-0.5 text-[11px] font-normal text-text-sub">{t(it.unit)}</span>
-                </p>
-                <p className="mt-1.5 text-[13px] text-text-sub">{t(it.label)}</p>
-              </div>
-            ))}
-          </div>
+          <WeeklyTotals metrics={stats.map(item => ({ ...item, label: t(item.label), unit: t(item.unit) }))} />
 
           {hyroxCount || btweCount || strengthCount ? (
             <p className="mt-3 text-[13px] text-text-sub">

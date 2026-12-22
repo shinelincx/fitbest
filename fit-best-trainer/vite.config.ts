@@ -32,7 +32,10 @@ export default defineConfig(({ mode }) => {
         allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../race-trainer-shared', import.meta.url))],
       },
     },
-    resolve: { dedupe: ['react', 'react-dom', 'react-router', 'react-router-dom', 'lucide-react'] },
+    resolve: {
+      alias: [{ find: /^react-native$/, replacement: 'react-native-web' }],
+      dedupe: ['react', 'react-dom', 'react-router', 'react-router-dom', 'lucide-react'],
+    },
     plugins: [
       react(),
       tailwindcss(),

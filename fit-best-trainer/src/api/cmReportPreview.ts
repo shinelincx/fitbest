@@ -1,3 +1,5 @@
+import { fromByteArray, toByteArray } from 'base64-js'
+
 export type CmReportPreview = {
   resultType: 'composition' | 'weight_only'
   measuredAt: number
@@ -29,9 +31,8 @@ export function hasFutureCmReportIssueTime(preview: CmReportPreview, now: number
 
 function decodeSegment(segment: string) {
   const base64 = segment.replace(/-/g, '+').replace(/_/g, '/')
-  const bytes = atob(base64)
-  if (btoa(bytes).replace(/=+$/, '') !== base64) return null
-  return Uint8Array.from(bytes, char => char.charCodeAt(0))
+  const bytes = toByteArray(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))
+  return fromByteArray(bytes).replace(/=+$/, '') === base64 ? bytes : null
 }
 
 function asObject(value: unknown): Record<string, unknown> | undefined {
@@ -66,7 +67,8 @@ export function readCmReportPreview(qrPayload: string): CmReportPreview | null {
   try {
     const payload = decodeSegment(envelope[1])
     if (!payload || decodeSegment(envelope[2])?.length !== 64) return null
-    decoded = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload))
+    const encoded = Array.from(payload, byte => '%' + byte.toString(16).padStart(2, '0')).join('')
+    decoded = JSON.parse(decodeURIComponent(encoded))
   } catch {
     return null
   }

@@ -12,60 +12,34 @@
  *   - Refresh 也过期 → 清 token（调用方回落游客/重新登录）
  */
 
-import { Capacitor, CapacitorHttp } from '@capacitor/core'
-
-const native = Capacitor.isNativePlatform()
-const BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.trim() ||
-  (native ? 'https://cloud.thinkfiter.com/fit-best/api/v1' : '/fit-best/api/v1')
+import { toByteArray } from 'base64-js'
+import { apiBase as BASE, apiLocation, fetchApi, notifySessionCleared, sessionTokens } from './clientPlatform'
 
 /** 通过请求实际使用的 baseURL 确定当前环境，避免原生 WebView 自身域名参与校验。 */
 export function getHttpsApiOrigin(): string | undefined {
   try {
-    const url = new URL(BASE, window.location.href)
+    const url = new URL(BASE, apiLocation())
     if (url.protocol === 'https:' && !url.username && !url.password) return url.origin
   } catch {
     return undefined
   }
 }
 
-async function nativeMultipart(form: FormData) {
-  return Promise.all(Array.from(form.entries(), async ([key, part]) => {
-    if (typeof part === 'string') return { key, type: 'string', value: part }
-    const value = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result).split(',')[1])
-      reader.onerror = () => reject(reader.error)
-      reader.readAsDataURL(part)
-    })
-    return { key, type: 'base64File', value, fileName: part.name, contentType: part.type || 'application/octet-stream' }
-  }))
-}
-
-async function fetchApi(url: string, options: RequestInit): Promise<Response> {
-  if (!native || (options.body instanceof FormData && Capacitor.getPlatform() !== 'android')) return fetch(url, options)
-  options.signal?.throwIfAborted()
-  const form = options.body instanceof FormData ? options.body : null
-  const response = await CapacitorHttp.request({
-    url,
-    method: options.method,
-    headers: { ...options.headers as Record<string, string>, ...(form && { 'Content-Type': 'multipart/form-data' }) },
-    ...(form && { dataType: 'formData' }),
-    data: form ? await nativeMultipart(form) : typeof options.body === 'string' ? JSON.parse(options.body) : undefined,
-    connectTimeout: 10_000,
-    readTimeout: 10_000,
-  })
-  options.signal?.throwIfAborted()
-  const body = [204, 205, 304].includes(response.status) ? null
-    : typeof response.data === 'string' ? response.data : JSON.stringify(response.data)
-  return new Response(body, { status: response.status })
-}
 const ACCESS_KEY = 'fitbest:access'
 const REFRESH_KEY = 'fitbest:refresh'
 export const SESSION_TOKEN_EVENT = 'fitbest:session-token'
 
 export function getAccessToken(): string | null {
   try {
-    return localStorage.getItem(ACCESS_KEY)
+    return sessionTokens.get(ACCESS_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function getRefreshToken(): string | null {
+  try {
+    return sessionTokens.get(REFRESH_KEY)
   } catch {
     return null
   }
@@ -73,8 +47,8 @@ export function getAccessToken(): string | null {
 
 export function setTokens(access: string, refresh: string) {
   try {
-    localStorage.setItem(REFRESH_KEY, refresh)
-    localStorage.setItem(ACCESS_KEY, access)
+    sessionTokens.set(REFRESH_KEY, refresh)
+    sessionTokens.set(ACCESS_KEY, access)
   } catch {
     // ignore
   }
@@ -82,9 +56,9 @@ export function setTokens(access: string, refresh: string) {
 
 export function clearTokens() {
   try {
-    localStorage.removeItem(ACCESS_KEY)
-    localStorage.removeItem(REFRESH_KEY)
-    window.dispatchEvent(new Event(SESSION_TOKEN_EVENT))
+    sessionTokens.remove(ACCESS_KEY)
+    sessionTokens.remove(REFRESH_KEY)
+    notifySessionCleared(SESSION_TOKEN_EVENT)
   } catch {
     // ignore
   }
@@ -94,7 +68,10 @@ function tokenUserId(token: string | null): string | null {
   try {
     const payload = token?.split('.')[1]
     if (!payload) return null
-    const { sub } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const bytes = toByteArray(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))
+    const encoded = Array.from(bytes, byte => '%' + byte.toString(16).padStart(2, '0')).join('')
+    const { sub } = JSON.parse(decodeURIComponent(encoded))
     return typeof sub === 'string' && sub.length > 0 ? sub : null
   } catch {
     return null
@@ -123,7 +100,7 @@ async function doRefresh(access: string, refresh: string): Promise<string | null
     if (!res.ok) throw new ApiError(res.status, '暂时无法刷新登录，请稍后重试')
     const data = await res.json()
     if (!data?.accessToken || tokenUserId(data.accessToken) !== tokenUserId(access)
-      || getAccessToken() !== access || localStorage.getItem(REFRESH_KEY) !== refresh) return null
+      || getAccessToken() !== access || sessionTokens.get(REFRESH_KEY) !== refresh) return null
     setTokens(data.accessToken, data.refreshToken)
     return data.accessToken as string
   } catch (error) {
@@ -189,12 +166,12 @@ export async function request<T = unknown>(path: string, options: RequestOptions
 
   if (res.status === 401 && !options.noRefresh && token) {
     const userId = tokenUserId(token)
-    const refresh = localStorage.getItem(REFRESH_KEY)
+    const refresh = sessionTokens.get(REFRESH_KEY)
     if (refresh && getAccessToken() === token) await refreshOnce(token, refresh)
     const next = getAccessToken()
     if (userId && next !== token && tokenUserId(next) === userId) {
       res = await doFetch(next)
-    } else if (next === token && localStorage.getItem(REFRESH_KEY) === refresh) {
+    } else if (next === token && sessionTokens.get(REFRESH_KEY) === refresh) {
       clearTokens()
     }
   }

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import { Bluetooth, Heart } from 'lucide-react'
-import { AirBikeIcon, EllipticalIcon, RowerIcon, SkiIcon, SpinIcon, StairIcon, TreadmillIcon, UprightIcon } from '../components/MachineIcons'
+import MachineListLabel from '../components/MachineListLabel'
 import { fetchSessions } from '../api'
-import type { MachineSession, MachineType } from '../types'
+import type { MachineSession } from '../types'
 import { MACHINES } from '../mock/data'
+import { machineCatalog } from '../utils/machineCatalog'
 import { useDevices } from '../context/DeviceContext'
 import { useToast } from '../components/Toast'
 import { MiniRing } from '../components/Charts'
@@ -16,25 +17,6 @@ import { isThisWeek } from '../utils/stats'
 import { parseNfcEquipmentLabel } from '../ble/equipmentLabel'
 import { readTextOnce } from '../platform/nfc'
 import { isCancellation } from '../platform/runtime'
-
-const MACHINE_ICON = {
-  treadmill: TreadmillIcon,
-  rower: RowerIcon,
-  ski: SkiIcon,
-  bike: AirBikeIcon,
-  spin: SpinIcon,
-  elliptical: EllipticalIcon,
-  upright: UprightIcon,
-  stair: StairIcon,
-}
-
-// NewAiFitbest 运动页的固定顺序，滑雪机在导航加载后追加。
-const LEGACY_MACHINE_ORDER: MachineType[] = ['treadmill', 'spin', 'rower', 'elliptical', 'stair', 'ski']
-
-function machineOrder(type: MachineType) {
-  const index = LEGACY_MACHINE_ORDER.indexOf(type)
-  return index < 0 ? LEGACY_MACHINE_ORDER.length : index
-}
 
 export default function Machines() {
   const { t, i18n } = useTranslation()
@@ -47,17 +29,7 @@ export default function Machines() {
   } | null>(null)
   const nfcAttempt = useRef<AbortController | null>(null)
   const { devices, connectDevice, machineNavigation } = useDevices()
-  const navigationItems = machineNavigation
-    ? machineNavigation.machineTypes.flatMap(({ code, names }) => {
-      const machine = MACHINES.find((item) => item.type === code)
-      if (!machine) return []
-      const language = i18n.resolvedLanguage ?? i18n.language
-      return [{ ...machine, name: names[language] || names[language.split('-')[0]] || names['zh-CN'] || machine.name }]
-    })
-    : MACHINES.slice()
-  if (machineNavigation?.configuredOrder !== true) {
-    navigationItems.sort((a, b) => machineOrder(a.type) - machineOrder(b.type))
-  }
+  const navigationItems = machineCatalog(machineNavigation, i18n.resolvedLanguage ?? i18n.language)
   const navigate = useNavigate()
   const toast = useToast()
 
@@ -155,7 +127,6 @@ export default function Machines() {
       ) : (
         <div className="reveal reveal-2 mt-4 overflow-hidden rounded-md border border-border bg-surface hd:lg:grid hd:lg:grid-cols-2 hd:lg:gap-3 hd:lg:overflow-visible hd:lg:rounded-none hd:lg:border-0 hd:lg:bg-transparent">
           {navigationItems.map((m, i) => {
-            const Icon = MACHINE_ICON[m.type]
             const list = week.filter((s) => s.machine === m.type)
             const distance = list.reduce((a, s) => a + s.distanceM, 0)
             return (
@@ -164,18 +135,10 @@ export default function Machines() {
                 className={`${i > 0 ? 'border-t border-border hd:lg:border-t-0' : ''} hd:lg:rounded-md hd:lg:border hd:lg:border-border hd:lg:bg-surface`}
               >
                 <div className="flex items-center gap-2.5 px-4 py-4">
-                  <Link to={`/train/${m.type}`} className="flex min-w-0 flex-1 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm bg-surface-2 text-primary">
-                      <Icon size={19} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium">{t(m.name)}</p>
-                      <p className="mt-0.5 truncate text-[13px] text-text-sub">
-                        {list.length
-                          ? t('本周 {{count}} 次 · {{distance}}', { count: list.length, distance: `${(distance / 1000).toFixed(2)} km` })
-                          : t(m.tagline)}
-                      </p>
-                    </div>
+                  <Link to={`/train/${m.type}`} className="flex min-w-0 flex-1 items-center">
+                    <MachineListLabel machine={m.type} name={t(m.name)} subtitle={list.length
+                      ? t('本周 {{count}} 次 · {{distance}}', { count: list.length, distance: `${(distance / 1000).toFixed(2)} km` })
+                      : t(m.tagline)} />
                   </Link>
                   <MiniRing values={machineDays[m.type]} />
                   <QuickConnect type={m.type} />

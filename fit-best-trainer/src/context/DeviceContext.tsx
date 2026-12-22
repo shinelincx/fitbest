@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from 'react'
 import i18n from '../i18n'
-import { Capacitor } from '@capacitor/core'
 import BluetoothSearchDialog, { type BluetoothSearchRequest } from '../components/BluetoothSearchDialog'
 import { identifyDevice } from '../ble/identify'
 import { MACHINE_MAP } from '../mock/data'
@@ -22,7 +21,7 @@ import {
 import { parseFtmsTreadmillRange, sendFtmsControl } from '../ble/ftmsControl'
 import { bleAdapter, type BleCharacteristic, type BleConnection, type BleDeviceRef } from '../platform/ble'
 import { normalizeUuid } from '../platform/ble/uuid'
-import { NATIVE_FOREGROUND_EVENT } from '../platform/runtime'
+import { hasFitBestDevicePicker, subscribeDeviceForeground } from '../platform/deviceRuntime'
 import {
   parseHeartRateData,
   parseClimberData,
@@ -259,8 +258,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         })
       })
     }
-    window.addEventListener(NATIVE_FOREGROUND_EVENT, checkConnections)
-    return () => window.removeEventListener(NATIVE_FOREGROUND_EVENT, checkConnections)
+    return subscribeDeviceForeground(checkConnections)
   }, [disconnectDevice])
 
   // ===== 全局搜索（真实蓝牙设备选择器）=====
@@ -398,7 +396,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         if (type !== 'all') setStatus(type, 'failed')
         return null
       }
-      if (Capacitor.isNativePlatform()) {
+      if (hasFitBestDevicePicker) {
         if (pendingSearch.current) return null
         pendingSearch.current = true
         const identify = (name: string) => matchBleRule(navigationRef.current, name)?.machineType ?? identifyDevice(name)
@@ -637,7 +635,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
             }
             let pending = false
             let tick = 0
-            const timer = window.setInterval(() => {
+            const timer = setInterval(() => {
               if (pending) return
               pending = true
               tick += 1
@@ -652,7 +650,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
             }, 250)
             unsubscribeData = () => {
               readsPrivateTelemetry = false
-              window.clearInterval(timer)
+              clearInterval(timer)
             }
           }
         }
