@@ -1,10 +1,15 @@
+import UserRound from 'lucide-react-native/icons/user-round'
+import { useTranslation } from 'react-i18next'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceButton, ServiceRow, ServiceState } from './ServiceUI'
 import { useState } from 'react'
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { bindEmail, bindPhone, getSessionUser, isCloudAuthed, maskEmail, maskPhone,
   sendEmailCode, sendSecurityCode, sendSmsCode, unbindEmail, type Verification } from '../src/utils/auth'
 
 type Action = 'phone' | 'email' | 'unbind-email'
 export default function Identities({ onClose, onLogin }: { onClose: () => void; onLogin: () => void }) {
+  const { t } = useTranslation()
   const user = isCloudAuthed() ? getSessionUser() : null
   const [action, setAction] = useState<Action>()
   const [entry, setEntry] = useState('')
@@ -37,62 +42,70 @@ export default function Identities({ onClose, onLogin }: { onClose: () => void; 
       else await unbindEmail(user.id, verify)
       open(undefined)
     }, '登录方式已更新。')
-    if (action === 'unbind-email') Alert.alert('解除邮箱绑定？', undefined, [
-      { text: '取消', style: 'cancel' }, { text: '确认解绑', style: 'destructive', onPress: perform },
+    if (action === 'unbind-email') Alert.alert(t('解除邮箱绑定？'), undefined, [
+      { text: t('取消'), style: 'cancel' }, { text: t('确认解绑'), style: 'destructive', onPress: perform },
     ])
     else perform()
   }
 
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-    <Pressable accessibilityRole="button" style={styles.action} disabled={busy}
-      onPress={action ? () => open(undefined) : onClose}><Text>‹ 返回</Text></Pressable>
-    <Text accessibilityRole="header" style={styles.title}>登录方式</Text>
-    {!!message && <Text accessibilityLiveRegion="polite">{message}</Text>}
-    {!user ? <Pressable accessibilityRole="button" style={styles.action} onPress={onLogin}><Text>先登录 FitBest</Text></Pressable>
-      : !action ? <View style={styles.card}>
-        <Pressable accessibilityRole="button" style={styles.row} onPress={() => open('phone')}><Text>手机号</Text><Text>{maskPhone(user.phone) || '去绑定'}　›</Text></Pressable>
-        <Pressable accessibilityRole="button" style={styles.row} onPress={() => open('email')}><Text>邮箱</Text><Text>{maskEmail(user.email) || '去绑定'}　›</Text></Pressable>
-        {!!user.email && !!user.phone && <Pressable accessibilityRole="button" style={styles.action}
-          onPress={() => open('unbind-email')}><Text>解绑邮箱</Text></Pressable>}
-        <View style={styles.row}><Text>微信</Text><Text>{user.wechatOpenid ? '已绑定' : '暂未开放'}</Text></View>
-      </View> : <View style={styles.card}>
-        {action !== 'unbind-email' && <>
-          <Text>新{action === 'phone' ? '手机号' : '邮箱'}</Text>
-          <TextInput accessibilityLabel={action === 'phone' ? '新手机号' : '新邮箱'} value={entry} onChangeText={setEntry}
-            keyboardType={action === 'phone' ? 'phone-pad' : 'email-address'} style={styles.input} autoCapitalize="none" />
-          <TextInput accessibilityLabel="新联系方式验证码" value={code} onChangeText={setCode}
-            keyboardType="number-pad" style={styles.input} maxLength={6} placeholder="6 位验证码" />
-          <Pressable accessibilityRole="button" disabled={busy || !entry.trim()} style={styles.action}
-            onPress={() => void run(() => action === 'phone' ? sendSmsCode(entry, 'bind') : sendEmailCode(entry, 'bind'), '验证码已发送。')}>
-            <Text>获取新联系方式验证码</Text>
-          </Pressable>
-        </>}
-        {requiresOriginal && <>
-          <Text>验证当前账号</Text>
-          <View style={styles.row}>
-            {!!user.phone && <Pressable accessibilityRole="radio" accessibilityState={{ checked: channel === 'phone' }}
-              onPress={() => { setChannel('phone'); setOriginalCode('') }} style={styles.action}><Text>手机</Text></Pressable>}
-            {!!user.email && <Pressable accessibilityRole="radio" accessibilityState={{ checked: channel === 'email' }}
-              onPress={() => { setChannel('email'); setOriginalCode('') }} style={styles.action}><Text>邮箱</Text></Pressable>}
+  const label = t(action === 'phone' ? '新手机号' : action === 'email' ? '新邮箱' : action === 'unbind-email' ? '解绑邮箱' : '登录方式')
+  return <ServicePage title={label} nested={!!action} disabled={busy} onBack={action ? () => open(undefined) : onClose}>
+    {!user ? <ServiceState title={t('登录方式')} icon={<UserRound color="#fb2637" size={36} />} onLogin={onLogin} />
+      : !action ? <>
+        <View style={styles.group}>
+          <ServiceRow label={t('手机号')} value={maskPhone(user.phone) || t('去绑定')} onPress={() => open('phone')} />
+          <ServiceRow border label={t('邮箱')} value={maskEmail(user.email) || t('去绑定')} onPress={() => open('email')} />
+          <ServiceRow border label={t('微信')} value={t(user.wechatOpenid ? '已绑定' : '暂未开放')} />
+        </View>
+        {!!user.email && !!user.phone && <ServiceButton label={t('解绑邮箱')} kind="destructive" onPress={() => open('unbind-email')} />}
+      </> : <>
+        {action !== 'unbind-email' && <View style={d.card}>
+          <Text style={d.section}>{label}</Text>
+          <TextInput accessibilityLabel={label} placeholder={label} value={entry} onChangeText={value => { setEntry(value); setCode('') }}
+            keyboardType={action === 'phone' ? 'phone-pad' : 'email-address'} style={d.input} autoCapitalize="none" editable={!busy} />
+          <View style={styles.line}>
+            <TextInput accessibilityLabel={t('新联系方式验证码')} value={code} onChangeText={value => setCode(value.replace(/\D/g, ''))}
+              editable={!busy} autoComplete="one-time-code" keyboardType="number-pad" style={[d.input, styles.code]} maxLength={6} placeholder={t('6 位验证码')} />
+            <Pressable accessibilityRole="button" disabled={busy || !entry.trim()} style={[styles.send, (busy || !entry.trim()) && styles.disabled]}
+              accessibilityLabel={t('获取新联系方式验证码')}
+              onPress={() => void run(() => action === 'phone' ? sendSmsCode(entry, 'bind') : sendEmailCode(entry, 'bind'), '验证码已发送。')}>
+              <Text style={styles.link}>{t('获取验证码')}</Text>
+            </Pressable>
           </View>
-          <TextInput accessibilityLabel="当前账号验证码" value={originalCode} onChangeText={setOriginalCode}
-            keyboardType="number-pad" style={styles.input} maxLength={6} placeholder="6 位验证码" />
-          <Pressable accessibilityRole="button" disabled={busy || !(channel === 'phone' ? user.phone : user.email)}
-            onPress={() => void run(() => sendSecurityCode(user.id, channel), '验证码已发送。')}
-            style={styles.action}><Text>发送当前账号验证码</Text></Pressable>
-        </>}
-        <Pressable accessibilityRole="button" style={styles.action}
+        </View>}
+        {requiresOriginal && <View style={d.card}>
+          <Text style={d.section}>{t('验证当前账号')}</Text>
+          {(['phone', 'email'] as const).filter(item => user[item]).map(item =>
+            <Pressable key={item} accessibilityRole="radio" accessibilityState={{ checked: channel === item }}
+              disabled={busy} onPress={() => { setChannel(item); setOriginalCode('') }}
+              style={[styles.channel, channel === item && styles.selected]}>
+              <Text style={[styles.dot, channel === item && styles.link]}>{channel === item ? '●' : '○'}</Text>
+              <Text style={styles.code}>{item === 'phone' ? maskPhone(user.phone) : maskEmail(user.email)}</Text>
+            </Pressable>)}
+          <View style={styles.line}>
+            <TextInput accessibilityLabel={t('当前账号验证码')} value={originalCode} onChangeText={value => setOriginalCode(value.replace(/\D/g, ''))}
+              editable={!busy} autoComplete="one-time-code" keyboardType="number-pad" style={[d.input, styles.code]} maxLength={6} placeholder={t('6 位验证码')} />
+            <Pressable accessibilityRole="button" disabled={busy || !(channel === 'phone' ? user.phone : user.email)}
+              onPress={() => void run(() => sendSecurityCode(user.id, channel), '验证码已发送。')}
+              style={styles.send} accessibilityLabel={t('发送当前账号验证码')}><Text style={styles.link}>{t('获取验证码')}</Text></Pressable>
+          </View>
+        </View>}
+        <ServiceButton label={t(action === 'unbind-email' ? '解绑邮箱' : '保存')}
           disabled={busy || (requiresOriginal && !/^\d{6}$/.test(originalCode)) || (action !== 'unbind-email' && !/^\d{6}$/.test(code))}
-          onPress={save}><Text>{action === 'unbind-email' ? '解绑邮箱' : '保存'}</Text></Pressable>
-      </View>}
-  </ScrollView>
+          onPress={save} />
+      </>}
+    {!!message && <Text accessibilityLiveRegion="polite" style={d.muted}>{t(message)}</Text>}
+  </ServicePage>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { fontSize: 24, fontWeight: '700', color: '#0e0f11' },
-  action: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#eef0f3' },
-  row: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  card: { padding: 14, gap: 10, borderRadius: 12, backgroundColor: '#fff' },
-  input: { minHeight: 44, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#e1e4e9' },
+  group: { borderRadius: 14, paddingHorizontal: 15, backgroundColor: '#fff' },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  code: { flex: 1 },
+  channel: { borderRadius: 10, backgroundColor: '#f6f6f7', flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 46, paddingHorizontal: 12 },
+  dot: { fontSize: 15, color: '#888' },
+  selected: { backgroundColor: '#ffedf0' },
+  send: { minHeight: 45, justifyContent: 'center', maxWidth: '50%' },
+  link: { color: '#ed2236', fontWeight: '600', fontSize: 14 },
+  disabled: { opacity: 0.4 },
 })

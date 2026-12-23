@@ -1,6 +1,8 @@
 {
   "expo": {
-    "name": "FitBest Native",
+    "name": "FitBest",
+    "scheme": "fitbest",
+    "icon": "../native-assets/icon-only.png",
     "slug": "fitbest-native",
     "version": "1.0.6",
     "platforms": [
@@ -8,8 +10,11 @@
       "ios"
     ],
     "plugins": [
+      "./withLaunchBackground.cjs",
       "expo-secure-store",
-      ["expo-camera", { "cameraPermission": "允许 FitBest 扫码并拍摄门禁申请照片。", "recordAudioAndroid": false }],
+      ["expo-audio", { "microphonePermission": false, "recordAudioAndroid": false, "enableBackgroundPlayback": false }],
+      ["expo-camera", { "cameraPermission": "允许 FitBest 扫码并拍摄门禁申请照片。", "recordAudioAndroid": false, "microphonePermission": false }],
+      ["expo-image-picker", { "photosPermission": "允许 FitBest 选择头像、门禁申请照片或反馈图片。", "cameraPermission": "允许 FitBest 扫码并拍摄门禁申请照片。", "microphonePermission": false }],
       ["react-native-nfc-manager", { "nfcPermission": "允许 FitBest 读取器械 NFC 标签。" }],
       [
         "react-native-ble-plx",
@@ -20,11 +25,16 @@
       ]
     ],
     "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "../native-assets/icon-foreground.png",
+        "backgroundImage": "../native-assets/icon-background.png"
+      },
       "package": "com.ifitbest.app",
       "versionCode": 1006
     },
     "ios": {
-      "bundleIdentifier": "com.ifitbest.nativeapp"
+      "bundleIdentifier": "com.ifitbest.app",
+      "buildNumber": "1006"
     }
   }
 }

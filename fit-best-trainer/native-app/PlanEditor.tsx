@@ -1,49 +1,96 @@
-import { useRef, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
-import type { Routine, Target } from './PlanScreen'
-import { modeOf, pickedExerciseConfig } from '../src/openfit/upstream/frontend/src/lib/history.js'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useTranslation } from 'react-i18next'
+import ArrowUp from 'lucide-react-native/icons/arrow-up'
+import ArrowDown from 'lucide-react-native/icons/arrow-down'
+import Plus from 'lucide-react-native/icons/plus'
+import Trash from 'lucide-react-native/icons/trash-2'
+import ChevronDown from 'lucide-react-native/icons/chevron-down'
+import ChevronUp from 'lucide-react-native/icons/chevron-up'
+import { DetailHeader, detailStyles as ui } from './DetailUI'
+import { ExerciseList, ExerciseSearch, OrderBadge, PlanFooter, WeekDays } from './PlanUI'
+import type { Exercise, Routine, Target } from './planModel'
+import { cleanupSg, modeOf, moveRoutineEntry, pairAdjacent, pickedExerciseConfig, unpairSuperset } from '../src/openfit/upstream/frontend/src/lib/history.js'
 
 type Props = {
   routine: Routine
-  exercises: { id: string; n: string }[]
-  weekdays: string[]
+  exercises: Exercise[]
+  unit: 'kg' | 'lb'
   initialDays: number[]
+  startPicking?: boolean
   displayName: (id: string) => string
   onCancel: () => void
-  onSave: (routine: Routine, days: number[]) => Promise<void>
+  onSave: (routine: Routine, days: number[]) => void
 }
 
-export default function PlanEditor({ routine, exercises, weekdays, initialDays, displayName, onCancel, onSave }: Props) {
+export default function PlanEditor({ routine, exercises, unit, initialDays, startPicking, displayName, onCancel, onSave }: Props) {
+  const { t } = useTranslation()
   const [name, setName] = useState(routine.name)
-  const [targets, setTargets] = useState(() => routine.ex.map((target, key) => ({ target, key })))
+  const [targets, setTargets] = useState(() => routine.ex.map((target, key) => ({ ...target, key })))
+  const [advanced, setAdvanced] = useState<number>()
+  const [limit, setLimit] = useState(30)
   const nextKey = useRef(routine.ex.length)
   const [days, setDays] = useState(initialDays)
   const [query, setQuery] = useState('')
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useState(!!startPicking)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const submitting = useRef(false)
 
-  type NumericField = 'sets' | 'reps' | 'sec' | 'weight' | 'min' | 'speed'
-  function update(key: number, field: NumericField, text: string) {
-    const value = text.trim() ? Number(text.replace(',', '.')) : undefined
-    if (value != null && (!Number.isFinite(value) || value < 0 ||
-      ((field === 'sets' || field === 'reps' || field === 'sec') && !Number.isInteger(value)))) return
-    setTargets(current => current.map(item => item.key === key
-      ? { ...item, target: { ...item.target, [field]: value } } : item))
+  function cancel() {
+    if (saving) return
+    if (picking) {
+      if (startPicking && nextKey.current === routine.ex.length) return onCancel()
+      setPicking(false)
+      return
+    }
+    const changed = name !== routine.name || days.join() !== initialDays.join() ||
+      JSON.stringify(targets.map(({ key: _key, ...target }) => target)) !== JSON.stringify(routine.ex)
+    if (!changed) return onCancel()
+    Alert.alert('放弃本次编辑？', '尚未保存的更改将丢失。', [
+      { text: '继续编辑', style: 'cancel' }, { text: '放弃更改', style: 'destructive', onPress: onCancel },
+    ])
   }
 
-  async function save() {
+  useEffect(() => {
+    const event = BackHandler.addEventListener('hardwareBackPress', () => { cancel(); return true })
+    return () => event.remove()
+  })
+
+  function modify(key: number, change: Partial<Target>) {
+    setTargets(current => current.map(item => item.key === key ? { ...item, ...change } : item))
+  }
+
+  type NumericField = 'sets' | 'reps' | 'sec' | 'weight' | 'min' | 'speed' | 'restSec' | 'warmupSets' | 'inc'
+  function update(key: number, field: NumericField, text: string) {
+    const value = text.trim() ? Number(text.replace(',', '.')) : undefined
+    const whole = field !== 'weight' && field !== 'speed' && field !== 'min' && field !== 'inc'
+    const valid = value == null || (Number.isFinite(value) && value >= 0 && (!whole || Number.isInteger(value)))
+    modify(key, { [field]: valid ? value : NaN, ...(field === 'restSec' ? { restOff: value === 0 } : {}) })
+  }
+
+  function save() {
     if (submitting.current) return
-    if (!name.trim() || !targets.length || targets.some(({ target }) => !(target.sets > 0 && target.sets <= 100))) {
+    if (!name.trim() || !targets.length || targets.some(item => !(item.sets > 0 && item.sets <= 100))) {
       setError('请填写计划名称、添加动作，并为每个动作设置 1–100 组。')
       return
+    }
+    for (const item of targets) {
+      const mode = modeOf(item)
+      const count = mode === 'cardio' ? item.min : mode === 'time' ? item.sec : item.reps
+      if (Object.values(item).some(n => Number.isNaN(n)) || !(count && count > 0) ||
+        (mode === 'reps' && item.side && count % 2 !== 0) || (item.warmupSets ?? 0) > 5) {
+        setError(displayName(item.id) + ' 的设置无效，请填写有效次数或时长。双侧总次数须为偶数，热身最多 5 组。')
+        return
+      }
     }
     submitting.current = true
     setSaving(true)
     setError('')
     try {
-      await onSave({ ...routine, name: name.trim(), ex: targets.map(item => item.target) }, days)
+      const ex = targets.map(({ key: _key, ...target }) => target)
+      cleanupSg(ex)
+      onSave({ ...routine, name: name.trim(), ex }, days)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存失败，请重试。')
     } finally {
@@ -53,77 +100,130 @@ export default function PlanEditor({ routine, exercises, weekdays, initialDays, 
   }
 
   function addExercise(id: string) {
-    const target: Target = { id, ...pickedExerciseConfig(id, modeOf({ id })) }
+    const target: Target = { id, ...pickedExerciseConfig(id) }
     const key = nextKey.current++
-    setTargets(current => [...current, { target, key }])
+    setTargets(current => [...current, { ...target, key }])
     setPicking(false)
     setQuery('')
   }
 
   const search = query.trim().toLowerCase()
-  const matches = picking ? exercises.filter(item => item.n.toLowerCase().includes(search)).slice(0, 30) : []
+  const matches = picking ? exercises.filter(item => (displayName(item.id) + ' ' + item.n + ' ' + (item.eq ?? '')).toLowerCase().includes(search)) : []
 
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-    <Text accessibilityRole="header" style={styles.title}>{routine.name ? '编辑计划' : '新建计划'}</Text>
-    <TextInput accessibilityLabel="计划名称" placeholder="计划名称" editable={!saving}
-      style={styles.input} maxLength={80} value={name} onChangeText={setName} />
-    <Text style={styles.heading}>训练日</Text>
-    <View style={styles.row}>
-      {[1, 2, 3, 4, 5, 6, 0].map(day => <Pressable key={day} accessibilityRole="checkbox"
-        accessibilityState={{ checked: days.includes(day) }} disabled={saving}
-        onPress={() => setDays(current => current.includes(day) ? current.filter(value => value !== day) : [...current, day])}
-        style={[styles.button, days.includes(day) && styles.active]}>
-        <Text style={days.includes(day) ? styles.white : styles.label}>{weekdays[day]}</Text>
-      </Pressable>)}
-    </View>
-    {targets.map(({ target, key }) => {
-      const cardio = modeOf(target) === 'cardio'
-      const timed = target.mode === 'time' || target.sec != null
-      const fields: { id: NumericField; label: string }[] = cardio
-        ? [{ id: 'sets', label: '组数' }, { id: 'min', label: '分钟' }, { id: 'speed', label: '速度' }]
-        : [{ id: 'sets', label: '组数' }, timed ? { id: 'sec', label: '秒数' } : { id: 'reps', label: '次数' }, { id: 'weight', label: '重量' }]
-      return <View key={key} style={styles.card}>
-        <Text style={styles.heading}>{displayName(target.id)}</Text>
-        <View style={styles.row}>
-          {fields.map(({ id, label }) => <View key={id} style={styles.field}>
-            <Text>{label}</Text>
-            <TextInput accessibilityLabel={label} style={styles.input} editable={!saving}
-              keyboardType={id === 'weight' || id === 'speed' || id === 'min' ? 'decimal-pad' : 'number-pad'}
-              defaultValue={target[id] == null ? '' : String(target[id])}
-              onChangeText={value => update(key, id, value)} />
-          </View>)}
+  return <>
+    <View style={[ui.screen, picking && styles.hidden]}>
+      <DetailHeader title={t(routine.name ? '编辑计划' : '新建计划')} onBack={cancel} disabled={saving} />
+      <ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+        <View style={ui.card}>
+          <Text style={ui.section}>{t('计划名称')}</Text>
+          <TextInput accessibilityLabel={t('计划名称')} placeholder={t('计划名称')} editable={!saving} placeholderTextColor="#999"
+            style={ui.input} maxLength={80} value={name} onChangeText={setName} />
+          <Text style={ui.section}>{t('训练日')}</Text>
+          <WeekDays checked={days} disabled={saving}
+            onChange={day => setDays(current => current.includes(day) ? current.filter(value => value !== day) : [...current, day])} />
         </View>
-        <Pressable accessibilityRole="button" disabled={saving} style={styles.button}
-          onPress={() => setTargets(current => current.filter(item => item.key !== key))}><Text style={styles.error}>移除动作</Text></Pressable>
-      </View>
-    })}
-    <Pressable accessibilityRole="button" disabled={saving} style={styles.button}
-      onPress={() => setPicking(current => !current)}><Text>{picking ? '收起动作库' : '添加动作'}</Text></Pressable>
-    {picking && <View style={styles.card}>
-      <TextInput accessibilityLabel="搜索动作" placeholder="搜索动作" style={styles.input} editable={!saving} value={query} onChangeText={setQuery} />
-      {matches.map(item => <Pressable key={item.id} accessibilityRole="button" disabled={saving}
-        style={styles.button} onPress={() => addExercise(item.id)}><Text>{item.n}</Text></Pressable>)}
-      {!matches.length && <Text>未找到匹配动作</Text>}
+        <View style={ui.row}>
+          <Text style={[ui.section, styles.grow]}>{t('训练安排')}</Text>
+          <Text style={ui.muted}>{t('{{count}} 个动作', { count: targets.length })}</Text>
+        </View>
+        {targets.map((target, index) => {
+          const { key } = target
+          const cardio = modeOf(target) === 'cardio'
+          const timed = target.mode === 'time' || target.sec != null
+          const fields: { id: NumericField; label: string }[] = cardio
+            ? [{ id: 'sets', label: '组数' }, { id: 'min', label: '分钟' }, { id: 'speed', label: '速度' }]
+            : [{ id: 'sets', label: '组数' }, timed ? { id: 'sec', label: '秒数' } : { id: 'reps', label: target.side ? '双侧总次数' : '次数' }, { id: 'weight', label: '重量 ' + unit }]
+          if (advanced === key) {
+            fields.push({ id: 'restSec', label: '休息秒数（0 关闭）' })
+            if (!cardio) fields.push({ id: 'warmupSets', label: '热身组数' })
+            if (!cardio && !timed) fields.push({ id: 'inc', label: '进阶增量 ' + unit })
+          }
+          return <View key={key} style={ui.card}>
+            <View style={ui.row}>
+              <OrderBadge index={index} />
+              <Text style={[ui.section, styles.grow]}>{displayName(target.id)}{target.sg ? ' · ' + t('超级组') : ''}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('移除') + ' ' + displayName(target.id)} disabled={saving}
+                hitSlop={8} style={styles.remove} onPress={() => setTargets(items => {
+                  const next = items.filter(item => item.key !== key).map(item => ({ ...item }))
+                  cleanupSg(next)
+                  return next
+                })}><Trash size={19} color="#929699" /></Pressable>
+            </View>
+            <View style={styles.fields}>
+              {fields.map(({ id, label }) => <View key={id} style={styles.field}>
+                <Text style={styles.fieldLabel}>{t(label)}</Text>
+                <TextInput accessibilityLabel={t(label)} style={[ui.input, styles.value]} editable={!saving}
+                  keyboardType={id === 'weight' || id === 'speed' || id === 'min' || id === 'inc' ? 'decimal-pad' : 'number-pad'}
+                  defaultValue={id === 'restSec' && target.restOff ? '0' : target[id] == null ? '' : String(target[id])}
+                  onChangeText={value => update(key, id, value)} />
+              </View>)}
+            </View>
+            <View style={styles.toolbar}>
+              <Pressable style={styles.more} accessibilityRole="button" accessibilityState={{ expanded: advanced === key }}
+                onPress={() => setAdvanced(advanced === key ? undefined : key)}>
+                <Text style={styles.label}>{t(advanced === key ? '收起设置' : '更多设置')}</Text>
+                {advanced === key ? <ChevronUp size={16} color="#666" /> : <ChevronDown size={16} color="#666" />}
+              </Pressable>
+              {([-1, 1] as const).map(direction => {
+                const disabled = index + direction < 0 || index + direction >= targets.length
+                const Arrow = direction < 0 ? ArrowUp : ArrowDown
+                return <Pressable key={direction} style={styles.arrow} accessibilityRole="button" disabled={disabled || saving}
+                  accessibilityLabel={t(direction < 0 ? '上移' : '下移')}
+                  onPress={() => setTargets(items => moveRoutineEntry(items, index, direction) ?? items)}>
+                  <Arrow size={18} color={disabled ? '#ccc' : '#161819'} />
+                </Pressable>
+              })}
+            </View>
+            {advanced === key && <>
+              {!cardio && !timed && <View style={styles.options}>
+                {(['linear', 'off'] as const).map(value =>
+                  <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: target.prog === value }}
+                    style={[styles.option, target.prog === value && styles.active]} onPress={() => modify(key, { prog: value })}>
+                    <Text style={target.prog === value ? styles.highlight : styles.label}>{t(value === 'linear' ? '线性进阶' : '关闭进阶')}</Text>
+                  </Pressable>)}
+              </View>}
+              {target.sg ? <Pressable style={ui.secondary} accessibilityRole="button"
+                onPress={() => setTargets(items => unpairSuperset(items, index))}><Text style={styles.highlight}>{t('解除超级组')}</Text></Pressable>
+                : index < targets.length - 1 && <Pressable style={ui.secondary} accessibilityRole="button"
+                  onPress={() => setTargets(items => pairAdjacent(items, index, index + 1))}>
+                  <Text style={styles.highlight}>{t('与下一动作组成超级组')}</Text>
+                </Pressable>}
+            </>}
+          </View>
+        })}
+        <Pressable accessibilityRole="button" disabled={saving} style={[ui.secondary, styles.add]} onPress={() => setPicking(true)}>
+          <Plus size={20} color="#fb2637" /><Text style={styles.highlight}>{t('添加动作')}</Text>
+        </Pressable>
+      </ScrollView>
+      <PlanFooter label={t(saving ? '保存中…' : '保存计划')} disabled={saving} onPress={save} error={error} />
+    </View>
+    {picking && <View style={ui.screen}>
+      <DetailHeader title={t('添加动作')} onBack={cancel} />
+      <View style={styles.search}><ExerciseSearch value={query} onChange={value => { setQuery(value); setLimit(30) }} /></View>
+      <ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+        <ExerciseList adding items={matches} limit={limit} displayName={displayName}
+          onPick={item => addExercise(item.id)} onMore={() => setLimit(value => value + 30)} />
+      </ScrollView>
     </View>}
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-    <Pressable accessibilityRole="button" disabled={saving} style={[styles.button, styles.active]} onPress={() => void save()}>
-      <Text style={styles.white}>{saving ? '保存中…' : '保存计划'}</Text>
-    </Pressable>
-    <Pressable accessibilityRole="button" disabled={saving} style={styles.button} onPress={onCancel}><Text>返回</Text></Pressable>
-  </ScrollView>
+  </>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, gap: 12, paddingBottom: 32 },
-  title: { fontSize: 24, fontWeight: '700', color: '#101113' },
-  heading: { fontSize: 16, fontWeight: '600', color: '#101113' },
-  label: { color: '#101113' },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  field: { flexGrow: 1, minWidth: 64, gap: 4 },
-  card: { backgroundColor: '#fff', borderRadius: 12, padding: 14, gap: 10 },
-  input: { minHeight: 44, borderRadius: 8, padding: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dde0e4' },
-  button: { minHeight: 44, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, backgroundColor: '#e9ebee' },
-  active: { backgroundColor: '#101113' },
-  white: { color: '#fff', fontWeight: '600' },
-  error: { color: '#b42318' },
+  hidden: { display: 'none' },
+  grow: { flex: 1 },
+  fields: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 12, alignItems: 'flex-end' },
+  field: { flexBasis: '30%', flexGrow: 1, gap: 6 },
+  fieldLabel: { color: '#858789', fontSize: 12, textAlign: 'center' },
+  value: { textAlign: 'center', fontSize: 17, fontWeight: '600', paddingHorizontal: 4, fontVariant: ['tabular-nums'] },
+  remove: { padding: 5 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#efefef', marginBottom: -7 },
+  more: { flex: 1, minHeight: 42, flexDirection: 'row', gap: 4, alignItems: 'center' },
+  arrow: { width: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  options: { flexDirection: 'row', gap: 10 },
+  option: { paddingHorizontal: 6, flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#f7f7f7' },
+  active: { backgroundColor: '#ffedef' },
+  label: { color: '#383838', fontSize: 14 },
+  highlight: { color: '#ef2637', fontWeight: '600', fontSize: 15 },
+  add: { flexDirection: 'row', gap: 6 },
+  search: { marginHorizontal: 15, marginTop: 14 },
 })

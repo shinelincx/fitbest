@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { PinBinding, PinMachine } from '../types'
-import { plateToWeight } from '../mock/pinMachines'
+import type { PinBinding, PinMachine, StrengthSet } from '../types'
+import { canClosePinSet, EMPTY_PIN, resetPinSet, trackPinPacket } from '../utils/pinSet'
 import { getBindingByPinId, removePinBinding, savePinBinding } from '../api'
 import { PIN_NAME_PREFIX, PIN_SERVICE, PIN_STATE_CHAR, parsePinPacket } from '../ble/pin'
 import { bleAdapter, type BleConnection, type BleDeviceRef } from '../platform/ble'
@@ -16,42 +16,26 @@ export interface PinDevice {
   rssi: number
 }
 
-export interface PinLive {
-  plate: number
-  weight: number
-  reps: number
-  phase: 'idle' | 'pull' | 'return'
-  romCm: number
-  posCm: number
-  speedCmS: number
-  tempoSec: number
-  battery: number
-  sensorOnline: boolean
+export type { PinLive } from '../utils/pinSet'
+
+interface PinEvents {
+  onConnected: (binding: PinBinding | null) => void
+  onFirstRep: () => void
+  onInterrupted: (sets: StrengthSet[]) => void
 }
 
-const EMPTY_LIVE: PinLive = {
-  plate: 0,
-  weight: 0,
-  reps: 0,
-  phase: 'idle',
-  romCm: 0,
-  posCm: 0,
-  speedCmS: 0,
-  tempoSec: 0,
-  battery: 0,
-  sensorOnline: false,
-}
-
-export function useSmartPin(machine: PinMachine | null, ownerId: string | null) {
+export function useSmartPin(machine: PinMachine | null, ownerId: string | null, events?: PinEvents) {
   const [status, setStatus] = useState<PinStatus>('idle')
   const [device, setDevice] = useState<PinDevice | null>(null)
-  const [live, setLive] = useState<PinLive>(EMPTY_LIVE)
+  const [live, setLive] = useState(EMPTY_PIN)
   const [binding, setBinding] = useState<PinBinding | null>(null)
   const [searchRequest, setSearchRequest] = useState<BluetoothSearchRequest | null>(null)
   const connecting = useRef(false)
 
-  const plateRef = useRef(machine?.startPlate ?? 1)
-  const counter = useRef({ previous: undefined as number | undefined, reps: 0, position: 0, rom: 0, lastRepAt: 0 })
+  const currentMachine = useRef(machine)
+  const callbacks = useRef(events)
+  const reading = useRef(EMPTY_PIN)
+  const generation = useRef(0)
   /** 实时位移波形缓冲（cm，20Hz，保留最近 30s），供 WaveChart 直接绘制 */
   const waveRef = useRef<number[]>([])
   const gattRef = useRef<{ connection?: BleConnection; unsubscribe?: () => void }>({})
@@ -59,32 +43,32 @@ export function useSmartPin(machine: PinMachine | null, ownerId: string | null) 
   const supported = bleAdapter.isSupported()
 
   useEffect(() => {
-    plateRef.current = machine?.startPlate ?? 1
-    setLive((prev) => ({
-      ...prev,
-      plate: plateRef.current,
-      weight: machine ? plateToWeight(machine, plateRef.current) : 0,
-    }))
+    // 通用入口先连接，选器械后沿用同一次订阅。
+    currentMachine.current = machine
   }, [machine])
+
+  useEffect(() => { callbacks.current = events }, [events])
 
   // 打开系统蓝牙选择器并连接插销
   const connect = useCallback(
     async (_id?: string) => {
-      if (connecting.current) return
+      if (connecting.current || gattRef.current.connection) return
       if (!supported) {
         setStatus('failed')
         return
       }
       connecting.current = true
+      const attempt = ++generation.current
+      const stale = () => generation.current !== attempt
       setStatus('scanning')
       let connection: BleConnection | undefined
       try {
         const dev = hasFitBestDevicePicker ? await new Promise<BleDeviceRef | null>((resolve, reject) => {
           setSearchRequest({
-            matches: (device) => device.name?.toUpperCase().includes(PIN_NAME_PREFIX) ?? false,
+            matches: (device) => [device.name, device.localName].some(name => name?.toUpperCase().includes(PIN_NAME_PREFIX)),
             deviceTypeLabel: () => '智能插销',
             finish: (selected, error) => {
-              setSearchRequest(null)
+              if (!stale()) setSearchRequest(null)
               if (error) reject(error)
               else resolve(selected)
             },
@@ -94,62 +78,60 @@ export function useSmartPin(machine: PinMachine | null, ownerId: string | null) 
           optionalServices: [PIN_SERVICE],
           namePrefix: PIN_NAME_PREFIX,
         })
+        if (stale()) return
         if (!dev) {
           setStatus('idle')
           return
         }
         setStatus('connecting')
         connection = await bleAdapter.connect(dev, () => {
+          if (stale()) return
+          generation.current++
+          connecting.current = false
           gattRef.current.unsubscribe?.()
           gattRef.current = {}
+          callbacks.current?.onInterrupted(reading.current.sets)
+          reading.current = EMPTY_PIN
+          waveRef.current = []
           setDevice(null)
-          setLive(EMPTY_LIVE)
+          setBinding(null)
+          setLive(EMPTY_PIN)
           setStatus('idle')
         })
+        if (stale()) { await connection.disconnect(); return }
         const char = await connection.getCharacteristic(PIN_SERVICE, PIN_STATE_CHAR)
-        counter.current = { previous: undefined, reps: 0, position: 0, rom: 0, lastRepAt: 0 }
+        if (stale()) { await connection.disconnect(); return }
         const unsubscribe = await char.startNotifications((bytes) => {
+          if (stale()) return
           const p = parsePinPacket(bytes)
           if (!p) return
-          plateRef.current = p.plate
-          const state = counter.current
-          const delta = state.previous === undefined ? 0 : p.reps < state.previous ? p.reps : p.reps - state.previous
-          state.previous = p.reps
-          const posCm = p.distanceMm / 10
-          const phase = posCm > state.position ? 'pull' : posCm < state.position && posCm > 0 ? 'return' : 'idle'
-          state.position = posCm
-          state.rom = Math.max(state.rom, posCm)
+          const next = trackPinPacket(reading.current, p, currentMachine.current, Date.now())
+          if (!reading.current.reps && next.reps) callbacks.current?.onFirstRep()
+          reading.current = next
+          setLive(next)
+          const { posCm } = next
           const wave = waveRef.current
           if (wave.length || posCm > 0) {
             if (wave.at(-1) !== 0 || posCm > 0) wave.push(Math.min(50, posCm))
             if (wave.length > 600) wave.shift()
           }
-          const now = Date.now()
-          const tempoSec = delta > 0 && state.lastRepAt ? Math.round((now - state.lastRepAt) / delta / 100) / 10 : undefined
-          if (delta > 0) state.lastRepAt = now
-          state.reps += delta
-          const { reps, rom } = state
-          setLive((prev) => ({
-            ...prev,
-            plate: p.plate,
-            reps,
-            phase: p.speedCmS === 0 && phase !== 'return' ? 'idle' : phase,
-            posCm,
-            speedCmS: p.speedCmS,
-            romCm: rom,
-            tempoSec: tempoSec ?? prev.tempoSec,
-            battery: Math.min(100, p.battery),
-            weight: machine && p.plate > 0 ? plateToWeight(machine, p.plate) : 0,
-            sensorOnline: true,
-          }))
         })
 
+        if (stale()) { unsubscribe(); await connection.disconnect(); return }
         gattRef.current = { connection, unsubscribe }
-        setDevice({ id: dev.id, name: dev.name || PIN_NAME_PREFIX, rssi: 0 })
-        setBinding(getBindingByPinId(dev.id, ownerId) ?? null)
+        const binding = getBindingByPinId(dev.id, ownerId) ?? null
+        setDevice({ id: dev.id, name: dev.name || dev.localName || PIN_NAME_PREFIX, rssi: dev.rssi ?? 0 })
+        setBinding(binding)
         setStatus('connected')
+        callbacks.current?.onConnected(binding)
       } catch (e) {
         if (connection) void connection.disconnect().catch(() => undefined)
+        if (stale()) return
+        gattRef.current.unsubscribe?.()
+        gattRef.current = {}
+        reading.current = EMPTY_PIN
+        setLive(EMPTY_PIN)
+        setDevice(null)
         if (isCancellation(e)) {
           setStatus('idle')
           return
@@ -157,23 +139,27 @@ export function useSmartPin(machine: PinMachine | null, ownerId: string | null) 
         console.warn('插销连接失败：', e)
         setStatus('failed')
       } finally {
-        connecting.current = false
+        if (!stale()) connecting.current = false
       }
     },
-    [machine, ownerId, supported],
+    [ownerId, supported],
   )
 
   const disconnect = useCallback(() => {
+    generation.current++
+    connecting.current = false
     const g = gattRef.current
     if (g?.unsubscribe) {
       try { g.unsubscribe() } catch { /* ignore */ }
     }
     gattRef.current = {}
     if (g?.connection) void g.connection.disconnect().catch(() => undefined)
-    counter.current = { previous: undefined, reps: 0, position: 0, rom: 0, lastRepAt: 0 }
+    reading.current = EMPTY_PIN
     waveRef.current = []
+    setSearchRequest(null)
     setDevice(null)
-    setLive(EMPTY_LIVE)
+    setBinding(null)
+    setLive(EMPTY_PIN)
     setStatus('idle')
   }, [])
 
@@ -181,34 +167,46 @@ export function useSmartPin(machine: PinMachine | null, ownerId: string | null) 
 
   /** 清空当前组计数（开始新组时调用） */
   const resetReps = useCallback(() => {
-    counter.current.reps = 0
-    counter.current.rom = 0
-    counter.current.lastRepAt = 0
+    reading.current = resetPinSet(reading.current)
     waveRef.current = []
-    setLive((prev) => ({ ...prev, reps: 0, romCm: 0, tempoSec: 0 }))
+    setLive(reading.current)
   }, [])
+
+  /** 同步取走未结算的有效组，防止手动结束与自动记录重复入账。 */
+  const takeSets = useCallback((automatic = false) => {
+    const current = reading.current
+    if (!current.sets.length || (automatic && !canClosePinSet(current, Date.now()))) return []
+    resetReps()
+    return current.sets
+  }, [resetReps])
 
   /** 将当前插销绑定到指定器械（覆盖旧绑定） */
   const bindTo = useCallback(
     async (machineId: string) => {
-      if (!device) return
+      if (!device || !gattRef.current.connection) return false
       const b: PinBinding = {
         pinId: device.id,
         pinName: device.name,
         machineId,
         boundAt: Date.now(),
       }
+      const attempt = generation.current
       await savePinBinding(b, ownerId)
+      if (attempt !== generation.current) return false
       setBinding(b)
+      return true
     },
     [device, ownerId],
   )
 
   /** 解除当前插销与器械的绑定 */
   const unbind = useCallback(async () => {
-    if (!device) return
+    if (!device || !gattRef.current.connection) return false
+    const attempt = generation.current
     await removePinBinding(device.id, ownerId)
+    if (attempt !== generation.current) return false
     setBinding(null)
+    return true
   }, [device, ownerId])
 
   return {
@@ -223,6 +221,7 @@ export function useSmartPin(machine: PinMachine | null, ownerId: string | null) 
     connect,
     disconnect,
     resetReps,
+    takeSets,
     bindTo,
     unbind,
   }

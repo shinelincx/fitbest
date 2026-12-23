@@ -1,138 +1,141 @@
-import ArrowRight from 'lucide-react-native/icons/arrow-right'
-import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right'
-import Bell from 'lucide-react-native/icons/bell'
-import CalendarDays from 'lucide-react-native/icons/calendar-days'
-import Dumbbell from 'lucide-react-native/icons/dumbbell'
-import ScanLine from 'lucide-react-native/icons/scan-line'
+import { useState } from 'react'
+import { ImageBackground, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
-import { Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import Watch from 'lucide-react-native/icons/watch'
+import ScanLine from 'lucide-react-native/icons/scan-line'
+import CalendarDays from 'lucide-react-native/icons/calendar-days'
+import Bell from 'lucide-react-native/icons/bell'
+import Dumbbell from 'lucide-react-native/icons/dumbbell'
+import Search from 'lucide-react-native/icons/search'
+import BookOpen from 'lucide-react-native/icons/book-open'
+import ChevronRight from 'lucide-react-native/icons/chevron-right'
+import History from 'lucide-react-native/icons/history'
+import Bike from 'lucide-react-native/icons/bike'
+import { useDevices } from '../src/context/DeviceContext'
 import { getAccessUserId } from '../src/api/client'
 import { useTrainingOverview } from '../src/hooks/useTrainingOverview'
-import { EXTERNAL_APPS, MACHINE_MAP } from '../src/mock/data'
-import { getSessionUser, isCloudAccount, isCloudAuthed } from '../src/utils/auth'
+import type { MachineType } from '../src/types'
+import { currentUserId, isCloudAccount, isCloudAuthed } from '../src/utils/auth'
+import { useSportMachines } from './useSportMachines'
 import { getPrefs } from '../src/utils/prefs'
-import { formatDuration, startOfWeek } from '../src/utils/stats'
+import { loadJSON, saveJSON } from '../src/utils/storage'
 import { useCloudQuery } from './useCloudQuery'
-import { WeekBars, WeeklyTotals } from '../src/components/TrainingOverviewCharts'
-import StartTrainingCard from '../src/components/StartTrainingCard'
+import { useExploreCatalog, type ExploreKind } from './exploreCatalog'
+import { ShowHeader } from './ShowHeader'
+import { ModeIcon, type QuickMode } from './SportIcons'
+import { SportDrawer } from './SportDrawer'
 
-export type HomeAction = 'account' | 'profile' | 'search' | 'equipment' | 'scan' | 'nfc' | 'strength' | 'records' | 'reservations' | 'messages'
+export type HomeAction = 'profile' | 'search' | 'equipment' | 'scan' | 'strength' | 'records' | 'reservations' | 'messages' | 'official'
+type Props = {
+  navigate: (action: HomeAction) => void
+  onMode: (machine: MachineType, mode: QuickMode) => void
+  onExplore: (machine: MachineType, kind: ExploreKind) => void
+  onWatch: () => void
+}
 
-export default function Home({ navigate }: { navigate: (action: HomeAction) => void }) {
-  const { t, i18n } = useTranslation()
-  const user = getSessionUser()
-  const active = isCloudAuthed()
-  const userId = active ? getAccessUserId() : null
-  const overview = useTrainingOverview(user?.id ?? null, isCloudAccount() && !active)
-  const messages = useCloudQuery<{ unreadCount: number }>('/me/notifications?page=1', userId)
-  const hour = overview.time.getHours()
-  const weekStart = startOfWeek(overview.time)
-  const weekEnd = new Date(weekStart)
-  weekEnd.setDate(weekEnd.getDate() + 6)
-  const date = (day: Date) => day.toLocaleDateString(i18n.language, { month: 'numeric', day: 'numeric' })
-  const latest = overview.all.slice(0, 3)
+const modes = [['quick', '快速开始'], ['target', '设定目标'], ['custom', '自定义']] as const
+const tiles = [
+  { kind: 'VOD', title: '课程训练', unit: '课程', art: require('./art/course.jpg') },
+  { kind: 'SCENIC', title: '风景视频', unit: '视频', art: require('./art/scenic.jpg') },
+  { kind: 'PROGRAM', title: '训练程序', unit: '程序', art: require('./art/coach.jpg') },
+] as const
+const more = [
+  ['search', '搜索设备', Search, '#03ccad'], ['equipment', '浏览器械', Bike, '#ffb600'],
+  ['scan', '扫码', ScanLine, '#428cff'], ['official', '官方训练计划', BookOpen, '#28ce74'],
+  ['strength', '力量训练', Dumbbell, '#7889ff'], ['records', '运动记录', History, '#f28f33'],
+  ['reservations', '门店预约', CalendarDays, '#17bbbc'], ['messages', '消息中心', Bell, '#ff5969'],
+] as const
+
+export default function Home({ navigate, onMode, onExplore, onWatch }: Props) {
+  const { t } = useTranslation()
+  const { devices } = useDevices()
+  const owner = currentUserId()
+  const key = 'fitbest:sport-machine:' + owner
+  const [choice, setChoice] = useState(() => loadJSON<MachineType>(key, 'spin'))
+  const [open, setOpen] = useState(false)
+  const catalog = useSportMachines()
+  const selected = catalog.find(item => item.type === choice) ?? catalog[0]
+  const catalogQuery = useExploreCatalog(selected?.type)
+  const treadmill = catalog.find(item => item.type === 'treadmill')
+  const alternate = useExploreCatalog(selected?.type !== 'treadmill' && catalogQuery.data &&
+    tiles.some(({ kind }) => !catalogQuery.data?.some(item => item.kind === kind)) ? treadmill?.type : undefined)
+  const overview = useTrainingOverview(owner, isCloudAccount() && !isCloudAuthed())
+  const messages = useCloudQuery<{ unreadCount: number }>('/me/notifications?page=1', isCloudAuthed() ? getAccessUserId() : null)
   const prefs = getPrefs()
-  const currentClock = String(hour).padStart(2, '0') + ':' + String(overview.time.getMinutes()).padStart(2, '0')
-  const showReminder = prefs.reminderEnabled && !overview.loading && !overview.trainedToday && currentClock >= prefs.reminderTime
-
+  const clock = [overview.time.getHours(), overview.time.getMinutes()].map(value => String(value).padStart(2, '0')).join(':')
+  const remind = prefs.reminderEnabled && !overview.loading && !overview.trainedToday && clock >= prefs.reminderTime
   function refresh() {
     overview.retry()
+    catalogQuery.refresh()
     messages.refresh()
   }
 
-  return <ScrollView contentContainerStyle={styles.page} refreshControl={<RefreshControl refreshing={overview.loading} onRefresh={refresh} />}>
-    <View style={styles.row}>
-      <Pressable accessibilityRole="button" style={styles.greeting} onPress={() => navigate(active ? 'profile' : 'account')}>
-        {user?.avatar ? <Image style={styles.avatar} source={{ uri: user.avatar }} accessibilityLabel={t('头像')} />
-          : <View style={[styles.avatar, styles.center]}><Text style={styles.avatarText}>F</Text></View>}
-        <View style={styles.grow}>
-          <Text style={styles.muted}>{t(hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好')}</Text>
-          <Text numberOfLines={1} style={styles.name}>{user?.id && user.id !== 'guest' ? `${user.nickname}，` : ''}{t('一起 FITBEST')}</Text>
-        </View>
-      </Pressable>
-      {active && <Pressable accessibilityRole="button" accessibilityLabel={t('消息中心')} style={styles.round}
-        onPress={() => navigate('messages')}>
-        <Bell size={19} color="#0e0f11" />
-        {!!messages.data?.unreadCount && <Text style={styles.badge}>{messages.data.unreadCount}</Text>}
+  return <>
+    <ShowHeader title={t(selected?.name ?? '选择器械')} onTitle={() => setOpen(true)}
+      onProfile={() => navigate('profile')} unread={!!messages.data?.unreadCount}
+      accessory={<Pressable accessibilityRole="button" accessibilityLabel={t('心率设备')} hitSlop={4} onPress={onWatch}
+        style={styles.watch}><Watch color={devices.heartRate.connected ? '#ff2436' : '#a2a2a2'} size={22} strokeWidth={1.4}/></Pressable>} />
+    <ScrollView contentContainerStyle={styles.page} refreshControl={<RefreshControl refreshing={overview.loading} onRefresh={refresh} />}>
+      <View style={styles.actions}>{modes.map(([mode, label]) =>
+        <Pressable key={mode} accessibilityRole="button" style={styles.mode}
+          onPress={() => selected ? onMode(selected.type, mode) : setOpen(true)}>
+          <ModeIcon mode={mode}/><Text style={styles.actionLabel}>{t(label)}</Text>
+        </Pressable>)}</View>
+      {remind && <Pressable accessibilityRole="button" style={styles.reminder} onPress={() => navigate('search')}>
+        <Bell size={16} color="#ff2436"/><Text style={styles.itemText}>{t('今天还没训练，开始一次训练吧')}</Text>
       </Pressable>}
-      <Pressable accessibilityRole="button" style={styles.pill} onPress={() => navigate('scan')}>
-        <ScanLine size={17} color="#0e0f11" /><Text style={styles.name}>{t('扫码')}</Text>
-      </Pressable>
-    </View>
-    {showReminder && <Pressable accessibilityRole="button" style={[styles.card, styles.row]} onPress={() => navigate('search')}>
-      <Bell size={19} color="#b74122" /><Text style={[styles.name, styles.grow]}>{t('今天还没训练，开始一次训练吧')}</Text>
-      <ArrowRight size={16} color="#6b7280" />
-    </Pressable>}
-    <StartTrainingCard guest={!user || user.id === 'guest'}>
-        <Pressable accessibilityRole="button" style={[styles.primary, styles.grow]} onPress={() => navigate('search')}>
-          <Text style={styles.white}>{t('搜索设备')}</Text><ArrowRight size={17} color="#fff" />
-        </Pressable>
-        <Pressable accessibilityRole="button" style={[styles.secondary, styles.grow]} onPress={() => navigate('equipment')}>
-          <Text style={styles.name}>{t('浏览器械')}</Text>
-        </Pressable>
-    </StartTrainingCard>
-    <View style={styles.row}>
-      <Text accessibilityRole="header" style={styles.title}>{t('训练概览')}</Text>
-      <Text style={styles.muted}>{date(weekStart)}–{date(weekEnd)}</Text>
-    </View>
-    {overview.failed && <Text style={styles.muted}>{t('部分训练记录加载失败，已显示此设备可用的记录。')}</Text>}
-    <View style={styles.card}>
-      <View style={styles.row}><Text style={styles.muted}>{t('本周训练')}</Text>
-        <Text style={styles.muted}>{overview.loading ? t('正在加载…') : t('已训练 {{count}} 次', { count: overview.weekly.count })}</Text></View>
-      <WeekBars values={overview.dayCounts} labels={['一','二','三','四','五','六','日'].map(day => t(day))} todayIndex={overview.todayIndex} />
-      <WeeklyTotals metrics={[
-        { label: t('次数'), value: overview.weekly.count, unit: t('次') },
-        { label: t('时长'), value: formatDuration(overview.weekly.durationSec) },
-        { label: t('距离'), value: (overview.weekly.distanceM / 1000).toFixed(1), unit: 'km' },
-      ]} />
-    </View>
-    <Text accessibilityRole="header" style={styles.title}>{t('赛事训练')}</Text>
-    <View style={styles.row}>{EXTERNAL_APPS.map(app => <Pressable accessibilityRole="link" key={app.id}
-      style={[styles.card, styles.grow]} onPress={() => void Linking.openURL('https://cloud.thinkfiter.com' + app.href)}>
-      <ArrowUpRight size={18} color="#b74122" style={styles.external} />
-      <Text style={styles.name}>{app.name}</Text><Text style={styles.muted}>{t(app.subtitle)}</Text>
-    </Pressable>)}</View>
-    <Pressable accessibilityRole="button" style={[styles.card, styles.row]} onPress={() => navigate('reservations')}>
-      <CalendarDays size={23} color="#b74122" /><View style={styles.grow}>
-        <Text style={styles.name}>{t('门店预约')}</Text><Text style={styles.muted}>{t('查看可预约时段')}</Text>
-      </View><ArrowRight size={16} color="#6b7280" />
-    </Pressable>
-    <Pressable accessibilityRole="button" style={[styles.card, styles.row]} onPress={() => navigate('strength')}>
-      <Dumbbell size={23} color="#b74122" /><View style={styles.grow}>
-        <Text style={styles.name}>{t('力量训练')}</Text><Text style={styles.muted}>{t('智能插销自动记录')}</Text>
-      </View><ArrowRight size={16} color="#6b7280" />
-    </Pressable>
-    <View style={styles.row}>
-      <Text accessibilityRole="header" style={styles.title}>{t('最近训练')}</Text>
-      <Pressable accessibilityRole="button" style={styles.pill} onPress={() => navigate('records')}><Text>{t('全部记录')}</Text></Pressable>
-    </View>
-    {latest.map(item => <Pressable key={`${item.app}:${item.id}`} accessibilityRole="button" style={styles.card}
-      onPress={() => navigate('records')}>
-      <Text style={styles.name}>{item.app === 'cardio' ? t(MACHINE_MAP[item.machine]?.name ?? item.machine)
-        : item.app === 'strength' ? item.exerciseName : item.app.toUpperCase()}</Text>
-      <Text style={styles.muted}>{formatDuration(item.durationSec)} · {(item.distanceM / 1000).toFixed(2)} km</Text>
-    </Pressable>)}
-    {!latest.length && !overview.loading && <Text style={styles.muted}>{t('暂无记录')}</Text>}
-  </ScrollView>
+      <Text accessibilityRole="header" style={styles.heading}>{t('运动探索')}</Text>
+      <View style={styles.cards}>
+        {tiles.map(({ kind, title, unit, art }) => {
+          const count = catalogQuery.data?.filter(entry => entry.kind === kind).length
+          const other = alternate.data?.filter(entry => entry.kind === kind).length
+          const fallback = count === 0 && !!other && treadmill
+          const target = fallback || selected
+          const badge = fallback ? t(fallback.name) + ' · ' + other + ' ' + t(unit)
+            : count ? count + ' ' + t(unit) : t(catalogQuery.error ? '重新加载' : '查看全部')
+          return <Pressable key={kind} accessibilityRole="button" accessibilityLabel={t(title) + ' ' + badge}
+            onPress={() => target ? onExplore(target.type, kind) : setOpen(true)} style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
+            <ImageBackground style={styles.photo} source={art} resizeMode="cover">
+              <View style={styles.shade}/>
+              <Text style={styles.cardTitle}>{t(title)}</Text>
+              <View style={styles.chip}><Text style={styles.chipText}>{badge}</Text></View>
+            </ImageBackground>
+          </Pressable>
+        })}
+      </View>
+      <Text accessibilityRole="header" style={styles.more}>{t('更多服务')}</Text>
+      <View style={styles.list}>{more.map(([action, label, Icon, color]) =>
+        <Pressable key={action} accessibilityRole="button" onPress={() => navigate(action)} style={styles.item}>
+          <View style={[styles.circle, { backgroundColor: color }]}><Icon size={17} color="#fff"/></View>
+          <Text style={styles.itemText}>{t(label)}</Text>
+          {action === 'messages' && !!messages.data?.unreadCount && <Text>{messages.data.unreadCount}</Text>}
+          <ChevronRight size={17} color="#999"/>
+        </Pressable>)}</View>
+    </ScrollView>
+    {open && <SportDrawer catalog={catalog} selected={selected?.type} onClose={() => setOpen(false)}
+      choose={machine => { saveJSON(key, machine); setChoice(machine); setOpen(false) }}/>}
+  </>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 24, gap: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'space-between' },
-  greeting: { flex: 1, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  grow: { flex: 1 },
-  avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#0e0f11' },
-  center: { justifyContent: 'center', alignItems: 'center' },
-  avatarText: { color: '#fff', fontSize: 23, fontWeight: '700' },
-  title: { color: '#0e0f11', fontWeight: '700', fontSize: 22 },
-  name: { color: '#0e0f11', fontWeight: '600', fontSize: 15 },
-  muted: { color: '#6b7280', fontSize: 13 },
-  card: { backgroundColor: '#fff', padding: 13, borderRadius: 12, gap: 10, borderWidth: 1, borderColor: '#e1e4e9' },
-  primary: { minHeight: 44, flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0e0f11', borderRadius: 10 },
-  secondary: { minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 10, borderWidth: 1, borderColor: '#e1e4e9' },
-  white: { color: '#fff', fontWeight: '700' },
-  round: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center' },
-  pill: { minHeight: 44, paddingHorizontal: 10, borderRadius: 22, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', gap: 4 },
-  badge: { position: 'absolute', top: -2, right: 0, minWidth: 16, paddingHorizontal: 4, textAlign: 'center', borderRadius: 9, backgroundColor: '#b74122', color: '#fff', fontSize: 11 },
-  external: { alignSelf: 'flex-end' },
+  watch: { width: 39, height: 39, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: '#f1f1f1' },
+  page: { paddingBottom: 28 },
+  actions: { marginTop: 69.5, marginBottom: 50, flexDirection: 'row' },
+  mode: { flex: 1, alignItems: 'center', gap: 11 },
+  actionLabel: { fontSize: 13, lineHeight: 19, textAlign: 'center', color: '#16191b', fontWeight: '500' },
+  heading: { marginHorizontal: 15, fontSize: 16, color: '#121416', fontWeight: '500', lineHeight: 24, marginBottom: 14 },
+  cards: { paddingHorizontal: 15, gap: 15 },
+  cover: { borderRadius: 10, overflow: 'hidden', backgroundColor: '#131519', width: '100%', aspectRatio: 2.153, minHeight: 135, maxHeight: 330 },
+  photo: { flex: 1, alignItems: 'flex-start', justifyContent: 'flex-end', paddingHorizontal: 20, paddingBottom: 15, gap: 10 },
+  pressed: { opacity: .82 },
+  shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,.26)' },
+  cardTitle: { color: 'white', fontSize: 21, fontWeight: '900', letterSpacing: 1, lineHeight: 28 },
+  chip: { paddingHorizontal: 12, minHeight: 31, borderRadius: 5, backgroundColor: 'rgba(255,255,255,.26)', justifyContent: 'center' },
+  chipText: { color: 'white', fontSize: 12, fontWeight: '500' },
+  reminder: { marginHorizontal: 15, marginBottom: 18, flexDirection: 'row', padding: 12, borderRadius: 10, gap: 9, alignItems: 'center', backgroundColor: 'white' },
+  more: { marginHorizontal: 15, marginTop: 27, marginBottom: 12, fontSize: 16, color: '#121416', fontWeight: '600' },
+  list: { marginHorizontal: 15, borderRadius: 14, backgroundColor: 'white', paddingHorizontal: 14, overflow: 'hidden' },
+  item: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#eee' },
+  circle: { width: 29, height: 29, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  itemText: { flex: 1, fontSize: 15, color: '#141414', fontWeight: '500' },
 })

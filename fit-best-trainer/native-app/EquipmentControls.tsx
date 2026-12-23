@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
+import Minus from 'lucide-react-native/icons/minus'
+import Plus from 'lucide-react-native/icons/plus'
+import { detailStyles as ui } from './DetailUI'
 import { useDevices } from '../src/context/DeviceContext'
 import { isResistanceDisabled } from '../src/api/machineNavigation'
 import type { TreadmillRange } from '../src/ble/privateTreadmill'
@@ -12,10 +15,11 @@ type HoldOptions = Parameters<typeof useTrainingStepHold>[0]
 function Step({ label, ...options }: HoldOptions & { label: string }) {
   const { cancel, finish, start } = useTrainingStepHold(options)
   const release = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancelOnBlur = useEffectEvent(cancel)
 
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => {
-      if (state !== 'active') cancel()
+      if (state !== 'active') cancelOnBlur()
     })
     return () => {
       listener.remove()
@@ -27,8 +31,9 @@ function Step({ label, ...options }: HoldOptions & { label: string }) {
     onPressIn={start}
     onPressOut={() => { release.current = setTimeout(cancel, 0) }}
     onPress={() => { clearTimeout(release.current); finish() }}
-    style={[styles.button, options.disabled && styles.disabled]}>
-    <Text style={styles.buttonLabel}>{options.direction < 0 ? '−' : '+'}</Text>
+    accessibilityState={{ disabled: options.disabled }}
+    style={({ pressed }) => [styles.button, options.direction > 0 && styles.more, pressed && styles.pressed, options.disabled && styles.disabled]}>
+    {options.direction < 0 ? <Minus size={23} color="#17191b" /> : <Plus size={23} color="#fff" />}
   </Pressable>
 }
 
@@ -62,13 +67,20 @@ function Control({ label, current, range, defaultStep, disabled, commit }: {
     }
   }
 
-  return <View style={styles.card}>
-    <Text style={styles.label}>{t(label)}</Text>
-    <View style={styles.controls}>
+  const unit = label === '速度' ? 'km/h' : label === '坡度' ? '%' : ''
+  const percentage = current !== undefined && range.max > range.min
+    ? Math.min(100, Math.max(0, 100 * (current - range.min) / (range.max - range.min))) : 0
+  return <View style={ui.card}>
+    <View style={ui.row}>
+      <Text style={ui.section}>{t(label)}</Text>
+      {!!unit && <Text style={ui.muted}>{unit}</Text>}
+      <View style={styles.space} />
+      {((preview ?? pending) !== null) && <Text style={styles.preview} accessibilityLiveRegion="polite">{t('调节中')} · {preview ?? pending}</Text>}
+    </View>
+    <View style={ui.row}>
       {[-1, 0, 1].map(direction => {
         if (direction === 0) return <View key={direction} style={styles.center}>
           <Text style={styles.value}>{current ?? '—'}</Text>
-          {((preview ?? pending) !== null) && <Text accessibilityLiveRegion="polite">{t('调节中')} · {preview ?? pending}</Text>}
         </View>
         const target = Number((range.min + (Math.round(((current ?? range.min) - range.min) / step) + direction) * step).toFixed(2))
         return <Step key={direction} label={t(direction < 0 ? '降低' : '提高') + t(label)} direction={direction}
@@ -77,7 +89,12 @@ function Control({ label, current, range, defaultStep, disabled, commit }: {
           onPreview={setPreview} onCommit={value => void apply(value)} />
       })}
     </View>
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
+    <View style={ui.row}>
+      <Text style={ui.muted}>{range.min}</Text>
+      <View style={styles.track}><View style={[styles.fill, { width: `${percentage}%` }]} /></View>
+      <Text style={ui.muted}>{range.max}</Text>
+    </View>
+    {!!error && <Text accessibilityLiveRegion="polite" style={ui.error}>{error}</Text>}
   </View>
 }
 
@@ -117,13 +134,14 @@ export default function EquipmentControls({ machine, disabled }: { machine: Mach
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: '#fff', padding: 12, borderRadius: 12, gap: 8 },
-  controls: { flexDirection: 'row', alignItems: 'center' },
-  label: { fontSize: 16, fontWeight: '600', color: '#0e0f11' },
+  space: { flex: 1 },
   center: { flex: 1, alignItems: 'center' },
-  value: { fontSize: 22, fontWeight: '700', color: '#0e0f11' },
-  button: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0e0f11', borderRadius: 8 },
-  buttonLabel: { color: '#fff', fontWeight: '700', fontSize: 23 },
-  disabled: { opacity: 0.35 },
-  error: { color: '#b42318' },
+  value: { fontSize: 34, fontWeight: '800', color: '#151719', fontVariant: ['tabular-nums'] },
+  preview: { color: '#ed2637', fontWeight: '600', fontSize: 14 },
+  track: { flex: 1, height: 5, borderRadius: 3, backgroundColor: '#eee' },
+  fill: { height: 5, borderRadius: 3, backgroundColor: '#00c8b4' },
+  button: { width: 52, height: 52, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f4f5f6', borderRadius: 26 },
+  more: { backgroundColor: '#fb2637' },
+  pressed: { opacity: 0.68 },
+  disabled: { opacity: 0.34 },
 })

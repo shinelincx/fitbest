@@ -1,5 +1,10 @@
+import Bell from 'lucide-react-native/icons/bell'
+import ChevronRight from 'lucide-react-native/icons/chevron-right'
+import { useTranslation } from 'react-i18next'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceButton, ServiceState } from './ServiceUI'
 import { useEffect, useState } from 'react'
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { getAccessUserId, request } from '../src/api/client'
 import { isCloudAuthed } from '../src/utils/auth'
 import { useCloudQuery } from './useCloudQuery'
@@ -15,6 +20,7 @@ function formatTime(iso: string) {
 export default function Messages({ onClose, onLogin, onMembership, onReservation }: {
   onClose: () => void; onLogin: () => void; onMembership: () => void; onReservation: (id: string) => void
 }) {
+  const { t } = useTranslation()
   const userId = isCloudAuthed() ? getAccessUserId() : null
   const [page, setPage] = useState(1)
   const [id, setId] = useState<string>()
@@ -48,43 +54,52 @@ export default function Messages({ onClose, onLogin, onMembership, onReservation
 
   const link = message.data?.link
   const reservation = link && ['membership','store_reservation'].includes(message.data?.type ?? '') ? reservationLink.exec(link)?.[1] : null
-  return <ScrollView contentContainerStyle={styles.page}
-    refreshControl={<RefreshControl refreshing={id ? message.loading : inbox.loading} onRefresh={id ? message.refresh : inbox.refresh} />}>
-    <View style={styles.row}>
-      <Pressable accessibilityRole="button" style={styles.action} onPress={id ? () => setId(undefined) : onClose}><Text>‹ 返回</Text></Pressable>
-      {!id && !!inbox.data?.unreadCount && <Pressable accessibilityRole="button" style={styles.action} disabled={marking}
-        onPress={() => void markAll()}><Text>全部已读</Text></Pressable>}
-    </View>
-    <Text accessibilityRole="header" style={styles.title}>{id ? '消息详情' : '消息中心'}</Text>
-    {!userId && <Pressable accessibilityRole="button" style={styles.action} onPress={onLogin}><Text>先登录 FitBest</Text></Pressable>}
-    {!!(error || inbox.error || message.error) && <Text accessibilityLiveRegion="polite" style={styles.error}>{error || inbox.error || message.error}</Text>}
-    {!id && inbox.data?.items.map(item => <Pressable key={item.id} accessibilityRole="button" style={styles.card} onPress={() => setId(item.id)}>
-      <Text style={styles.name}>{item.title}　›</Text>
-      <Text style={styles.muted}>{formatTime(item.createdAt)}{item.readAt ? '' : ' · 未读'}</Text>
+  const failure = error || inbox.error || message.error
+  return <ServicePage key={id ?? page} title={t(id ? '消息详情' : '消息中心')} nested={!!id} onBack={id ? () => setId(undefined) : onClose}
+    refreshing={id ? message.loading : inbox.loading} onRefresh={id ? message.refresh : inbox.refresh}
+    right={!id && !!inbox.data?.unreadCount && <ServiceButton kind="link" label={t('全部已读')} disabled={marking} onPress={() => void markAll()} />}>
+    {!userId && <ServiceState icon={<Bell size={34} color="#fb2637" />} title={t('消息中心')} onLogin={onLogin} />}
+    {!!failure && <Text accessibilityLiveRegion="polite" style={d.error}>{t(failure)}</Text>}
+    {!id && inbox.data?.items.map(item => <Pressable key={item.id} accessibilityRole="button" style={d.card} onPress={() => setId(item.id)}>
+      <View style={styles.row}>
+        <View style={[styles.bell, !item.readAt && styles.newBell]}>
+          <Bell size={20} color={item.readAt ? '#92959a' : '#fb2637'} />
+        </View>
+        <View style={styles.body}>
+          <Text style={d.section} numberOfLines={2}>{item.title}</Text>
+          <Text style={d.muted}>{formatTime(item.createdAt)}</Text>
+        </View>
+        {!item.readAt && <View style={styles.dot} accessibilityLabel={t('未读')} />}
+        <ChevronRight size={18} color="#999" />
+      </View>
+      {!!item.body && <Text numberOfLines={2} style={styles.preview}>{item.body}</Text>}
     </Pressable>)}
-    {!id && inbox.data?.items.length === 0 && <Text style={styles.muted}>暂无消息</Text>}
-    {!id && (page > 1 || inbox.data?.hasMore) && <View style={styles.row}>
-      {page > 1 && <Pressable accessibilityRole="button" style={styles.action} onPress={() => setPage(value => value - 1)}><Text>上一页</Text></Pressable>}
-      {inbox.data?.hasMore && <Pressable accessibilityRole="button" style={styles.action} onPress={() => setPage(value => value + 1)}><Text>下一页</Text></Pressable>}
+    {!id && inbox.data?.items.length === 0 && <ServiceState title={t('暂无消息')} icon={<Bell size={34} color="#fb2637" />} />}
+    {!id && (page > 1 || inbox.data?.hasMore) && <View style={styles.pages}>
+      {page > 1 && <ServiceButton kind="link" label={t('上一页')} onPress={() => setPage(value => value - 1)} />}
+      {inbox.data?.hasMore && <ServiceButton kind="link" label={t('下一页')} onPress={() => setPage(value => value + 1)} />}
     </View>}
-    {id && message.data && <View style={styles.card}>
-      <Text style={styles.name}>{message.data.title}</Text>
-      <Text style={styles.muted}>{formatTime(message.data.createdAt)}</Text>
-      {!!message.data.body && <Text>{message.data.body}</Text>}
+    {id && message.data && <>
+      <View style={d.card}>
+        <Text style={styles.title}>{message.data.title}</Text>
+        <Text style={d.muted}>{formatTime(message.data.createdAt)}</Text>
+        {!!message.data.body && <Text selectable style={styles.article}>{message.data.body}</Text>}
+      </View>
       {message.data.type === 'membership' && link === '/profile/membership' &&
-        <Pressable accessibilityRole="button" style={styles.action} onPress={onMembership}><Text>查看会员卡</Text></Pressable>}
-      {!!reservation && <Pressable accessibilityRole="button" style={styles.action} onPress={() => onReservation(reservation)}><Text>查看预约</Text></Pressable>}
-    </View>}
-  </ScrollView>
+        <ServiceButton label={t('查看会员卡')} onPress={onMembership} />}
+      {!!reservation && <ServiceButton label={t('查看预约')} onPress={() => onReservation(reservation)} />}
+    </>}
+  </ServicePage>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { color: '#0e0f11', fontSize: 24, fontWeight: '700' },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  muted: { color: '#6b7280' },
-  name: { color: '#0e0f11', fontWeight: '600', fontSize: 16 },
-  error: { color: '#b42318' },
-  action: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', alignSelf: 'flex-start', backgroundColor: '#eef0f3', borderRadius: 8 },
-  card: { padding: 14, gap: 8, backgroundColor: '#fff', borderRadius: 12 },
+  row: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  bell: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f4f4f5' },
+  newBell: { backgroundColor: '#fff0f1' },
+  body: { flex: 1, gap: 5 },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#fb2637' },
+  preview: { color: '#62656c', lineHeight: 21, fontSize: 14 },
+  title: { fontSize: 20, fontWeight: '700', color: '#101214' },
+  article: { fontSize: 15, lineHeight: 26, color: '#25272c', paddingTop: 15, borderTopWidth: 1, borderTopColor: '#ededee' },
+  pages: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
 })

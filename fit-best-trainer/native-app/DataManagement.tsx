@@ -1,17 +1,36 @@
+import Upload from 'lucide-react-native/icons/upload'
+import Download from 'lucide-react-native/icons/download'
+import { useTranslation } from 'react-i18next'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceButton, ServiceRow } from './ServiceUI'
 import * as DocumentPicker from 'expo-document-picker'
 import { File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
-import { useState } from 'react'
-import { Alert, Pressable, ScrollView, StyleSheet, Text } from 'react-native'
+import { useEffect, useState } from 'react'
+import { Alert, BackHandler, StyleSheet, Switch, Text, View } from 'react-native'
 import { clearSessions, clearStrengthSessions, fetchSessions, getMachineSessionOwner, importSessions,
   importStrengthSessions, parseSessionBackup, readAllStrengthSessions } from '../src/api'
-import { maskEmail, maskPhone, getSessionUser, updateAccount } from '../src/utils/auth'
-import { parseStrengthBackup } from '../src/utils/parseStrengthBackup'
+import { maskEmail, maskPhone, getSessionUser, isCloudAuthed, updateAccount } from '../src/utils/auth'
+import { parseBackup } from './backup'
+
+type ImportPreview = ReturnType<typeof parseBackup> & { owner: ReturnType<typeof getMachineSessionOwner> }
 
 export default function DataManagement({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [preview, setPreview] = useState<ImportPreview>()
+  const [restoreProfile, setRestoreProfile] = useState(false)
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (busy) return true
+      if (!preview) return false
+      setPreview(undefined)
+      return true
+    })
+    return () => listener.remove()
+  }, [busy, preview])
 
   async function perform(task: () => Promise<void>) {
     if (busy) return
@@ -35,6 +54,7 @@ export default function DataManagement({ onClose }: { onClose: () => void }) {
     const user = getSessionUser()
     const payload = {
       app: 'fit-best', version: 2, exportedAt: new Date().toISOString(), sessions,
+      cloudOwner: owner.cloud ? owner.userId : undefined,
       strengthSessions: readAllStrengthSessions(),
       profile: user && {
         nickname: user.nickname, phone: maskPhone(user.phone), email: maskEmail(user.email),
@@ -47,38 +67,41 @@ export default function DataManagement({ onClose }: { onClose: () => void }) {
     await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: '导出 FitBest 备份' })
   }
 
-  async function restore() {
+  async function chooseBackup() {
     const owner = getMachineSessionOwner()
+    if (owner.cloud && !isCloudAuthed()) throw new Error('请先重新登录再导入备份。')
     const chosen = await DocumentPicker.getDocumentAsync({ type: ['application/json','text/plain'], copyToCacheDirectory: true })
     if (chosen.canceled) return
     const file = new File(chosen.assets[0].uri)
     if ((chosen.assets[0].size ?? file.size) > 20 * 1024 * 1024) throw new Error('备份文件过大。')
-    const data = JSON.parse(await file.text())
-    const raw = Array.isArray(data) ? data : data?.sessions
-    if (!Array.isArray(raw)) throw new Error('文件格式不正确，缺少 sessions 数据')
-    const sessions = parseSessionBackup(raw)
-    const strength = !Array.isArray(data) ? parseStrengthBackup(data.strengthSessions) : undefined
+    const backup = parseBackup(await file.text(), owner.cloud ? owner.userId ?? undefined : undefined)
     if (getMachineSessionOwner().userId !== owner.userId) throw new Error('登录账号已切换')
-    const count = importSessions(sessions, owner)
-    if (strength) importStrengthSessions(strength, owner)
+    setRestoreProfile(false)
+    setPreview({ ...backup, owner })
+  }
+
+  async function restore() {
+    if (!preview) return
+    const { owner, sessions, strength, profile } = preview
+    const current = getMachineSessionOwner()
+    if (current.userId !== owner.userId || current.cloud !== owner.cloud || (owner.cloud && !isCloudAuthed())) {
+      setPreview(undefined)
+      throw new Error('登录状态已改变，请重新选择备份。')
+    }
+    const count = importSessions(sessions, owner, 'merge')
+    const before = readAllStrengthSessions().length
+    if (strength?.length) importStrengthSessions(strength, owner)
+    const added = readAllStrengthSessions().length - before
+    setPreview(undefined)
     const user = getSessionUser()
-    const profile = !Array.isArray(data) && data?.profile
-    if (profile && user && user.id === owner.userId) {
+    if (restoreProfile && profile && user && user.id === owner.userId) {
       try {
-        await updateAccount(user.id, {
-          nickname: typeof profile.nickname === 'string' ? profile.nickname : undefined,
-          gender: ['male', 'female', 'other'].includes(profile.gender) ? profile.gender : undefined,
-          birthYear: typeof profile.birthYear === 'number' ? profile.birthYear : undefined,
-          heightCm: typeof profile.heightCm === 'number' ? profile.heightCm : undefined,
-          weightKg: typeof profile.weightKg === 'number' ? profile.weightKg : undefined,
-          goalSessions: typeof profile.goalSessions === 'number' ? profile.goalSessions : undefined,
-          goalMinutes: typeof profile.goalMinutes === 'number' ? profile.goalMinutes : undefined,
-        })
+        await updateAccount(user.id, profile)
       } catch {
         setError('训练记录已导入，个人资料恢复失败')
       }
     }
-    setNotice(owner.cloud ? '器械记录已加入同步队列，力量记录已保存在本机' : `已导入 ${count} 条器械训练记录`)
+    setNotice((owner.cloud ? `${count} 条器械记录已加入同步队列` : `本机新增 ${count} 条器械记录`) + `，新增 ${added} 条本机力量记录。`)
   }
 
   function confirmClear() {
@@ -94,20 +117,40 @@ export default function DataManagement({ onClose }: { onClose: () => void }) {
     ])
   }
 
-  return <ScrollView contentContainerStyle={styles.page}>
-    <Pressable accessibilityRole="button" style={styles.button} disabled={busy} onPress={onClose}><Text>‹ 返回</Text></Pressable>
-    <Text accessibilityRole="header" style={styles.title}>数据管理</Text>
-    <Pressable accessibilityRole="button" style={styles.button} disabled={busy} onPress={() => void perform(shareBackup)}><Text>导出备份</Text></Pressable>
-    <Pressable accessibilityRole="button" style={styles.button} disabled={busy} onPress={() => void perform(restore)}><Text>导入备份</Text></Pressable>
-    <Pressable accessibilityRole="button" style={styles.button} disabled={busy} onPress={confirmClear}><Text style={styles.error}>清空训练记录</Text></Pressable>
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-    {!!notice && <Text accessibilityLiveRegion="polite">{notice}</Text>}
-  </ScrollView>
+  return <ServicePage title={t(preview ? '确认导入' : '数据管理')} disabled={busy} onBack={preview ? () => setPreview(undefined) : onClose}>
+    {preview ? <>
+      <View style={styles.group}>
+        <Text style={[d.section, styles.heading]}>{preview.owner.cloud
+          ? t('云端账号「{{name}}」', { name: getSessionUser()?.nickname }) : t('本机游客')}</Text>
+        <ServiceRow border label={t('器械记录')} value={t('{{count}} 条', { count: preview.sessions.length })} />
+        <ServiceRow border label={t('力量记录')} value={t('{{count}} 条', { count: preview.strength?.length ?? 0 })} />
+      </View>
+      {preview.profile && <View style={styles.restore}>
+        <Text style={styles.label}>{t('同时恢复备份中的个人资料与目标')}</Text>
+        <Switch trackColor={{ true: '#fb2637' }} thumbColor="#fff" accessibilityLabel={t('恢复个人资料与目标')}
+          value={restoreProfile} onValueChange={setRestoreProfile} disabled={busy} />
+      </View>}
+      <Text style={d.muted}>{t(preview.owner.cloud ? '器械记录会同步到当前账号。请确认备份属于你本人。' : '合并到本机，保留已有记录。')}{t('力量记录仅保存在本机。')}</Text>
+      <ServiceButton label={t(busy ? '正在导入…' : '确认导入')} disabled={busy} onPress={() => void perform(restore)} />
+      <ServiceButton label={t('取消')} kind="secondary" disabled={busy} onPress={() => setPreview(undefined)} />
+    </> : <>
+      <View style={styles.group}>
+        <ServiceRow label={t('导出备份')} icon={<Upload size={21} color="#16beac" />} disabled={busy} onPress={() => void perform(shareBackup)} />
+        <ServiceRow border label={t('导入旧版或本机备份')} icon={<Download size={21} color="#529aff" />}
+          disabled={busy} onPress={() => void perform(chooseBackup)} />
+      </View>
+      <Text style={styles.tip}>{t('从旧版迁移时，请先在旧版「数据管理」导出备份并保存文件，再在这里选择 JSON 文件。云端用户请先登录原账号。备份不包含密码和登录凭证。')}</Text>
+      <ServiceButton label={t('清空训练记录')} kind="destructive" disabled={busy} onPress={confirmClear} />
+    </>}
+    {!!error && <Text accessibilityLiveRegion="polite" style={d.error}>{t(error)}</Text>}
+    {!!notice && <Text accessibilityLiveRegion="polite" style={d.muted}>{t(notice)}</Text>}
+  </ServicePage>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { fontSize: 24, fontWeight: '700', color: '#0e0f11' },
-  button: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#fff' },
-  error: { color: '#b42318' },
+  group: { borderRadius: 14, paddingHorizontal: 15, backgroundColor: '#fff' },
+  heading: { paddingVertical: 20 },
+  tip: { color: '#777a81', fontSize: 13, lineHeight: 21, paddingHorizontal: 4, marginBottom: 10 },
+  restore: { flexDirection: 'row', alignItems: 'center', padding: 15, borderRadius: 14, backgroundColor: '#fff', gap: 12 },
+  label: { fontSize: 14, flex: 1, color: '#191a1c' },
 })

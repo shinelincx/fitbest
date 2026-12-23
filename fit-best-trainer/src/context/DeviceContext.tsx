@@ -59,6 +59,7 @@ export type ConnectStatus = 'idle' | 'scanning' | 'connecting' | 'connected' | '
 
 export interface DeviceState {
   type: DeviceType
+  deviceId?: string
   name: string
   status: ConnectStatus
   connected: boolean
@@ -106,6 +107,7 @@ interface DeviceContextValue {
   allScanning: boolean
   allError: string | null
   scanAllDevices: (acceptAll?: boolean) => Promise<DeviceType | null>
+  connectForQuickStart: (type: DeviceType) => Promise<'connected' | 'cancelled' | 'failed'>
   connectDevice: (type: DeviceType, deviceId?: string, namePrefix?: string, exactName?: boolean | 'case-sensitive') => Promise<boolean>
   disconnectDevice: (type: DeviceType) => void
   startDevice: (type: DeviceType, reset?: boolean) => Promise<void>
@@ -245,7 +247,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     })
     setDevices((prev) => ({
       ...prev,
-      [type]: { ...prev[type], status: 'idle', connected: false, metrics: {}, treadmillLimits: undefined, treadmillProtocol: undefined, resistanceRange: undefined, running: false, name: i18n.t(DEFAULT_NAMES[type]) },
+      [type]: { ...prev[type], deviceId: undefined, status: 'idle', connected: false, metrics: {}, treadmillLimits: undefined, treadmillProtocol: undefined, resistanceRange: undefined, running: false, name: i18n.t(DEFAULT_NAMES[type]) },
     }))
   }, [])
 
@@ -390,7 +392,9 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
 
   // Web Bluetooth 需要用户手势；原生端用应用内列表展示扫描结果。
   const pickDevice = useCallback(
-    async (type: DeviceType | 'all', namePrefix?: string, acceptAll = false, exactName: boolean | 'case-sensitive' = false): Promise<BleDeviceRef | null> => {
+    async (type: DeviceType | 'all', { namePrefix, acceptAll = false, exactName = false, quickStart = false }: {
+      namePrefix?: string; acceptAll?: boolean; exactName?: boolean | 'case-sensitive'; quickStart?: boolean
+    } = {}): Promise<BleDeviceRef | null> => {
       void refreshNavigation()
       if (!supported) {
         if (type !== 'all') setStatus(type, 'failed')
@@ -402,6 +406,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         const identify = (name: string) => matchBleRule(navigationRef.current, name)?.machineType ?? identifyDevice(name)
         return new Promise<BleDeviceRef | null>((resolve, reject) => {
           setSearchRequest({
+            quickStart,
             allowUnfiltered: type === 'treadmill' && !exactName,
             autoSelect: exactName && Boolean(namePrefix),
             deviceTypeLabel: (device) => {
@@ -486,7 +491,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           gattRefs.current[String(type)] = { connection, unsubscribeData }
           setDevices((prev) => ({
             ...prev,
-            [type]: { ...prev[type], status: 'connected', connected: true, name: device.name || prev[type].name },
+            [type]: { ...prev[type], deviceId: device.id, status: 'connected', connected: true, name: device.name || prev[type].name },
           }))
           return
         }
@@ -683,7 +688,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         }
         setDevices((prev) => ({
           ...prev,
-          [type]: { ...prev[type], status: 'connected', connected: true, name: device.name || prev[type].name,
+          [type]: { ...prev[type], deviceId: device.id, status: 'connected', connected: true, name: device.name || prev[type].name,
             treadmillLimits: type === 'treadmill' ? { ...treadmillLimits } : undefined, resistanceRange,
             treadmillProtocol: type === 'treadmill' ? (readsPrivateTelemetry ? 'private' : 'ftms') : undefined },
         }))
@@ -706,10 +711,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
 
   // 连接设备：弹出系统选择器 → 绑定所选设备
   const connectDevice = useCallback(
-    async (type: DeviceType, _deviceId?: string, namePrefix?: string, exactName: boolean | 'case-sensitive' = false) => {
+    async (type: DeviceType, deviceId?: string, namePrefix?: string, exactName: boolean | 'case-sensitive' = false) => {
       try {
-        const device = await pickDevice(type, namePrefix, false, exactName)
+        const device = await pickDevice(type, { namePrefix, exactName })
         if (!device) return false
+        if (deviceId && device.id !== deviceId) {
+          setStatus(type, 'failed')
+          return false
+        }
         const matchesName = exactName === 'case-sensitive'
           ? device.name === namePrefix || device.localName === namePrefix
           : device.name?.trim().toLowerCase() === namePrefix?.toLowerCase()
@@ -729,6 +738,19 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [pickDevice, attachDevice, setStatus],
   )
 
+  const connectForQuickStart = useCallback(async (type: DeviceType) => {
+    if (!supported) return 'failed'
+    try {
+      const device = await pickDevice(type, { quickStart: true })
+      if (!device) return 'cancelled'
+      await attachDevice(type, device)
+      return 'connected'
+    } catch {
+      setStatus(type, 'failed')
+      return 'failed'
+    }
+  }, [supported, pickDevice, attachDevice, setStatus])
+
   // 搜索即连接：系统设备选择器本身就是搜索结果
   const scanDevices = useCallback(
     (type: DeviceType) => {
@@ -744,7 +766,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     setAllFound([])
     let device: BleDeviceRef | null = null
     try {
-      device = await pickDevice('all', undefined, acceptAll)
+      device = await pickDevice('all', { acceptAll })
     } catch (e) {
       setAllScanning(false)
       if (e instanceof Error && e.name === 'NotFoundError') {
@@ -903,6 +925,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         allError,
         scanAllDevices,
         connectDevice,
+        connectForQuickStart,
         disconnectDevice,
         startDevice,
         stopDevice,

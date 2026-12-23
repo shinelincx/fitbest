@@ -23,7 +23,7 @@ interface LocalMachineSession extends MachineSession {
 function readSessions(userId = currentUserId()): LocalMachineSession[] {
   const stored = loadJSON<LocalMachineSession[] | null>(sessionsKey(userId), null)
   // 旧版未分账号的键只用于游客。分账号记录存在时，以其为准。
-  return stored ?? (userId === null ? loadJSON<MachineSession[]>(LEGACY_KEY, []) : [])
+  return stored ?? (userId === null || userId === 'guest' ? loadJSON<MachineSession[]>(LEGACY_KEY, []) : [])
 }
 
 function writeSessions(list: LocalMachineSession[], userId = currentUserId()) {
@@ -311,8 +311,18 @@ export function parseSessionBackup(list: unknown[]): MachineSession[] {
   return [...byId.values()]
 }
 
-export function importSessions(sessions: MachineSession[], owner = getMachineSessionOwner()): number {
+export function importSessions(sessions: MachineSession[], owner = getMachineSessionOwner(), localMode: 'replace' | 'merge' = 'replace'): number {
   if (!owner.cloud) {
+    if (localMode === 'merge') {
+      const existing = readSessions(owner.userId)
+      const ids = new Set(existing.map(item => item.id))
+      const added = sessions.filter(item => !ids.has(item.id))
+      if (added.length) {
+        writeSessions(sortSessions([...existing, ...added]), owner.userId)
+        notifyMachineRecords()
+      }
+      return added.length
+    }
     writeSessions(sessions, owner.userId)
     return sessions.length
   }

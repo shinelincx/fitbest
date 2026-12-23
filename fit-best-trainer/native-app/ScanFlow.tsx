@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Modal, Pressable, StyleSheet, Text, View } from 'react-native'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import Nfc from 'lucide-react-native/icons/nfc'
+import ScanLine from 'lucide-react-native/icons/scan-line'
+import MonitorSmartphone from 'lucide-react-native/icons/monitor-smartphone'
+import TriangleAlert from 'lucide-react-native/icons/triangle-alert'
+import { detailStyles as ui } from './DetailUI'
+import { ActivityIndicator, Alert, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { getAccessUserId } from '../src/api/client'
 import { parseCmReportQr, parseCmReportViewQr } from '../src/api/cmReportImport'
 import { readCmReportPreview } from '../src/api/cmReportPreview'
@@ -10,15 +16,17 @@ import { readTextOnce } from '../src/platform/nfc'
 import { isCloudAuthed } from '../src/utils/auth'
 import { stageCmReportDraft } from '../src/utils/cmReportDraft'
 import NativeCamera from './NativeCamera'
+import { parseShareLink, type ShareLink } from './shareLink'
 
 export interface ScanResult {
   kind: 'equipment' | 'report-import' | 'report-view' | 'device-login'
   value: string
 }
 
-type Props = { mode: 'scan' | 'nfc'; onClose: () => void; onRoute: (result: ScanResult) => void }
+type Props = { mode: 'scan' | 'nfc'; onClose: () => void; onRoute: (result: ScanResult) => void; onShare: (link: ShareLink) => void }
 
-export default function ScanFlow({ mode, onClose, onRoute }: Props) {
+export default function ScanFlow({ mode, onClose, onRoute, onShare }: Props) {
+  const { t } = useTranslation()
   const { machineNavigation, devices, connectDevice } = useDevices()
   const [processing, setProcessing] = useState(false)
   const [error, setError] = useState('')
@@ -35,6 +43,8 @@ export default function ScanFlow({ mode, onClose, onRoute }: Props) {
     setError('')
     try {
       if (mode === 'scan') {
+        const share = parseShareLink(value)
+        if (share) { onShare(share); return }
         const report = parseCmReportQr(value)
         if (report.kind === 'report') {
           if (!readCmReportPreview(report.qrPayload)) throw new Error('此体测报告码无法导入，请核对秤端报告。')
@@ -68,10 +78,10 @@ export default function ScanFlow({ mode, onClose, onRoute }: Props) {
     } finally {
       if (alive.current) setProcessing(false)
     }
-  }, [mode, machineNavigation, devices, connectDevice, onRoute])
+  }, [mode, machineNavigation, devices, connectDevice, onRoute, onShare])
 
   const handleScan = useRef(process)
-  handleScan.current = process
+  useLayoutEffect(() => { handleScan.current = process }, [process])
 
   useEffect(() => {
     if (mode !== 'nfc') return
@@ -97,18 +107,25 @@ export default function ScanFlow({ mode, onClose, onRoute }: Props) {
     return <NativeCamera mode="scan" onClose={onClose} onScan={value => void process(value)} />
   }
 
-  return <Modal transparent visible animationType="fade" onRequestClose={processing ? () => undefined : onClose}>
+  const Icon = error ? TriangleAlert : mode === 'nfc' ? Nfc : ScanLine
+  return <Modal transparent visible animationType="slide" onRequestClose={processing ? () => undefined : onClose} statusBarTranslucent>
     <View style={styles.overlay}>
-      <View style={styles.card} accessibilityViewIsModal>
-        <Text accessibilityRole="header" style={styles.title}>{mode === 'nfc' ? '扫描 NFC' : '扫码连接'}</Text>
-        <Text accessibilityLiveRegion="polite" style={error ? styles.error : styles.message}>
-          {error || (processing ? mode === 'nfc' ? '正在连接指定器械，请稍候…' : '正在处理，请稍候…' : '请将手机靠近器械 NFC 标签')}
-        </Text>
+      <View style={styles.sheet} accessibilityViewIsModal>
+        <View style={styles.handle} />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text accessibilityRole="header" style={styles.title}>{t(mode === 'nfc' ? '扫描 NFC' : '扫码连接')}</Text>
+          <Text accessibilityLiveRegion="polite" style={error ? styles.error : styles.message}>
+            {error || t(processing ? mode === 'nfc' ? '正在连接指定器械，请稍候…' : '正在处理，请稍候…' : '请将手机靠近器械 NFC 标签')}
+          </Text>
+          <View style={[styles.signal, !!error && styles.problem]}>
+            {processing ? <ActivityIndicator size="large" color="#fff" /> : <Icon size={37} color={error ? '#fb2637' : '#fff'} />}
+          </View>
+        </ScrollView>
         {!processing && <View style={styles.actions}>
-          <Pressable accessibilityRole="button" style={styles.secondary} onPress={onClose}><Text>返回</Text></Pressable>
-          {!!error && <Pressable accessibilityRole="button" style={styles.primary} onPress={() => { setError(''); setAttempt(value => value + 1) }}>
-            <Text style={styles.white}>重新扫描</Text>
+          {!!error && <Pressable accessibilityRole="button" style={ui.primary} onPress={() => { setError(''); setAttempt(value => value + 1) }}>
+            <Text style={ui.primaryText}>{t('重新扫描')}</Text>
           </Pressable>}
+          <Pressable accessibilityRole="button" style={styles.cancel} onPress={onClose}><Text style={ui.secondaryText}>{t('返回')}</Text></Pressable>
         </View>}
       </View>
     </View>
@@ -116,13 +133,14 @@ export default function ScanFlow({ mode, onClose, onRoute }: Props) {
 }
 
 export function DeviceLogin({ scanId, onClose, onLogin }: { scanId: string; onClose: () => void; onLogin: () => void }) {
+  const { t } = useTranslation()
   const userId = isCloudAuthed() ? getAccessUserId() : null
   const [preview, setPreview] = useState<string>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const active = useRef<AbortController | undefined>(undefined)
   const close = useRef(onClose)
-  close.current = onClose
+  useLayoutEffect(() => { close.current = onClose }, [onClose])
 
   const submit = useCallback(async (operation: 'inspect' | 'confirm') => {
     if (!userId || active.current) return
@@ -158,18 +176,28 @@ export function DeviceLogin({ scanId, onClose, onLogin }: { scanId: string; onCl
     }
   }, [submit])
 
-  return <Modal transparent visible animationType="slide" onRequestClose={onClose}>
+  return <Modal transparent visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
     <View style={styles.overlay}>
-      <View style={styles.card} accessibilityViewIsModal>
-        <Text accessibilityRole="header" style={styles.title}>设备扫码登录</Text>
-        <Text style={error ? styles.error : styles.message} accessibilityLiveRegion="polite">
-          {error || (userId ? preview ?? '正在核对设备…' : '请先登录 FitBest，再确认设备登录。')}
-        </Text>
+      <View style={styles.sheet} accessibilityViewIsModal>
+        <View style={styles.handle} />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text accessibilityRole="header" style={styles.title}>{t('设备扫码登录')}</Text>
+          <View style={styles.loginIcon}>
+            {busy ? <ActivityIndicator size="large" color="#00b8b0" /> : <MonitorSmartphone size={46} color="#00b8b0" />}
+          </View>
+          {!!userId && !!preview && <Text style={styles.device}>{preview}</Text>}
+          {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text>
+            : (!userId || !preview) && <Text style={styles.message} accessibilityLiveRegion="polite">
+              {t(userId ? '正在核对设备…' : '请先登录 FitBest，再确认设备登录。')}
+            </Text>}
+        </ScrollView>
         <View style={styles.actions}>
-          <Pressable accessibilityRole="button" style={styles.secondary} onPress={onClose}><Text>取消</Text></Pressable>
-          <Pressable accessibilityRole="button" style={styles.primary} disabled={busy}
+          <Pressable accessibilityRole="button" style={[ui.primary, busy && styles.disabled]} disabled={busy}
             onPress={userId ? () => void submit(preview ? 'confirm' : 'inspect') : onLogin}>
-            <Text style={styles.white}>{userId ? preview ? '确认登录设备' : '重试' : '登录'}</Text>
+            <Text style={ui.primaryText}>{t(busy ? '正在处理，请稍候…' : userId ? preview ? '确认登录设备' : '重试' : '登录')}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" style={ui.secondary} onPress={onClose}>
+            <Text style={ui.secondaryText}>{t('取消')}</Text>
           </Pressable>
         </View>
       </View>
@@ -178,13 +206,18 @@ export function DeviceLogin({ scanId, onClose, onLogin }: { scanId: string; onCl
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'center', padding: 20 },
-  card: { backgroundColor: '#fff', padding: 20, borderRadius: 16, gap: 16 },
-  title: { fontSize: 22, fontWeight: '700', color: '#0e0f11' },
-  message: { color: '#4b5563' },
-  error: { color: '#b42318' },
-  actions: { flexDirection: 'row', gap: 12 },
-  secondary: { flex: 1, minHeight: 44, backgroundColor: '#eef0f3', alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  primary: { flex: 1, minHeight: 44, backgroundColor: '#0e0f11', alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  white: { color: '#fff', fontWeight: '600' },
+  overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'flex-end' },
+  sheet: { maxHeight: '90%', backgroundColor: '#fff', borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 10 },
+  handle: { backgroundColor: '#dedede', borderRadius: 3, height: 5, width: 50, alignSelf: 'center' },
+  content: { alignItems: 'center', paddingHorizontal: 25, paddingTop: 32, paddingBottom: 36, gap: 20 },
+  title: { fontSize: 20, fontWeight: '600', color: '#0d0e10', textAlign: 'center' },
+  message: { color: '#858585', textAlign: 'center', fontSize: 14, lineHeight: 22 },
+  error: { ...ui.error, textAlign: 'center' },
+  signal: { justifyContent: 'center', alignItems: 'center', width: 100, height: 100, borderRadius: 50, backgroundColor: '#fa5361', marginVertical: 56 },
+  problem: { backgroundColor: '#ffecee', marginVertical: 18 },
+  loginIcon: { justifyContent: 'center', alignItems: 'center', width: 96, height: 96, borderRadius: 48, backgroundColor: '#dffaf7', marginVertical: 8 },
+  device: { textAlign: 'center', fontSize: 18, color: '#131517', fontWeight: '700' },
+  actions: { paddingHorizontal: 16, paddingBottom: 30, gap: 8 },
+  disabled: { backgroundColor: '#d9dfe5' },
+  cancel: { ...ui.secondary, backgroundColor: '#f7f7f7' },
 })

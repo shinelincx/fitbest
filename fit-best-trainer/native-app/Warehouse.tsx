@@ -1,6 +1,11 @@
+import ScanLine from 'lucide-react-native/icons/scan-line'
+import X from 'lucide-react-native/icons/x'
+import { useTranslation } from 'react-i18next'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceBrand, ServiceButton } from './ServiceUI'
 import { randomUUID } from 'expo-crypto'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { apiBase, fetchApi } from '../src/api/clientPlatform'
 import { loadJSON } from '../src/utils/storage'
 import { localData } from '../src/platform/localData'
@@ -22,7 +27,8 @@ const fresh = (): Draft => ({
 })
 
 class WarehouseError extends Error {
-  constructor(readonly status: number, message: string) { super(message) }
+  readonly status: number
+  constructor(status: number, message: string) { super(message); this.status = status }
 }
 
 async function call<T>(path: string, token?: string, body?: unknown, key?: string) {
@@ -44,6 +50,7 @@ async function call<T>(path: string, token?: string, body?: unknown, key?: strin
 }
 
 export default function Warehouse({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation()
   const [staff, setStaff] = useState<Staff>()
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
@@ -60,19 +67,23 @@ export default function Warehouse({ onClose }: { onClose: () => void }) {
   }
 
   return staff ? <Stocktake key={staff.admin.id} staff={staff} signOut={() => setStaff(undefined)} onClose={onClose} />
-    : <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-      <Pressable accessibilityRole="button" style={styles.button} onPress={onClose}><Text>‹ 返回</Text></Pressable>
-      <Text accessibilityRole="header" style={styles.title}>仓储员工登录</Text>
-      <TextInput style={styles.input} accessibilityLabel="员工手机号" placeholder="员工手机号" value={phone} onChangeText={setPhone}
-        keyboardType="phone-pad" autoComplete="username" />
-      <TextInput style={styles.input} accessibilityLabel="密码" placeholder="密码" value={password} onChangeText={setPassword} secureTextEntry />
-      {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-      <Pressable accessibilityRole="button" style={styles.primary} disabled={busy || !phone || !password}
-        onPress={() => void login()}><Text style={styles.white}>登录</Text></Pressable>
-    </ScrollView>
+    : <ServicePage title={t('仓储员工登录')} onBack={onClose} disabled={busy}>
+      <ServiceBrand />
+      <View style={d.card}>
+        <Text style={styles.label}>{t('员工手机号')}</Text>
+        <TextInput style={d.input} accessibilityLabel={t('员工手机号')} value={phone} onChangeText={setPhone} editable={!busy}
+          keyboardType="phone-pad" autoComplete="username" />
+        <Text style={styles.label}>{t('密码')}</Text>
+        <TextInput style={d.input} accessibilityLabel={t('密码')} value={password} onChangeText={setPassword}
+          secureTextEntry editable={!busy} autoComplete="current-password" />
+        {!!error && <Text accessibilityLiveRegion="polite" style={d.error}>{t(error)}</Text>}
+      </View>
+      <ServiceButton disabled={busy || !phone || !password} onPress={() => void login()} label={t('登录')} />
+    </ServicePage>
 }
 
 function Stocktake({ staff, signOut, onClose }: { staff: Staff; signOut: () => void; onClose: () => void }) {
+  const { t } = useTranslation()
   const key = 'warehouse.' + staff.admin.id + '.draft'
   const [catalog, setCatalog] = useState<Catalog>({ warehouses: [], dealers: [] })
   const [draft, setDraft] = useState(() => loadJSON(key, fresh()))
@@ -171,64 +182,83 @@ function Stocktake({ staff, signOut, onClose }: { staff: Staff; signOut: () => v
 
   if (scanning) return <NativeCamera mode="scan" inventory onClose={() => setScanning(false)} onScan={add} />
   const immutable = busy || Boolean(draft.pending)
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-    <View style={styles.row}>
-      <Pressable accessibilityRole="button" style={styles.button} onPress={onClose} disabled={busy}><Text>‹ 返回</Text></Pressable>
-      <Pressable accessibilityRole="button" style={styles.button} onPress={signOut} disabled={busy}><Text>切换员工</Text></Pressable>
-    </View>
-    <Text accessibilityRole="header" style={styles.title}>仓储作业</Text>
-    <Text>{staff.admin.name}</Text>
-    <View style={styles.card}>
-      <Text>业务</Text><View style={styles.row}>
-        {(Object.keys(kinds) as Kind[]).map(kind => <Pressable key={kind} accessibilityRole="radio"
-          accessibilityState={{ checked: draft.kind === kind }} style={[styles.button, draft.kind === kind && styles.selected]}
-          disabled={immutable} onPress={() => edit({ kind, dealer: '' })}><Text>{kinds[kind]}</Text></Pressable>)}
-      </View>
-      <Text>仓库</Text><View style={styles.row}>{catalog.warehouses.map(item => <Pressable key={item.id} accessibilityRole="radio"
-        accessibilityState={{ checked: draft.warehouse === item.id }} disabled={immutable}
-        style={[styles.button, draft.warehouse === item.id && styles.selected]} onPress={() => edit({ warehouse: item.id, dealer: '' })}><Text>{item.name}</Text></Pressable>)}</View>
-      <Text>{draft.kind === 'sale' ? '销售日期' : '入库日期'}</Text>
-      <TextInput accessibilityLabel="作业日期" style={styles.input} editable={!immutable} value={draft.date}
-        onChangeText={date => edit({ date })} placeholder="YYYY-MM-DD" />
-      {draft.kind === 'inbound' && <TextInput accessibilityLabel="生产批次号" style={styles.input} editable={!immutable}
-        value={draft.batch} onChangeText={batch => edit({ batch })} placeholder="生产批次号" />}
-      {draft.kind === 'sale' && <View style={styles.row}>
-        <Text>收货渠道商</Text>{dealers.map(item => <Pressable key={item.id} accessibilityRole="radio" disabled={immutable}
-          accessibilityState={{ checked: draft.dealer === item.id }} style={[styles.button, draft.dealer === item.id && styles.selected]}
-          onPress={() => edit({ dealer: item.id })}><Text>{item.name}{item.over_limit || item.overdue ? ' · 风险提示' : ''}</Text></Pressable>)}
-      </View>}
-    </View>
-    <View style={styles.card}>
-      <Text>扫码清单 · {draft.codes.length} 台</Text>
-      <TextInput accessibilityLabel="器械标签" style={styles.input} value={code} editable={!immutable} onChangeText={setCode} placeholder="输入标签或序列号" />
+  return <ServicePage title={t('仓储作业')} onBack={onClose} disabled={busy}
+    right={<ServiceButton label={t('切换员工')} kind="link" disabled={busy} onPress={signOut} />}>
+    <View style={d.card}>
       <View style={styles.row}>
-        <Pressable accessibilityRole="button" style={styles.button} disabled={immutable} onPress={() => setScanning(true)}><Text>扫码添加</Text></Pressable>
-        <Pressable accessibilityRole="button" style={styles.button} disabled={immutable || !code.trim()} onPress={() => add(code)}><Text>加入清单</Text></Pressable>
+        <Text style={[d.section, styles.grow]}>{t('业务')}</Text><Text style={d.muted}>{staff.admin.name}</Text>
       </View>
-      {draft.codes.map(item => <View style={styles.row} key={item}><Text>{item}{issues[item] ? ' · ' + issues[item] : ''}</Text>
-        <Pressable accessibilityRole="button" style={styles.button} disabled={immutable}
-          onPress={() => edit({ codes: draft.codes.filter(other => other !== item) })}><Text>移除</Text></Pressable></View>)}
+      <View style={styles.choices}>
+        {(Object.keys(kinds) as Kind[]).map(kind => <Choice key={kind} selected={draft.kind === kind} label={t(kinds[kind])}
+          disabled={immutable} onPress={() => edit({ kind, dealer: '' })} />)}
+      </View>
+      <Text style={styles.label}>{t('仓库')}</Text>
+      <View style={styles.choices}>
+        {catalog.warehouses.map(item => <Choice key={item.id} selected={draft.warehouse === item.id} label={item.name}
+          disabled={immutable} onPress={() => edit({ warehouse: item.id, dealer: '' })} />)}
+      </View>
+      <Text style={styles.label}>{t(draft.kind === 'sale' ? '销售日期' : '入库日期')}</Text>
+      <TextInput accessibilityLabel={t('作业日期')} style={d.input} editable={!immutable} value={draft.date}
+        onChangeText={date => edit({ date })} placeholder="YYYY-MM-DD" />
+      {draft.kind === 'inbound' && <TextInput accessibilityLabel={t('生产批次号')} style={d.input} editable={!immutable}
+        value={draft.batch} onChangeText={batch => edit({ batch })} placeholder={t('生产批次号')} />}
+      {draft.kind === 'sale' && <>
+        <Text style={styles.label}>{t('收货渠道商')}</Text>
+        <View style={styles.choices}>
+          {dealers.map(item => <Choice key={item.id} selected={draft.dealer === item.id}
+            label={item.name + (item.over_limit || item.overdue ? ' · ' + t('风险提示') : '')}
+            disabled={immutable} onPress={() => edit({ dealer: item.id })} />)}
+        </View>
+      </>}
     </View>
-    {!!message && <Text accessibilityLiveRegion="polite">{message}</Text>}
-    <Pressable accessibilityRole="button" style={styles.primary} disabled={busy || !allowed} onPress={() => {
+    <View style={d.card}>
+      <View style={styles.row}>
+        <Text style={[d.section, styles.grow]}>{t('扫码清单')} · {draft.codes.length} {t('台')}</Text>
+        <Pressable accessibilityRole="button" style={styles.scan} disabled={immutable} onPress={() => setScanning(true)}>
+          <ScanLine size={19} color="#fb2637" /><Text style={styles.red}>{t('扫码添加')}</Text>
+        </Pressable>
+      </View>
+      <View style={styles.row}>
+        <TextInput accessibilityLabel={t('器械标签')} style={[d.input, styles.grow]} value={code} editable={!immutable} onChangeText={setCode}
+          placeholder={t('输入标签或序列号')} />
+        <ServiceButton kind="link" disabled={immutable || !code.trim()} label={t('加入清单')} onPress={() => add(code)} />
+      </View>
+      {draft.codes.map(item => <View style={styles.item} key={item}>
+        <View style={styles.grow}>
+          <Text style={styles.label}>{item}</Text>
+          {!!issues[item] && <Text style={d.error}>{t(issues[item])}</Text>}
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('移除')} style={styles.remove} disabled={immutable}
+          onPress={() => edit({ codes: draft.codes.filter(other => other !== item) })}><X size={18} color="#858789" /></Pressable>
+      </View>)}
+    </View>
+    {!!message && <Text accessibilityLiveRegion="polite" style={d.muted}>{t(message)}</Text>}
+    <ServiceButton label={t(draft.pending ? '重试过账' : checked ? '确认并过账' : '校验清单')} disabled={busy || !allowed} onPress={() => {
       if (!checked && !draft.pending) { void submit(); return }
-      Alert.alert('确认整单过账？', `${kinds[draft.kind]} · ${draft.codes.length} 台`, [
-        { text: '取消', style: 'cancel' },
-        { text: '确认过账', onPress: () => void submit() },
+      Alert.alert(t('确认整单过账？'), `${t(kinds[draft.kind])} · ${draft.codes.length} ${t('台')}`, [
+        { text: t('取消'), style: 'cancel' },
+        { text: t('确认过账'), onPress: () => void submit() },
       ])
-    }}><Text style={styles.white}>{draft.pending ? '重试过账' : checked ? '确认并过账' : '校验清单'}</Text></Pressable>
-  </ScrollView>
+    }} />
+  </ServicePage>
+}
+
+function Choice({ selected, label, onPress, disabled }: { selected: boolean; label: string; onPress: () => void; disabled: boolean }) {
+  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }}
+    style={[styles.choice, selected && styles.selected]} disabled={disabled} onPress={onPress}>
+    <Text style={[styles.label, selected && styles.red]}>{label}</Text>
+  </Pressable>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { fontSize: 24, fontWeight: '700', color: '#0e0f11' },
-  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  card: { backgroundColor: '#fff', borderRadius: 12, padding: 14, gap: 8 },
-  button: { minHeight: 44, borderRadius: 8, backgroundColor: '#eef0f3', paddingHorizontal: 10, justifyContent: 'center', alignSelf: 'flex-start' },
-  selected: { backgroundColor: '#fff0e9' },
-  input: { minHeight: 44, borderRadius: 8, borderColor: '#e1e4e9', borderWidth: 1, padding: 10 },
-  primary: { minHeight: 44, borderRadius: 8, backgroundColor: '#0e0f11', alignItems: 'center', justifyContent: 'center' },
-  white: { color: '#fff', fontWeight: '700' },
-  error: { color: '#b42318' },
+  choice: { minHeight: 44, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 9, justifyContent: 'center', backgroundColor: '#f4f5f6' },
+  choices: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  selected: { backgroundColor: '#fff0f1' },
+  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  label: { fontSize: 14, color: '#141518', fontWeight: '500' },
+  red: { color: '#e72236', fontWeight: '600' },
+  grow: { flex: 1, gap: 5 },
+  scan: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 6 },
+  item: { flexDirection: 'row', gap: 12, alignItems: 'center', borderTopWidth: 1, borderColor: '#eee', paddingTop: 8 },
+  remove: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 })

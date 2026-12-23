@@ -1,15 +1,22 @@
+import LockKeyhole from 'lucide-react-native/icons/lock-keyhole'
+import MapPin from 'lucide-react-native/icons/map-pin'
+import Check from 'lucide-react-native/icons/check'
+import { useTranslation } from 'react-i18next'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceButton, ServiceRow, ServiceSheet, ServiceState } from './ServiceUI'
 import { randomUUID } from 'expo-crypto'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { getAccessUserId, request } from '../src/api/client'
 import { nextStorageWindow } from '../src/api/lockerWindow'
 import { time, type Booking } from '../src/api/storeReservationModel'
 import { isCloudAuthed } from '../src/utils/auth'
 import { useCloudQuery } from './useCloudQuery'
+import { pendingReleaseId, pickupAccepted } from './lockerRelease'
 
 const api = '/me/lockers'
 const labels = { mine: '我在使用', available: '空闲', occupied: '使用中', unavailable: '暂不可用' }
-const colors = { mine: '#fff0e9', available: '#e1f5ea', occupied: '#deedff', unavailable: '#eef0f3' }
+const colors = { mine: '#ffeff1', available: '#e0f9ef', occupied: '#e6f3ff', unavailable: '#f3f4f5' }
 const openLabels: Record<string, string> = {
   pending: '正在确认开柜结果', opened: '已开柜', not_opened: '柜门未打开',
   unknown: '开柜结果待核实', acknowledged: '柜机已受理开柜',
@@ -27,28 +34,35 @@ type Action = 'deposit' | 'add' | 'pickup'
 export default function Lockers({ initialGym, onClose, onLogin, onReserve }: {
   initialGym?: string; onClose: () => void; onLogin: () => void; onReserve: () => void
 }) {
+  const { t } = useTranslation()
   const userId = isCloudAuthed() ? getAccessUserId() : null
   const [gymId, setGymId] = useState(initialGym)
   const [showGyms, setShowGyms] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [now, setNow] = useState(Date.now)
   const [release, setRelease] = useState<string>()
   const working = useRef(false)
   const retry = useRef<{ path: string; id: string } | undefined>(undefined)
   const gyms = useCloudQuery<Gym[]>(api, userId)
   const gym = gyms.data?.find(item => item.id === gymId) ?? gyms.data?.[0]
   const detail = useCloudQuery<Detail>(gym ? api + '/gyms/' + encodeURIComponent(gym.id) : undefined, userId)
+  const refreshDetail = detail.refresh
   const bookings = useCloudQuery<Booking[]>('/me/store-reservations', userId)
 
   useEffect(() => {
     if (!gym || busy) return
-    const timer = setInterval(detail.refresh, 20_000)
+    const timer = setInterval(() => {
+      setNow(Date.now())
+      refreshDetail()
+    }, 20_000)
     return () => clearInterval(timer)
-  }, [gym?.id, busy, detail.refresh])
+  }, [gym, busy, refreshDetail])
 
   const own = detail.data?.boxes.find(box => box.state === 'mine')
-  const window = gym && nextStorageWindow(bookings.data ?? [], gym.id, Date.now())
+  const retryRelease = pendingReleaseId(own, release)
+  const window = gym && nextStorageWindow(bookings.data ?? [], gym.id, now)
   const groups = new Map<string, Box[]>()
   for (const box of detail.data?.boxes ?? []) {
     const group = groups.get(box.cabinet) ?? []
@@ -69,7 +83,7 @@ export default function Lockers({ initialGym, onClose, onLogin, onReserve }: {
     } finally {
       working.current = false
       setBusy(false)
-      detail.refresh()
+      refreshDetail()
     }
   }
 
@@ -83,6 +97,7 @@ export default function Lockers({ initialGym, onClose, onLogin, onReserve }: {
 
   function open(box: Box, action: Action) {
     if (!userId || !gym || !box.online || !box.gymActive) return
+    if (retryRelease) return
     if ((action === 'deposit' || action === 'add') && !detail.data?.canStore) return
     if (action !== 'deposit' && !box.useId) return
     const path = action === 'deposit' ? `${api}/gyms/${encodeURIComponent(gym.id)}/boxes/${encodeURIComponent(box.id)}/deposit`
@@ -93,8 +108,7 @@ export default function Lockers({ initialGym, onClose, onLogin, onReserve }: {
       if (action === 'add') setRelease(undefined)
       const result = await request<{ result: string }>(path, { method: 'POST', userId, body: { requestId: id } })
       if (result.result !== 'pending') retry.current = undefined
-      if (action === 'pickup' && box.lockTelemetry === false && box.useId
-        && (result.result === 'opened' || result.result === 'acknowledged')) {
+      if (action === 'pickup' && box.lockTelemetry === false && box.useId && pickupAccepted(result.result)) {
         setRelease(box.useId)
         setNotice('柜机已响应，正在核对箱格是否空闲')
         await finish(box.useId)
@@ -102,85 +116,90 @@ export default function Lockers({ initialGym, onClose, onLogin, onReserve }: {
     })
   }
 
-  return <ScrollView contentContainerStyle={styles.page}
-    refreshControl={<RefreshControl refreshing={gyms.loading || detail.loading} onRefresh={() => { gyms.refresh(); detail.refresh(); bookings.refresh() }} />}>
-    <Pressable accessibilityRole="button" style={styles.action} onPress={onClose} disabled={busy}><Text>‹ 返回</Text></Pressable>
-    <Text accessibilityRole="header" style={styles.title}>门店储物柜</Text>
-    {!userId && <Pressable accessibilityRole="button" style={styles.action} onPress={onLogin}><Text>先登录 FitBest</Text></Pressable>}
-    {gym && <Pressable accessibilityRole="button" style={styles.card} disabled={busy} onPress={() => setShowGyms(true)}>
-      <Text style={styles.muted}>当前门店</Text><Text style={styles.name}>{gym.name}　›</Text>
-    </Pressable>}
-    {!!(error || gyms.error || detail.error) && <Text accessibilityLiveRegion="polite" style={styles.error}>{error || gyms.error || detail.error}</Text>}
-    {!!notice && <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text>}
-    {own && <View style={styles.card}>
-      <Text style={styles.name}>{own.cabinet}</Text>
-      <Text style={styles.title}>{own.lockNo}</Text>
-      <Text style={styles.muted}>我的箱格</Text>
-      {own.lastResult && <Text style={styles.muted}>{openLabels[own.lastResult] ?? '已登记现场处置'}</Text>}
-      {(!own.online || !own.gymActive) && <Text style={styles.error}>柜机暂不可远程开柜，请联系门店。</Text>}
+  const icon = <LockKeyhole size={36} color="#fb2637" />
+  const failure = error || gyms.error || detail.error || bookings.error
+  const offline = busy || !own?.online || !own.gymActive
+  return <ServicePage title={t('门店储物柜')} disabled={busy} onBack={onClose} refreshing={gyms.loading || detail.loading}
+    onRefresh={() => { setNow(Date.now()); gyms.refresh(); refreshDetail(); bookings.refresh() }}>
+    {!userId && <ServiceState icon={icon} title={t('门店储物柜')} onLogin={onLogin} />}
+    {gym && <View style={styles.group}>
+      <ServiceRow label={t('当前门店')} icon={<MapPin size={21} color="#fb2637" />} value={gym.name} disabled={busy} onPress={() => setShowGyms(true)} />
+    </View>}
+    {!!failure && <Text accessibilityLiveRegion="polite" style={d.error}>{t(failure)}</Text>}
+    {!!notice && <Text accessibilityLiveRegion="polite" style={d.muted}>{t(notice)}</Text>}
+    {gyms.data?.length === 0 && <ServiceState icon={icon} title={t('暂无门店')} />}
+    {own && <View style={d.card}>
       <View style={styles.row}>
-        {detail.data?.canStore && release !== own.useId && <Pressable accessibilityRole="button" style={styles.action}
-          disabled={busy || !own.online || !own.gymActive} onPress={() => open(own, 'add')}><Text>继续存物 / 补放</Text></Pressable>}
-        {release && release === own.useId ? <Pressable accessibilityRole="button" style={styles.primary} disabled={busy}
-          onPress={() => void perform(() => finish(release))}><Text style={styles.white}>重新核对箱格</Text></Pressable>
-          : <Pressable accessibilityRole="button" style={styles.primary} disabled={busy || !own.online || !own.gymActive}
-            onPress={() => open(own, 'pickup')}><Text style={styles.white}>{own.lockTelemetry === false ? '取出' : '取物开柜'}</Text></Pressable>}
+        <View style={styles.grow}><Text style={d.muted}>{t('我的箱格')}</Text><Text style={d.section}>{own.cabinet}</Text></View>
+        <Text style={styles.bigNumber}>{own.lockNo}</Text>
       </View>
+      {own.lastResult && <Text style={d.muted}>{t(openLabels[own.lastResult] ?? '已登记现场处置')}</Text>}
+      {(!own.online || !own.gymActive) && <Text style={d.error}>{t('柜机暂不可远程开柜，请联系门店。')}</Text>}
+      {retryRelease ? <ServiceButton disabled={busy} label={t('重新核对箱格')}
+        onPress={() => void perform(() => finish(retryRelease))} />
+        : <ServiceButton disabled={offline} label={t(own.lockTelemetry === false ? '取出' : '取物开柜')} onPress={() => open(own, 'pickup')} />}
+      {detail.data?.canStore && !retryRelease && <ServiceButton disabled={offline} label={t('继续存物 / 补放')}
+        kind="link" onPress={() => open(own, 'add')} />}
       {own.lockTelemetry !== false && own.lastKind === 'pickup' && own.lastResult === 'opened' && own.useId &&
-        <Pressable accessibilityRole="button" style={styles.action} disabled={busy} onPress={() => {
+        <ServiceButton label={t('确认已取完并关门')} kind="link" disabled={busy} onPress={() => {
           const id = own.useId
           if (id) void perform(() => finish(id))
-        }}><Text>确认已取完并关门</Text></Pressable>}
-      {!!own.contact && <Text style={styles.muted}>联系门店 · {own.contact}</Text>}
+        }} />}
+      {!!own.contact && <Text style={d.muted}>{t('联系门店')} · {own.contact}</Text>}
     </View>}
-    {userId && <>
-      <Text style={styles.muted}>存物规则 · 从预约可入场时起至预约结束前可存物，结束后仍可取物。</Text>
-      {window ? <Text style={styles.name}>最近可存时间段 · {time(new Date(window.opensAt).toISOString(), window.timezone)}
-        {' – '}{time(new Date(window.endsAt).toISOString(), window.timezone)}</Text>
-        : <View style={styles.row}>
-          <Text style={styles.muted}>若需使用，请提前预约门店</Text>
-          <Pressable accessibilityRole="button" style={styles.action} onPress={onReserve}><Text>去预约 ›</Text></Pressable>
-        </View>}
-    </>}
-    {[...groups].map(([cabinet, boxes]) => <View style={styles.card} key={cabinet}>
-      <View style={styles.row}><Text style={styles.name}>{cabinet}</Text>
-        <Text style={styles.muted}>空闲 · {boxes.filter(item => item.state === 'available').length}</Text></View>
+    {userId && <View style={d.card}>
+      <Text style={d.section}>{t('存物规则')}</Text>
+      <Text style={d.muted}>{t('从预约可入场时起至预约结束前可存物，结束后仍可取物。')}</Text>
+      {window ? <View style={styles.time}>
+        <Text style={d.muted}>{t('最近可存时间段')}</Text>
+        <Text style={styles.timeText}>{time(new Date(window.opensAt).toISOString(), window.timezone)}
+          {' – '}{time(new Date(window.endsAt).toISOString(), window.timezone)}</Text>
+      </View> : !bookings.loading && !bookings.error &&
+        <ServiceRow border label={t('若需使用，请提前预约门店')} value={t('去预约')} disabled={busy} onPress={onReserve} />}
+    </View>}
+    {[...groups].map(([cabinet, boxes]) => <View style={d.card} key={cabinet}>
+      <View style={styles.row}>
+        <Text style={[styles.grow, d.section]}>{cabinet}</Text>
+        <Text style={d.muted}>{t('空闲')} · {boxes.filter(item => item.state === 'available').length}</Text>
+      </View>
       <View style={styles.grid}>{boxes.map(box => <View key={box.id} style={[styles.box, { backgroundColor: colors[box.state] }]}>
-        <Text style={styles.name}>{box.lockNo} · {labels[box.state]}</Text>
+        <Text style={styles.number}>{box.lockNo}</Text>
+        <Text style={styles.status}>{t(labels[box.state])}</Text>
         {box.state === 'available' && detail.data?.canStore && !own && box.online && box.gymActive && <Pressable accessibilityRole="button"
-          style={styles.action} disabled={busy} onPress={() => Alert.alert('确认存物？', `${cabinet} · ${box.lockNo} 号箱格`, [
-            { text: '取消', style: 'cancel' }, { text: '确认开柜', onPress: () => open(box, 'deposit') },
-          ])}><Text>存物</Text></Pressable>}
+          style={styles.store} disabled={busy} onPress={() => Alert.alert(t('确认存物？'), `${cabinet} · ${box.lockNo} ${t('号箱格')}`, [
+            { text: t('取消'), style: 'cancel' }, { text: t('确认开柜'), onPress: () => open(box, 'deposit') },
+          ])}><Text style={styles.storeLabel}>{t('存物')}</Text></Pressable>}
       </View>)}</View>
     </View>)}
-    {detail.data?.boxes.length === 0 && <Text style={styles.muted}>该门店暂无可用箱格。</Text>}
-    {showGyms && <Modal transparent visible onRequestClose={() => setShowGyms(false)}>
-      <View style={styles.overlay}><View style={styles.dialog}>
-        <Text accessibilityRole="header" style={styles.title}>选择门店</Text>
-        <ScrollView>{gyms.data?.map(item => <Pressable accessibilityRole="radio" accessibilityState={{ checked: gym?.id === item.id }}
-          key={item.id} style={styles.action}
+    {detail.data?.boxes.length === 0 && <ServiceState title={t('该门店暂无可用箱格。')} icon={icon} />}
+    {showGyms && <ServiceSheet title={t('选择门店')} onClose={() => setShowGyms(false)}>
+      <View style={styles.group}>
+        {gyms.data?.map((item, index) => <Pressable accessibilityRole="radio" accessibilityState={{ checked: gym?.id === item.id }}
+          key={item.id} style={[styles.gymRow, index > 0 && styles.border]}
           onPress={() => {
             setGymId(item.id); setShowGyms(false); setError(''); setNotice(''); setRelease(undefined); retry.current = undefined
-          }}><Text style={styles.name}>{item.name}</Text></Pressable>)}</ScrollView>
-        <Pressable accessibilityRole="button" style={styles.action} onPress={() => setShowGyms(false)}><Text>关闭</Text></Pressable>
-      </View></View>
-    </Modal>}
-  </ScrollView>
+          }}>
+          <Text style={[styles.grow, d.secondaryText]}>{item.name}</Text>
+          {gym?.id === item.id && <Check size={19} color="#fb2637" />}
+        </Pressable>)}
+      </View>
+    </ServiceSheet>}
+  </ServicePage>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { fontSize: 24, fontWeight: '700', color: '#0e0f11' },
-  name: { fontWeight: '600', color: '#0e0f11' },
-  muted: { color: '#6b7280' },
-  error: { color: '#b42318' },
-  card: { backgroundColor: '#fff', borderRadius: 12, padding: 14, gap: 8 },
-  action: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', alignSelf: 'flex-start', backgroundColor: '#eef0f3', borderRadius: 8 },
-  primary: { minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: '#0e0f11', borderRadius: 8 },
-  white: { color: '#fff', fontWeight: '700' },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  box: { width: '47%', minHeight: 52, padding: 10, borderRadius: 8, gap: 4 },
-  overlay: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: '#0008' },
-  dialog: { padding: 18, gap: 12, backgroundColor: '#fff', maxHeight: '50%', borderRadius: 16 },
+  group: { backgroundColor: '#fff', borderRadius: 14, paddingHorizontal: 15 },
+  gymRow: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 10 },
+  border: { borderTopColor: '#ededef', borderTopWidth: 1 },
+  grow: { flex: 1, gap: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  bigNumber: { fontSize: 34, fontWeight: '700', color: '#101215' },
+  time: { backgroundColor: '#f5f6f7', borderRadius: 10, padding: 13, gap: 4 },
+  timeText: { fontWeight: '600', color: '#151719' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  box: { width: '31%', minHeight: 76, borderRadius: 11, alignItems: 'center', justifyContent: 'center', padding: 7, gap: 4 },
+  number: { fontWeight: '700', fontSize: 18, color: '#171819' },
+  status: { fontSize: 12, color: '#62666f' },
+  store: { minHeight: 42, justifyContent: 'center', alignItems: 'center', alignSelf: 'stretch' },
+  storeLabel: { fontSize: 14, fontWeight: '700', color: '#027654' },
 })

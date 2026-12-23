@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.app.json",
+  "compilerOptions": {
+    "moduleSuffixes": [".native", ""],
+    "allowJs": true,
+    "tsBuildInfoFile": "../node_modules/.tmp/tsconfig.native.tsbuildinfo"
+  },
+  "include": ["index.tsx", "../src/**/*.d.ts"]
+}

@@ -1,6 +1,7 @@
 import { Text, View } from 'react-native-web'
 
-export type SessionMetric = { label: string; value: string }
+import type { SessionMetric } from './sessionMetric'
+export type { SessionMetric } from './sessionMetric'
 
 export default function SessionMetricCards({ metrics }: { metrics: SessionMetric[] }) {
   return <div className="mt-4 grid grid-cols-3 gap-2 text-left">

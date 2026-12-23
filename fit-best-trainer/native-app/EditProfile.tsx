@@ -2,7 +2,17 @@ import { useEffect, useState } from 'react'
 import DateTimePicker from '@react-native-community/datetimepicker'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import { launchImageLibraryAsync } from 'expo-image-picker'
-import { BackHandler, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import Svg, { Circle, G } from 'react-native-svg'
+import Camera from 'lucide-react-native/icons/camera'
+import Check from 'lucide-react-native/icons/check'
+import ChevronRight from 'lucide-react-native/icons/chevron-right'
+import CircleMinus from 'lucide-react-native/icons/circle-minus'
+import CirclePlus from 'lucide-react-native/icons/circle-plus'
+import Clock from 'lucide-react-native/icons/clock'
+import Flame from 'lucide-react-native/icons/flame'
+import { DetailHeader, detailStyles as ui } from './DetailUI'
 import UserRound from 'lucide-react-native/icons/user-round'
 import { useTranslation } from 'react-i18next'
 import { fetchAccountProfile, getLocalGuestAccount, getSessionUser, isCloudAuthed, updateAccount, type Account, type ProfilePatch } from '../src/utils/auth'
@@ -19,7 +29,8 @@ export default function EditProfile({ goals, setup = false, onClose }: { goals: 
   const [editing, setEditing] = useState<Edit>()
   const [avatar, setAvatar] = useState(user.avatar ?? '')
   const [preferences, setPreferences] = useState(user.sportPreferences ?? [])
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(isCloudAuthed)
+  const [today] = useState(() => new Date())
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const body = useCloudQuery<{ fatPercentage: number | null; muscleKg: number | null }>(
@@ -28,7 +39,6 @@ export default function EditProfile({ goals, setup = false, onClose }: { goals: 
   useEffect(() => {
     if (!isCloudAuthed()) return
     const controller = new AbortController()
-    setBusy(true)
     void fetchAccountProfile(user.id, controller.signal).then(next => {
       if (controller.signal.aborted) return
       setUser(next)
@@ -145,83 +155,150 @@ export default function EditProfile({ goals, setup = false, onClose }: { goals: 
     return () => subscription.remove()
   })
 
-  const fields = goals ? [{ id: 'goalSessions', label: '每周目标次数', numeric: true }, { id: 'goalMinutes', label: '每周目标分钟数', numeric: true }]
-    : [...(setup ? [] : [{ id: 'nickname', label: '昵称' }, { id: 'gender', label: '性别' }]), { id: 'birthDate', label: '生日' },
-      ...profileNumbers.map(field => ({ id: field.id, label: field.label, numeric: true }))]
   const genders = { male: '男', female: '女', other: '其他', '': '不填写' } as const
-
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-    <Pressable accessibilityRole="button" onPress={setup ? () => void save(true) : onClose} style={styles.action} disabled={busy}><Text>‹ {t('返回')}</Text></Pressable>
-    <Text accessibilityRole="header" style={styles.title}>{t(goals ? '本周目标' : setup ? '完善健身资料' : '编辑资料')}</Text>
-    {setup && <Text style={styles.muted}>{t('所有项目均可选填。')}</Text>}
-    {!goals && !setup && <Pressable accessibilityRole="button" accessibilityLabel={t('更换头像')} disabled={busy} onPress={() => void chooseAvatar()}>
-      {avatar ? <Image accessibilityLabel={t('头像')} source={{ uri: avatar }} style={styles.avatar} />
-        : <View style={[styles.avatar, styles.center]}><UserRound size={36} color="#fff" /></View>}
-    </Pressable>}
-    <View style={styles.card}>{fields.map(field => <Pressable accessibilityRole="button" key={field.id} style={styles.field}
-      disabled={busy} onPress={() => setEditing({ name: field.id, label: field.label,
-        value: values[field.id] ?? '', numeric: 'numeric' in field && field.numeric })}>
-      <Text>{t(field.label)}</Text>
-      <Text style={styles.muted}>{(field.id === 'gender' ? genders[values.gender as keyof typeof genders] : values[field.id]) || '—'}　›</Text>
-    </Pressable>)}</View>
-    {!goals && !setup && isCloudAuthed() && <View style={styles.card}>
-      {body.error ? <Pressable accessibilityRole="button" style={styles.action} onPress={body.refresh}>
-        <Text style={styles.muted}>{t('身体摘要读取失败')} {t('重试')}</Text>
-      </Pressable> : ([
-        ['体脂率', body.data?.fatPercentage, '%'], ['肌肉量', body.data?.muscleKg, 'kg'],
-      ] as const).map(([label, value, unit]) => <View key={label} style={styles.field}>
-        <Text>{t(label)}</Text>
-        <Text style={styles.muted}>{body.loading ? t('读取中…') : value == null ? t('未测量') : `${value} ${unit}`}</Text>
-      </View>)}
-    </View>}
-    {!goals && isCloudAuthed() && <View style={styles.preferences}>
-      <Text>{t('运动偏好（可多选）')}</Text>
-      <View style={styles.preferenceOptions}>{sportOptions(preferences).map(item => {
-        const selected = preferences.includes(item)
-        return <Pressable key={item} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} disabled={busy}
-          style={[styles.preference, selected && styles.preferenceSelected]} onPress={() => {
-            setPreferences(current => selected ? current.filter(sport => sport !== item) : [...current, item])
-            setSaved(false)
-          }}><Text style={selected ? styles.white : undefined}>{t(item)}</Text></Pressable>
-      })}</View>
-    </View>}
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-    {saved && <Text accessibilityLiveRegion="polite" style={styles.muted}>{t('资料已保存')}</Text>}
-    <Pressable accessibilityRole="button" style={styles.primary} disabled={busy}
-      onPress={() => void save()}><Text style={styles.white}>{t(busy ? '正在处理…' : '保存资料')}</Text></Pressable>
-    {setup && <Pressable accessibilityRole="button" style={styles.action} disabled={busy} onPress={() => void save(true)}>
-      <Text>{t('跳过，稍后填写')}</Text>
-    </Pressable>}
-    {editing && <Modal transparent visible onRequestClose={() => setEditing(undefined)}>
-      <View style={styles.overlay}><View style={styles.dialog}>
-        <Text accessibilityRole="header" style={styles.title}>{t(editing.label)}</Text>
-        {editing.name === 'birthDate' ? <DateTimePicker mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          value={editing.value ? new Date(editing.value + 'T12:00:00') : new Date(2000, 0, 1)}
-          minimumDate={new Date(1900, 0, 1)} maximumDate={new Date()} onChange={(event, date) => {
-            if (event.type === 'dismissed') { setEditing(undefined); return }
-            if (date) {
-              const value = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
-              if (Platform.OS === 'android') { setValues(current => ({ ...current, birthDate: value })); setEditing(undefined); setSaved(false) }
-              else setEditing({ ...editing, value })
-            }
-          }} />
-          : editing.name === 'gender' ? (Object.keys(genders) as (keyof typeof genders)[]).map(value =>
-          <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: value === editing.value }} style={styles.action}
-            onPress={() => setEditing({ ...editing, value })}><Text>{t(genders[value])}</Text></Pressable>)
-          : <TextInput style={styles.input} autoFocus accessibilityLabel={t(editing.label)} value={editing.value}
-            placeholder={editing.name === 'birthDate' ? 'YYYY-MM-DD' : undefined}
-            keyboardType={editing.numeric ? 'decimal-pad' : 'default'} onChangeText={value => setEditing({ ...editing, value })} />}
-        <View style={styles.field}>
-          <Pressable accessibilityRole="button" style={styles.action} onPress={() => setEditing(undefined)}><Text>{t('取消')}</Text></Pressable>
-          <Pressable accessibilityRole="button" style={styles.action} onPress={() => {
-            setValues(current => ({ ...current, [editing.name]: editing.value }))
-            setSaved(false)
-            setEditing(undefined)
-          }}><Text>{t('确定')}</Text></Pressable>
+  const fields = [
+    [...(setup ? [] : [{ id: 'nickname', label: '昵称' }, { id: 'gender', label: '性别' }]), { id: 'birthDate', label: '生日' }],
+    profileNumbers.filter(field => field.id === 'heightCm' || field.id === 'weightKg'),
+    profileNumbers.filter(field => field.id === 'habitSessions' || field.id === 'habitMinutes'),
+  ]
+  function change(key: string, value: string) {
+    setValues(current => ({ ...current, [key]: value }))
+    setSaved(false)
+    setError('')
+  }
+  const back = setup ? () => void save(true) : onClose
+  return <View style={ui.screen}>
+    <DetailHeader title={goals ? '' : t(setup ? '完善健身资料' : '编辑资料')} onBack={back} disabled={busy} />
+    <ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+      {goals ? <>
+        <View style={styles.goalIntro}>
+          <Svg width={120} height={120} viewBox="0 0 120 120" accessible={false}>
+            {['#ff6e1a', '#ffcb26', '#439cfe'].map((color, index) => {
+              const radius = 53 - index * 15
+              const length = 2 * Math.PI * radius
+              return <G key={color} fill="none" strokeWidth={13} stroke={color}>
+                <Circle cx={60} cy={60} r={radius} strokeOpacity={0.1} />
+                <Circle cx={60} cy={60} r={radius} strokeLinecap="round" transform="rotate(-90 60 60)"
+                  strokeDasharray={[length * [0.64, 0.42, 0.25][index], length]} />
+              </G>
+            })}
+          </Svg>
+          <Text accessibilityRole="header" style={[styles.title, styles.goalTitle]}>{t('本周目标')}</Text>
+          <Text style={styles.intro}>{t('根据当前运动量，设置本周的训练次数和总时长。')}</Text>
         </View>
-      </View></View>
+        {([
+          ['goalSessions', '每周目标次数', 100, Flame, '#ff6e1a'],
+          ['goalMinutes', '每周目标分钟数', 10080, Clock, '#439cfe'],
+        ] as const).map(([key, label, max, Icon, color]) => {
+          const value = /^\d+$/.test(values[key]) ? Math.min(max, Number(values[key])) : 0
+          return <View key={key} style={[ui.card, styles.goal]}>
+            <Icon size={17} color={color} />
+            <Text style={[styles.label, styles.goalName]}>{t(label)}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={'− ' + t(label)} disabled={busy || value <= 0}
+              style={styles.step} onPress={() => change(key, String(value - 1))}>
+              <CircleMinus size={25} strokeWidth={1.5} color={value <= 0 ? '#bbb' : '#181a1c'} />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={t(label) + ' ' + values[key]} disabled={busy}
+              style={styles.goalInput} onPress={() => setEditing({ name: key, value: values[key], label, numeric: true })}>
+              <Text adjustsFontSizeToFit numberOfLines={1} style={styles.goalValue}>{values[key]}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={'+ ' + t(label)} disabled={busy || value >= max}
+              style={styles.step} onPress={() => change(key, String(value + 1))}>
+              <CirclePlus size={25} strokeWidth={1.5} color={value >= max ? '#bbb' : '#181a1c'} />
+            </Pressable>
+          </View>
+        })}
+      </> : <>
+        {setup ? <Text style={ui.muted}>{t('所有项目均可选填。')}</Text>
+          : <Pressable accessibilityRole="button" accessibilityLabel={t('更换头像')} disabled={busy}
+            style={styles.avatarButton} onPress={() => void chooseAvatar()}>
+            {avatar ? <Image accessibilityLabel={t('头像')} source={{ uri: avatar }} style={styles.avatar} />
+              : <View style={styles.avatar}><UserRound size={45} color="#23bebb" strokeWidth={1.6} /></View>}
+            <View style={styles.camera}><Camera size={15} color="#fff" /></View>
+          </Pressable>}
+        {fields.map(group => <View key={group[0].id} style={styles.group}>
+          {group.map((field, index) => <Pressable accessibilityRole="button" key={field.id} style={[styles.field, index > 0 && styles.rule]}
+            disabled={busy} onPress={() => setEditing({ name: field.id, label: field.label,
+              value: values[field.id] ?? '', numeric: 'step' in field })}>
+            <Text style={styles.label}>{t(field.label)}</Text>
+            <Text numberOfLines={1} style={styles.value}>
+              {field.id === 'gender' ? t(genders[values.gender as keyof typeof genders]) : values[field.id] || '—'}
+            </Text>
+            <ChevronRight color="#aaa" size={18} />
+          </Pressable>)}
+        </View>)}
+        {!setup && isCloudAuthed() && <View style={ui.card}>
+          {body.error ? <Pressable accessibilityRole="button" style={styles.field} onPress={body.refresh}>
+            <Text style={ui.muted}>{t('身体摘要读取失败')} {t('重试')}</Text>
+          </Pressable> : <View style={ui.row}>
+            {([['体脂率', body.data?.fatPercentage, '%'], ['肌肉量', body.data?.muscleKg, 'kg']] as const).map(([label, value, unit]) =>
+              <View key={label} style={styles.measure}>
+                <Text style={ui.muted}>{t(label)}</Text>
+                <Text style={ui.section}>{body.loading ? t('读取中…') : value == null ? t('未测量') : `${value} ${unit}`}</Text>
+              </View>)}
+          </View>}
+        </View>}
+        {isCloudAuthed() && <View style={ui.card}>
+          <Text style={ui.section}>{t('运动偏好（可多选）')}</Text>
+          <View style={styles.preferenceOptions}>{sportOptions(preferences).map(item => {
+            const selected = preferences.includes(item)
+            return <Pressable key={item} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} disabled={busy}
+              style={[styles.preference, selected && styles.preferenceSelected]} onPress={() => {
+                setPreferences(current => selected ? current.filter(sport => sport !== item) : [...current, item])
+                setSaved(false)
+              }}><Text style={selected ? styles.selectedText : styles.preferenceText}>{t(item)}</Text></Pressable>
+          })}</View>
+        </View>}
+      </>}
+    </ScrollView>
+    <View style={styles.footer}>
+      {!!error && <Text accessibilityLiveRegion="polite" style={ui.error}>{error}</Text>}
+      {saved && <Text accessibilityLiveRegion="polite" style={styles.saved}>{t('资料已保存')}</Text>}
+      <Pressable accessibilityRole="button" style={[ui.primary, busy && styles.disabled]} disabled={busy}
+        onPress={() => void save()}><Text style={ui.primaryText}>{t(busy ? '正在处理…' : goals ? '保存' : '保存资料')}</Text></Pressable>
+      {setup && <Pressable accessibilityRole="button" style={ui.secondary} disabled={busy} onPress={() => void save(true)}>
+        <Text style={ui.secondaryText}>{t('跳过，稍后填写')}</Text>
+      </Pressable>}
+    </View>
+    {editing && <Modal transparent visible animationType="fade" onRequestClose={() => setEditing(undefined)}>
+      <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} style={StyleSheet.absoluteFill} onPress={() => setEditing(undefined)} />
+        <SafeAreaView edges={['bottom']} style={styles.dialog}>
+          <ScrollView contentContainerStyle={styles.dialogContent} keyboardShouldPersistTaps="handled">
+            <Text accessibilityRole="header" style={styles.title}>{t(editing.label)}</Text>
+            {editing.name === 'birthDate' ? <DateTimePicker mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+              value={editing.value ? new Date(editing.value + 'T12:00:00') : new Date(2000, 0, 1)}
+              minimumDate={new Date(1900, 0, 1)} maximumDate={today} onChange={(event, date) => {
+                if (event.type === 'dismissed') { setEditing(undefined); return }
+                if (date) {
+                  const value = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
+                  if (Platform.OS === 'android') { change('birthDate', value); setEditing(undefined) }
+                  else setEditing({ ...editing, value })
+                }
+              }} />
+              : editing.name === 'gender' ? (Object.keys(genders) as (keyof typeof genders)[]).map(value =>
+                <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: value === editing.value }}
+                  style={styles.field} onPress={() => setEditing({ ...editing, value })}>
+                  <Text style={styles.label}>{t(genders[value])}</Text>
+                  {value === editing.value && <Check size={20} color="#fb2637" />}
+                </Pressable>)
+              : <TextInput style={[ui.input, styles.input]} autoFocus selectTextOnFocus accessibilityLabel={t(editing.label)}
+                value={editing.value} selectionColor="#fb2637" keyboardType={goals ? 'number-pad' : editing.numeric ? 'decimal-pad' : 'default'}
+                onChangeText={value => setEditing({ ...editing, value })} />}
+            <View style={ui.row}>
+              <Pressable accessibilityRole="button" style={[ui.secondary, styles.action]} onPress={() => setEditing(undefined)}>
+                <Text style={ui.secondaryText}>{t('取消')}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" style={[ui.primary, styles.action]} onPress={() => {
+                change(editing.name, editing.value)
+                setEditing(undefined)
+              }}><Text style={ui.primaryText}>{t('确定')}</Text></Pressable>
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
     </Modal>}
-  </ScrollView>
+  </View>
 }
 
 function form(user: Account): Record<string, string> {
@@ -230,22 +307,36 @@ function form(user: Account): Record<string, string> {
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 14 },
-  title: { color: '#0e0f11', fontSize: 24, fontWeight: '700' },
-  avatar: { width: 84, height: 84, borderRadius: 42, alignSelf: 'center', backgroundColor: '#0e0f11' },
-  center: { justifyContent: 'center', alignItems: 'center' },
-  card: { backgroundColor: '#fff', paddingHorizontal: 12, borderRadius: 12 },
-  field: { minHeight: 48, alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-  action: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 12 },
-  muted: { color: '#6b7280' },
-  primary: { minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0e0f11', borderRadius: 12 },
-  white: { color: '#fff', fontWeight: '700' },
-  error: { color: '#b42318' },
-  overlay: { flex: 1, alignItems: 'stretch', justifyContent: 'center', padding: 20, backgroundColor: '#0008' },
-  dialog: { padding: 16, borderRadius: 16, backgroundColor: '#fff', gap: 12 },
-  input: { borderWidth: 1, borderColor: '#d9dce1', borderRadius: 8, padding: 10, minHeight: 44 },
-  preferences: { backgroundColor: '#fff', borderRadius: 12, padding: 12, gap: 8 },
+  title: { color: '#0e0f11', fontSize: 21, fontWeight: '700', textAlign: 'center' },
+  avatarButton: { alignSelf: 'center', marginVertical: 20 },
+  avatar: { width: 88, height: 88, borderRadius: 44, backgroundColor: '#cef6f6', alignItems: 'center', justifyContent: 'center' },
+  camera: { position: 'absolute', right: 0, bottom: 0, backgroundColor: '#fb2637', width: 28, height: 28, borderRadius: 14,
+    alignItems: 'center', justifyContent: 'center', borderColor: '#fff', borderWidth: 2 },
+  goalIntro: { alignItems: 'center', paddingTop: 16, paddingBottom: 16 },
+  goalTitle: { marginTop: 30 },
+  intro: { marginTop: 8, color: '#151719', fontSize: 14, lineHeight: 21, textAlign: 'center', maxWidth: '72%' },
+  goal: { flexDirection: 'row', minHeight: 72, alignItems: 'center', gap: 4, paddingVertical: 10 },
+  goalName: { fontWeight: '700', marginLeft: 9 },
+  goalValue: { color: '#111', fontWeight: '800', textAlign: 'center', fontSize: 22 },
+  step: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  goalInput: { width: 72, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  group: { backgroundColor: '#fff', paddingHorizontal: 16, borderRadius: 14 },
+  field: { minHeight: 60, alignItems: 'center', flexDirection: 'row', gap: 8 },
+  rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#eaeaea' },
+  label: { flex: 1, fontSize: 15, color: '#151719' },
+  value: { maxWidth: '50%', fontSize: 14, color: '#939393' },
+  measure: { flex: 1, gap: 5, alignItems: 'center' },
+  action: { flex: 1 },
+  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#0007' },
+  dialog: { backgroundColor: '#f8f8f8', borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: '90%' },
+  dialogContent: { padding: 20, gap: 16 },
+  input: { backgroundColor: '#fff', minHeight: 62, fontSize: 21, textAlign: 'center' },
+  footer: { paddingHorizontal: 15, paddingBottom: 16, paddingTop: 10, gap: 10 },
+  saved: { textAlign: 'center', color: '#079678' },
+  disabled: { opacity: 0.5 },
   preferenceOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  preference: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#e3e6ea' },
-  preferenceSelected: { backgroundColor: '#0e0f11' },
+  preference: { minHeight: 44, paddingHorizontal: 13, justifyContent: 'center', borderRadius: 12, backgroundColor: '#f7f7f7' },
+  preferenceSelected: { backgroundColor: '#ffeef0' },
+  preferenceText: { fontSize: 15, color: '#151719' },
+  selectedText: { color: '#fb2637', fontSize: 15, fontWeight: '600' },
 })

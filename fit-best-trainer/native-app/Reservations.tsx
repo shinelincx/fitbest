@@ -1,26 +1,44 @@
+import CalendarDays from 'lucide-react-native/icons/calendar-days'
+import MapPin from 'lucide-react-native/icons/map-pin'
+import Check from 'lucide-react-native/icons/check'
+import { useTranslation } from 'react-i18next'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceRow, ServiceState, ServiceButton, ServiceSheet } from './ServiceUI'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { getAccessUserId, request } from '../src/api/client'
+import { doorStatusLabels } from '../src/api/doorAccess'
 import { canCancel, cardRequirement, memberDisabledMessage, optionLabel, requirements, states, time,
   type AdmissionOption, type Availability, type Booking, type Gym, type Slot } from '../src/api/storeReservationModel'
 import { isCloudAuthed } from '../src/utils/auth'
 import { useCloudQuery } from './useCloudQuery'
+import { admissionMethods, reservationLabel, reservationPayment, sameReservation, slotStatus } from './reservationStatus'
 
 const api = '/me/store-reservations'
-const colors = { available: '#fff0e9', booked: '#e1f5ea', active: '#deedff', closed: '#eef0f3' }
+const colors = { available: '#ffeff1', restricted: '#fff5e1', booked: '#e0f9ef', active: '#e6f3ff', closed: '#f3f4f5', pending: '#e0f9ef' }
+const slotLabels = { available: '可预约', restricted: '条件未满足', booked: '已预约', active: '进行中', closed: '不可预约', pending: '取消待确认' }
 type Card = { slot: Slot; booking?: Booking }
 const clock = (value: string, timezone: string) => new Intl.DateTimeFormat(undefined, { timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value))
 const date = (value: string, timezone: string) => new Intl.DateTimeFormat(undefined, { timeZone: timezone, month: 'long', day: 'numeric', weekday: 'short' }).format(new Date(value))
 
+function bookingCard(booking: Booking): Card {
+  return {
+    booking,
+    slot: { startsAt: booking.starts_at, endsAt: booking.ends_at, opensAt: booking.opens_at, cutoffAt: '', cards: [], bookable: false, remaining: 0 },
+  }
+}
+
 export default function Reservations({ onClose, onLogin, onLockers, focusId }: {
   onClose: () => void; onLogin: () => void; onLockers: (gymId: string) => void; focusId?: string
 }) {
+  const { t } = useTranslation()
   const userId = isCloudAuthed() ? getAccessUserId() : null
   const [gymId, setGymId] = useState<string>()
   const [gymPicker, setGymPicker] = useState(false)
   const [candidateGym, setCandidateGym] = useState<string>()
   const [records, setRecords] = useState(Boolean(focusId))
-  const [detail, setDetail] = useState<Card>()
+  const [selected, setDetail] = useState<Card>()
+  const [dismissedFocus, setDismissedFocus] = useState<string>()
   const [receipt, setReceipt] = useState<Booking>()
   const [chosen, setChosen] = useState<string>()
   const [error, setError] = useState('')
@@ -33,16 +51,13 @@ export default function Reservations({ onClose, onLogin, onLockers, focusId }: {
   const history = useCloudQuery<Booking[]>(api, userId)
   const focused = useCloudQuery<Booking>(focusId ? api + '/' + encodeURIComponent(focusId) : undefined, userId)
 
-  function showBooking(booking: Booking) {
-    setDetail({
-      booking,
-      slot: { startsAt: booking.starts_at, endsAt: booking.ends_at, opensAt: booking.opens_at, cutoffAt: '', cards: [], bookable: false, remaining: 0 },
-    })
-  }
+  const detail = selected ?? (focused.data && dismissedFocus !== focusId ? bookingCard(focused.data) : undefined)
 
-  useEffect(() => {
-    if (focused.data) showBooking(focused.data)
-  }, [focused.data])
+  function closeDetail() {
+    setDismissedFocus(focusId)
+    setDetail(undefined)
+    setReceipt(undefined)
+  }
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15_000)
@@ -51,19 +66,12 @@ export default function Reservations({ onClose, onLogin, onLockers, focusId }: {
 
   const eligibility = slots.data?.eligibility
   const requirement = eligibility && eligibility !== 'ready' && eligibility !== 'member_disabled' ? requirements[eligibility] : undefined
-  const sameBooking = (slot: Slot) => history.data?.find(item => item.gym_id === gym?.id && item.starts_at === slot.startsAt
-    && item.ends_at === slot.endsAt && (item.state === 'confirmed' || item.state === 'cancel_pending'))
-  const slotTone = ({ slot, booking }: Card) => {
-    if (booking) return now >= Date.parse(booking.starts_at) && now < Date.parse(booking.ends_at) ? 'active' : 'booked'
-    if (eligibility === 'member_disabled') return 'closed'
-    return Date.parse(slot.cutoffAt) > now && slot.remaining > 0 && (slot.bookable || requirement || !slot.cards.length)
-      ? 'available' : 'closed'
-  }
   const groups = new Map<string, Card[]>()
   if (gym) for (const slot of slots.data?.slots ?? []) {
+    if (Date.parse(slot.endsAt) <= now) continue
     const key = date(slot.startsAt, gym.timezone)
     const batch = groups.get(key) ?? []
-    batch.push({ slot, booking: sameBooking(slot) })
+    batch.push({ slot, booking: history.data?.find(item => sameReservation(item, gym.id, slot)) })
     groups.set(key, batch)
   }
 
@@ -95,7 +103,7 @@ export default function Reservations({ onClose, onLogin, onLockers, focusId }: {
     Alert.alert('确认预约？', `${gym.name} · ${time(slot.startsAt, gym.timezone)}\n${optionLabel(option)}`, [
       { text: '返回', style: 'cancel' },
       { text: '确认预约', onPress: () => void mutate(async () => {
-        if (Date.parse(slot.cutoffAt) <= Date.now() || !slot.bookable || eligibility !== 'ready') throw new Error('当前时段已不可预约。')
+        if (slotStatus(slot, eligibility, Date.now()) !== 'available') throw new Error('当前时段已不可预约。')
         setReceipt(await request<Booking>(api, {
           method: 'POST', userId,
           body: { gymId: gym.id, startsAt: slot.startsAt, endsAt: slot.endsAt, benefitId: option.benefitId, quotedAmount: option.amount },
@@ -110,138 +118,179 @@ export default function Reservations({ onClose, onLogin, onLockers, focusId }: {
     Alert.alert('取消预约？', `${booking.gym_name} · ${time(booking.starts_at, booking.timezone)}`, [
       { text: '返回', style: 'cancel' },
       { text: '确认取消', style: 'destructive', onPress: () => void mutate(async () => {
+        if (!canCancel(booking, Date.now())) return
         const result = await request<Booking>(api + '/' + encodeURIComponent(booking.id) + '/cancel', { method: 'POST', userId })
-        if (result.entered_at || result.state === 'cancel_pending') throw new Error(result.entered_at ? '已经入场不能取消' : states.cancel_pending)
-        setDetail(undefined)
+        if (result.entered_at || result.state === 'cancel_pending') {
+          setDetail(bookingCard(result))
+          setError(result.entered_at ? '已经入场不能取消' : states.cancel_pending)
+          return
+        }
+        closeDetail()
       }) },
     ])
   }
 
   const option = detail?.slot.cards.find(item => item.benefitId === chosen)
-  const blocked = detail && !detail.booking && (requirement ?? (detail.slot.cards.length === 0 ? cardRequirement(detail.slot.cardIssue) : undefined))
-  const displayedBooking = receipt ?? detail?.booking
+  const displayedBooking = receipt ?? detail?.booking ?? (detail && gym && history.data?.find(item => sameReservation(item, gym.id, detail.slot)))
+  const selectedStatus = detail && !displayedBooking ? slotStatus(detail.slot, eligibility, now) : undefined
+  const blocked = detail && selectedStatus === 'restricted' && (requirement ?? cardRequirement(detail.slot.cardIssue))
 
-  return <ScrollView contentContainerStyle={styles.page}
-    refreshControl={<RefreshControl refreshing={gyms.loading || slots.loading || history.loading} onRefresh={reload} />}>
-    <View style={styles.row}>
-      <Pressable accessibilityRole="button" style={styles.link} onPress={records ? () => setRecords(false) : onClose}><Text>‹ 返回</Text></Pressable>
-      {!records && <Pressable accessibilityRole="button" style={styles.link} onPress={() => setRecords(true)}><Text>预约记录</Text></Pressable>}
-    </View>
-    <Pressable accessibilityRole="button" disabled={!gym || records} onPress={() => { setCandidateGym(gym?.id); setGymPicker(true) }}>
-      <Text accessibilityRole="header" style={styles.title}>{records ? '预约记录' : gym ? gym.name + ' ▾' : '门店预约'}</Text>
-    </Pressable>
-    {!!gym?.address && !records && <Text style={styles.muted}>{gym.address}</Text>}
-    {!userId && <Pressable accessibilityRole="button" style={styles.button} onPress={onLogin}><Text>去登录</Text></Pressable>}
-    {!!(error || gyms.error || slots.error || history.error || focused.error) && <Text accessibilityLiveRegion="polite" style={styles.error}>
-      {error || gyms.error || slots.error || history.error || focused.error}
-    </Text>}
-    {!records && eligibility === 'member_disabled' && <Text style={styles.error}>{memberDisabledMessage}</Text>}
-    {!records && requirement && <View style={styles.card}><Text style={styles.name}>{requirement.title}</Text><Text style={styles.muted}>{requirement.description}</Text></View>}
+  const icon = <CalendarDays size={34} color="#fb2637" />
+  const failure = error || gyms.error || slots.error || history.error || focused.error
+  return <ServicePage key={records ? 'history' : 'slots'} title={t(records ? '预约记录' : '门店预约')}
+    onBack={records ? () => setRecords(false) : onClose} nested={records} disabled={busy}
+    right={!records && !!userId && <ServiceButton kind="link" label={t('预约记录')} onPress={() => setRecords(true)} />}
+    refreshing={gyms.loading || slots.loading || history.loading} onRefresh={reload}>
+    {!userId && <ServiceState title={t('门店预约')} icon={icon} onLogin={onLogin} />}
+    {!records && gym && <View style={styles.gym}>
+      <ServiceRow label={gym.name} icon={<MapPin size={21} color="#fb2637" />}
+        onPress={() => { setCandidateGym(gym.id); setGymPicker(true) }} />
+      {!!gym.address && <Text style={[d.muted, styles.address]}>{gym.address}</Text>}
+    </View>}
+    {!!failure && <Text accessibilityLiveRegion="polite" style={d.error}>{t(failure)}</Text>}
+    {!records && gyms.data?.length === 0 && <ServiceState title={t('暂无可预约门店')} icon={icon} />}
+    {!records && eligibility === 'member_disabled' && <Text style={d.error}>{t(memberDisabledMessage)}</Text>}
+    {!records && requirement && <View style={d.card}><Text style={d.section}>{t(requirement.title)}</Text><Text style={d.muted}>{t(requirement.description)}</Text></View>}
     {!records && gym && <>
       <View style={styles.grid}>
-        {([['available','可预约'],['booked','已预约'],['active','进行中'],['closed','不可预约']] as const).map(([tone, label]) =>
-          <Text key={tone} style={[styles.legend, { backgroundColor: colors[tone] }]}>{label}</Text>)}
+        {(['available','booked','active','closed','restricted'] as const).map(tone =>
+          <View key={tone} style={styles.legend}>
+            <View style={[styles.swatch, { backgroundColor: colors[tone] }]} /><Text style={styles.legendText}>{t(slotLabels[tone])}</Text>
+          </View>)}
       </View>
-      <Text style={styles.muted}>各时段的最晚预约时间请查看时段详情。</Text>
-      {[...groups].map(([day, items]) => <View key={day} style={styles.card}>
-        <Text style={styles.name}>{day}</Text>
+      <Text style={d.muted}>{t('各时段的最晚预约时间请查看时段详情。')}</Text>
+      {[...groups].map(([day, items]) => <View key={day} style={d.card}>
+        <Text style={d.section}>{day}</Text>
         <View style={styles.grid}>{items.map(card => {
-          const tone = slotTone(card)
+          const tone = slotStatus(card.slot, eligibility, now, card.booking)
           return <Pressable accessibilityRole="button" key={card.slot.startsAt} style={[styles.slot, { backgroundColor: colors[tone] }]}
             onPress={() => { setError(''); setDetail(card); setChosen(card.slot.cards[0]?.benefitId) }}>
             <Text numberOfLines={1} adjustsFontSizeToFit style={styles.times}>
               {clock(card.slot.startsAt, gym.timezone)}–{clock(card.slot.endsAt, gym.timezone)}
             </Text>
-            <Text style={styles.name}>{tone === 'available' ? `名额 ${card.slot.remaining}` : tone === 'booked' ? '已预约' : tone === 'active' ? '进行中' : '不可预约'}</Text>
+            <Text style={[styles.legendText, tone === 'available' && styles.red]}>
+              {tone === 'available' ? t('名额 {{count}}', { count: card.slot.remaining }) : t(slotLabels[tone])}
+            </Text>
           </Pressable>
         })}</View>
       </View>)}
-      {slots.data?.slots.length === 0 && <Text style={styles.muted}>暂无可展示时段</Text>}
+      {slots.data && groups.size === 0 && <ServiceState title={t('暂无可展示时段')} icon={icon} />}
     </>}
-    {records && history.data?.length === 0 && <View style={styles.card}><Text style={styles.muted}>暂无记录</Text></View>}
-    {records && history.data?.map(booking => <Pressable accessibilityRole="button" style={styles.card} key={booking.id}
-      onPress={() => showBooking(booking)}>
-      <View style={styles.row}><Text style={styles.name}>{booking.gym_name}</Text><Text>{states[booking.state] ?? booking.state} ›</Text></View>
-      <Text style={styles.muted}>{time(booking.starts_at, booking.timezone)} – {clock(booking.ends_at, booking.timezone)}</Text>
-    </Pressable>)}
-    {gymPicker && <Modal transparent animationType="fade" visible onRequestClose={() => setGymPicker(false)}>
-      <View style={styles.overlay}><View style={[styles.dialog, styles.picker]}>
-        <Text accessibilityRole="header" style={styles.title}>选择门店</Text>
-        <ScrollView>
-          <Text style={styles.muted}>当前门店</Text>
-          {gym && <GymOption gym={gym} selected={candidateGym === gym.id} onPress={() => setCandidateGym(gym.id)} />}
-          <Text style={styles.muted}>其他门店</Text>
-          {gyms.data?.filter(item => item.id !== gym?.id).map(item => <GymOption key={item.id} gym={item}
-            selected={candidateGym === item.id} onPress={() => setCandidateGym(item.id)} />)}
-          {gyms.data?.length === 1 && <Text style={styles.muted}>暂无其他门店</Text>}
-        </ScrollView>
-        <View style={styles.row}>
-          <Pressable accessibilityRole="button" style={styles.button} onPress={() => setGymPicker(false)}><Text>取消</Text></Pressable>
-          <Pressable accessibilityRole="button" style={styles.primary} disabled={!candidateGym || candidateGym === gym?.id}
-            onPress={() => { setGymId(candidateGym); setGymPicker(false) }}><Text style={styles.white}>切换</Text></Pressable>
-        </View>
-      </View></View>
-    </Modal>}
-    {(detail || receipt) && <Modal transparent visible animationType="fade" onRequestClose={() => { if (!busy) { setDetail(undefined); setReceipt(undefined) } }}>
-      <View style={styles.overlay}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}>
-        <Text accessibilityRole="header" style={styles.title}>{receipt ? '预约成功' : '预约详情'}</Text>
-        <Text style={styles.name}>{displayedBooking?.gym_name ?? gym?.name}</Text>
-        {displayedBooking ? <Text>{time(displayedBooking.starts_at, displayedBooking.timezone)} – {clock(displayedBooking.ends_at, displayedBooking.timezone)}</Text>
+    {records && history.data?.length === 0 && <ServiceState title={t('暂无记录')} icon={icon} />}
+    {records && history.data?.map(booking => <View style={styles.gym} key={booking.id}>
+      <ServiceRow label={booking.gym_name} value={t(reservationLabel(booking, now))} onPress={() => { setError(''); setDetail(bookingCard(booking)) }} />
+      <Text style={styles.bookingTime}>{time(booking.starts_at, booking.timezone)} – {clock(booking.ends_at, booking.timezone)}</Text>
+    </View>)}
+    {gymPicker && <ServiceSheet title={t('选择门店')} onClose={() => setGymPicker(false)}
+      footer={<View style={styles.actions}>
+        <View style={styles.grow}><ServiceButton label={t('取消')} kind="secondary" onPress={() => setGymPicker(false)} /></View>
+        <View style={styles.grow}><ServiceButton label={t('切换')} disabled={!candidateGym || candidateGym === gym?.id}
+          onPress={() => { setGymId(candidateGym); setGymPicker(false) }} /></View>
+      </View>}>
+      <Text style={d.muted}>{t('当前门店')}</Text>
+      {gym && <GymOption gym={gym} selected={candidateGym === gym.id} onPress={() => setCandidateGym(gym.id)} />}
+      <Text style={d.muted}>{t('其他门店')}</Text>
+      {gyms.data?.filter(item => item.id !== gym?.id).map(item => <GymOption key={item.id} gym={item}
+        selected={candidateGym === item.id} onPress={() => setCandidateGym(item.id)} />)}
+      {gyms.data?.length === 1 && <Text style={d.muted}>{t('暂无其他门店')}</Text>}
+    </ServiceSheet>}
+    {(detail || receipt) && !!userId && <ServiceSheet title={t(receipt ? '预约成功' : '预约详情')} onClose={closeDetail} disabled={busy}
+      footer={<View style={styles.actions}>
+        <View style={styles.grow}><ServiceButton label={t('返回')} kind="secondary" disabled={busy} onPress={closeDetail} /></View>
+        {!receipt && displayedBooking && canCancel(displayedBooking, now) && <View style={styles.grow}>
+          <ServiceButton label={t('取消预约')} kind="destructive" disabled={busy} onPress={() => cancel(displayedBooking)} />
+        </View>}
+        {detail && selectedStatus === 'available' && option && <View style={styles.grow}>
+          <ServiceButton label={t('确认预约')} disabled={busy} onPress={() => confirm(detail.slot, option)} />
+        </View>}
+      </View>}>
+      <View style={d.card}>
+        <Text style={d.section}>{displayedBooking?.gym_name ?? gym?.name}</Text>
+        {displayedBooking ? <BookingDetails booking={displayedBooking} now={now} />
           : detail && gym ? <>
-            <Text>{time(detail.slot.startsAt, gym.timezone)} – {clock(detail.slot.endsAt, gym.timezone)}</Text>
-            <Text style={styles.muted}>入场 {time(detail.slot.opensAt, gym.timezone)} · 截止 {time(detail.slot.cutoffAt, gym.timezone)}</Text>
-            <Text>剩余名额 {detail.slot.remaining}</Text>
+            <Text style={styles.time}>{time(detail.slot.startsAt, gym.timezone)} – {clock(detail.slot.endsAt, gym.timezone)}</Text>
+            <Text style={d.muted}>{t('入场')} {time(detail.slot.opensAt, gym.timezone)} · {t('截止')} {time(detail.slot.cutoffAt, gym.timezone)}</Text>
+            <Text>{t('剩余名额')} {detail.slot.remaining}</Text>
+            {selectedStatus === 'closed' && <Text style={d.error}>{t(eligibility === 'member_disabled' ? memberDisabledMessage : '当前时段已不可预约。')}</Text>}
           </> : null}
-        {blocked && <View style={styles.card}><Text style={styles.name}>{blocked.title}</Text><Text>{blocked.description}</Text></View>}
-        {displayedBooking?.state === 'confirmed' && now < Date.parse(displayedBooking.ends_at) && <Pressable accessibilityRole="button"
-          style={styles.button} onPress={() => onLockers(displayedBooking.gym_id)}><Text>门店储物柜 ›</Text></Pressable>}
-        {!displayedBooking && eligibility === 'ready' && detail?.slot.cards.map(item => <Pressable key={item.benefitId}
-          accessibilityRole="radio" accessibilityState={{ checked: chosen === item.benefitId }}
-          style={[styles.button, chosen === item.benefitId && styles.selected]} onPress={() => setChosen(item.benefitId)}>
-          <Text>{optionLabel(item)}</Text>
-        </Pressable>)}
-        {!!error && <Text style={styles.error}>{error}</Text>}
-        <View style={styles.row}>
-          <Pressable accessibilityRole="button" style={styles.button} disabled={busy}
-            onPress={() => { setDetail(undefined); setReceipt(undefined) }}><Text>返回</Text></Pressable>
-          {!receipt && displayedBooking && canCancel(displayedBooking, now) && <Pressable accessibilityRole="button"
-            style={styles.button} disabled={busy} onPress={() => cancel(displayedBooking)}><Text style={styles.error}>取消预约</Text></Pressable>}
-          {!blocked && !displayedBooking && detail?.slot.bookable && option && eligibility === 'ready'
-            && <Pressable accessibilityRole="button" style={styles.primary} disabled={busy || slotTone(detail) !== 'available'}
-              onPress={() => confirm(detail.slot, option)}><Text style={styles.white}>确认预约</Text></Pressable>}
-        </View>
-      </View></ScrollView></View>
-    </Modal>}
-  </ScrollView>
+        {displayedBooking?.state === 'confirmed' && now < Date.parse(displayedBooking.ends_at) && <ServiceRow border
+          label={t('门店储物柜')} disabled={busy} onPress={() => onLockers(displayedBooking.gym_id)} />}
+      </View>
+      {blocked && <View style={d.card}><Text style={d.section}>{t(blocked.title)}</Text><Text style={d.muted}>{t(blocked.description)}</Text></View>}
+      {selectedStatus === 'available' && detail?.slot.cards.map(item => <Pressable key={item.benefitId}
+        accessibilityRole="radio" accessibilityState={{ checked: chosen === item.benefitId }} disabled={busy}
+        style={[styles.option, chosen === item.benefitId && styles.selected]} onPress={() => setChosen(item.benefitId)}>
+        <Text style={styles.grow}>{optionLabel(item)}</Text>
+        {chosen === item.benefitId && <Check color="#fb2637" size={18} />}
+      </Pressable>)}
+      {!!error && <Text style={d.error}>{t(error)}</Text>}
+    </ServiceSheet>}
+  </ServicePage>
+}
+
+function BookingDetails({ booking, now }: { booking: Booking; now: number }) {
+  const { t } = useTranslation()
+  const methods = admissionMethods(booking, now)
+  const payment = reservationPayment(booking)
+  const { timezone, door_state: doorState } = booking
+  const doorLabel = states[doorState] ?? doorStatusLabels[doorState] ?? '待核对'
+  return <>
+    {!!booking.entrance_name && <Text style={d.muted}>{booking.entrance_name}</Text>}
+    <Text style={styles.time}>{time(booking.starts_at, timezone)} – {clock(booking.ends_at, timezone)}</Text>
+    <View style={styles.summary}>
+      <BookingRow label={t('预约状态')} value={t(reservationLabel(booking, now))} />
+      {booking.state === 'confirmed' && !booking.entered_at && now < Date.parse(booking.ends_at)
+        && Date.parse(booking.opens_at) !== Date.parse(booking.starts_at) &&
+        <BookingRow label={t('最早入场时间')} value={time(booking.opens_at, timezone)} />}
+      {!!booking.entered_at && <BookingRow label={t('已入场')} value={time(booking.entered_at, timezone)} />}
+      {methods.length > 0
+        ? <BookingRow label={t('可用通行方式')} value={methods.map(method => t(method)).join(' / ')} />
+        : <BookingRow label={t('门禁状态')} value={t(doorLabel)} />}
+    </View>
+    {payment && <View style={styles.summary}>
+      <BookingRow label={t('本次入场用卡')} value={payment.name} />
+      <Text style={styles.payment}>{t(payment.label)}{payment.amount && ` · ${payment.amount.value} ${t(payment.amount.unit)}`}</Text>
+    </View>}
+    {booking.member_disabled && <Text style={d.error}>{t(memberDisabledMessage)}</Text>}
+  </>
+}
+
+function BookingRow({ label, value }: { label: string; value: string }) {
+  return <View style={styles.bookingRow}>
+    <Text style={[d.muted, styles.grow]}>{label}</Text>
+    <Text style={styles.bookingValue}>{value}</Text>
+  </View>
 }
 
 function GymOption({ gym, selected, onPress }: { gym: Gym; selected: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} style={[styles.gym, selected && styles.selected]} onPress={onPress}>
-    <Text style={styles.name}>{gym.name}</Text>
-    {!!gym.address && <Text style={styles.muted}>{gym.address}</Text>}
+  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} style={[styles.option, selected && styles.selected]} onPress={onPress}>
+    <View style={styles.grow}>
+      <Text style={d.section}>{gym.name}</Text>
+      {!!gym.address && <Text style={d.muted}>{gym.address}</Text>}
+    </View>
+    {selected && <Check size={19} color="#fb2637" />}
   </Pressable>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  title: { color: '#0e0f11', fontWeight: '700', fontSize: 24 },
-  name: { fontWeight: '600', color: '#0e0f11' },
-  muted: { color: '#6b7280' },
-  error: { color: '#b42318' },
-  card: { backgroundColor: '#fff', borderRadius: 12, padding: 12, gap: 10 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  legend: { borderRadius: 6, padding: 5, color: '#4b5563', fontSize: 12 },
-  slot: { width: '31%', padding: 8, minHeight: 58, justifyContent: 'center', borderRadius: 8, gap: 4 },
-  times: { fontSize: 13, fontWeight: '600' },
-  link: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  button: { backgroundColor: '#eef0f3', borderRadius: 8, minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10 },
-  selected: { backgroundColor: '#fff0e9', borderColor: '#bc4528', borderWidth: 1 },
-  primary: { backgroundColor: '#0e0f11', borderRadius: 8, minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 },
-  white: { color: '#fff', fontWeight: '700' },
-  overlay: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: '#0008' },
-  modalScroll: { flexGrow: 1, justifyContent: 'center' },
-  dialog: { padding: 16, gap: 12, backgroundColor: '#fff', borderRadius: 16 },
-  picker: { maxHeight: '50%' },
-  gym: { marginVertical: 4, padding: 12, gap: 4, borderRadius: 8, borderWidth: 1, borderColor: '#e1e4e9' },
+  gym: { backgroundColor: '#fff', borderRadius: 14, paddingHorizontal: 15 },
+  address: { paddingLeft: 40, marginTop: -6, paddingBottom: 16 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  legend: { flexDirection: 'row', alignItems: 'center', gap: 5, marginRight: 3 },
+  legendText: { fontSize: 12, color: '#57595e' },
+  swatch: { width: 14, height: 14, borderRadius: 4, borderWidth: 1, borderColor: '#0000000c' },
+  slot: { alignItems: 'center', justifyContent: 'center', width: '31.2%', minHeight: 71, gap: 7, borderRadius: 10, padding: 6 },
+  times: { fontSize: 14, fontWeight: '600', color: '#151719', fontVariant: ['tabular-nums'] },
+  red: { color: '#da1b2e', fontWeight: '600' },
+  bookingTime: { color: '#727479', fontSize: 13, marginTop: -5, paddingBottom: 15 },
+  summary: { borderTopWidth: 1, borderTopColor: '#ededef', paddingTop: 14, gap: 12 },
+  bookingRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  bookingValue: { fontSize: 14, color: '#151719', fontWeight: '500', maxWidth: '60%', textAlign: 'right' },
+  payment: { fontSize: 13, color: '#727479', textAlign: 'right' },
+  time: { fontSize: 18, fontWeight: '600', color: '#141519' },
+  actions: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingTop: 5 },
+  grow: { flex: 1, gap: 5 },
+  option: { backgroundColor: '#fff', borderRadius: 12, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderWidth: 1, borderColor: '#fff', minHeight: 50 },
+  selected: { backgroundColor: '#fff3f4', borderColor: '#fb2637' },
 })

@@ -14,6 +14,11 @@ export interface ActivityEntry {
   durationSec: number
   distanceM: number
   calories?: number
+  completed?: boolean
+  moduleTimes?: number[]
+  runSplits?: number[]
+  avgHr?: number
+  maxHr?: number
 }
 
 export const ACTIVITY_KEY = 'fitbest:activity'
@@ -23,7 +28,29 @@ export function readActivity(): ActivityEntry[] {
   return Array.isArray(list) ? list.filter((a) => typeof a?.id === 'string' && apps.includes(a.app)) : []
 }
 
-interface CloudRace {
+interface RaceMetrics {
+  completed?: boolean
+  moduleTimes?: number[] | null
+  runSplits?: number[] | null
+  avgHr?: number | null
+  maxHr?: number | null
+}
+
+// 旧摘要没有分段或心率。保留原始顺序，损坏的数组整列忽略，避免改变段号。
+function raceMetrics(row: RaceMetrics) {
+  const times = (value?: number[] | null) => Array.isArray(value) && value.length > 0 && value.length <= 64
+    && value.every(sec => Number.isInteger(sec) && sec >= 0 && sec <= 86400) ? value : undefined
+  const bpm = (value?: number | null) => value != null && Number.isInteger(value) && value >= 30 && value <= 250 ? value : undefined
+  return {
+    completed: typeof row.completed === 'boolean' ? row.completed : undefined,
+    moduleTimes: times(row.moduleTimes),
+    runSplits: times(row.runSplits),
+    avgHr: bpm(row.avgHr),
+    maxHr: bpm(row.maxHr),
+  }
+}
+
+interface CloudRace extends RaceMetrics {
   id: string
   clientKey: string | null
   startedAt: string | null
@@ -89,21 +116,22 @@ export async function fetchActivity(owner: string, cloud: boolean, signal: Abort
     const deleted = new Set(browserList<{ id: string }>(`${app}:record-deletions:${owner}`).map((row) => row.id))
     const items = new Map<string, ActivityEntry>()
 
-    function add(id: string, date: string, durationSec: number, distanceM: number, cloudId?: string) {
+    function add(id: string, date: string, durationSec: number, distanceM: number, metrics: RaceMetrics, cloudId?: string) {
       if (!id || deleted.has(id) || (cloudId && deleted.has(cloudId))) return
-      items.set(id, { id, app, uid: owner, date, durationSec, distanceM })
+      items.set(id, { id, app, uid: owner, date, durationSec, distanceM, ...raceMetrics(metrics) })
     }
     if (!complete && !snapshot) {
       for (const row of readActivity()) {
-        if (row.uid === owner && row.app === app) add(row.id, row.date, row.durationSec, row.distanceM)
+        if (row.uid === owner && row.app === app) add(row.id, row.date, row.durationSec, row.distanceM, row)
       }
     }
     for (const row of [...local, ...raceCache]) {
       if ((complete || snapshot) && !pending.has(row.id) && (row.cloudId || removed.has(row.id))) continue
-      add(row.id, row.startedAt ?? row.date, row.totalTime, row.distanceM ?? (row.completed ? 3200 : 0), row.cloudId)
+      add(row.id, row.startedAt ?? row.date, row.totalTime, row.distanceM ?? (row.completed ? 3200 : 0),
+        { ...row, runSplits: row.runSplit }, row.cloudId)
     }
     for (const row of remote) {
-      add(row.clientKey ?? row.id, row.startedAt ?? row.createdAt, row.totalTimeSec, row.distanceM, row.id)
+      add(row.clientKey ?? row.id, row.startedAt ?? row.createdAt, row.totalTimeSec, row.distanceM, row, row.id)
     }
     return { items: [...items.values()], failed }
   }))

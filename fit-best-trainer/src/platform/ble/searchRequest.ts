@@ -1,6 +1,7 @@
 import type { BleDeviceRef } from './types'
 
 export interface BluetoothSearchRequest {
+  quickStart?: boolean
   allowUnfiltered?: boolean
   autoSelect?: boolean
   deviceTypeLabel?: (device: BleDeviceRef) => string | undefined

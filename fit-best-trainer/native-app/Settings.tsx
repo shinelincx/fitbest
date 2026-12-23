@@ -1,20 +1,32 @@
+import ImagePlus from 'lucide-react-native/icons/image-plus'
+import X from 'lucide-react-native/icons/x'
+import { DetailHeader, detailStyles as d } from './DetailUI'
+import { ServiceBrand, ServiceButton } from './ServiceUI'
 import * as Application from 'expo-application'
 import { launchImageLibraryAsync } from 'expo-image-picker'
 import { randomUUID } from 'expo-crypto'
-import { useRef, useState } from 'react'
-import { Alert, Image, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, BackHandler, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import ArrowLeft from 'lucide-react-native/icons/arrow-left'
+import ChevronRight from 'lucide-react-native/icons/chevron-right'
+import Check from 'lucide-react-native/icons/check'
+import { useTranslation } from 'react-i18next'
+import { checkForAppUpdate, type AppUpdate } from '../src/platform/appUpdates'
+import { UpdatePrompt } from './UpdatePrompt'
 import { getAccessUserId, request } from '../src/api/client'
 import { getLangSetting, LANGS, setLanguage, type LangSetting } from '../src/i18n'
 import { legalSections } from '../src/utils/legalSections'
 import { getPrefs, updatePrefs, type Prefs } from '../src/utils/prefs'
-import { isCloudAuthed } from '../src/utils/auth'
+import { isCloudAuthed, logoutAccount } from '../src/utils/auth'
 
-export type SettingsLink = 'security' | 'identities' | 'data' | 'warehouse'
-type Section = 'main' | 'preferences' | 'language' | 'reminder' | 'about' | 'feedback'
+export type SettingsLink = 'security' | 'identities' | 'data' | 'warehouse' | 'account'
+type Section = 'main' | 'language' | 'reminder' | 'about' | 'feedback'
 type Attachment = { uri: string; mimeType: string; name: string }
-type Update = { versionName: string; buildNumber: number; downloadUrl: string; notes: Record<string, string> }
 
-export default function Settings({ onClose, navigate }: { onClose: () => void; navigate: (key: SettingsLink) => void }) {
+export default function Settings({ onClose, onLogout, navigate }: {
+  onClose: () => void; onLogout: () => void; navigate: (key: SettingsLink) => void
+}) {
+  const { t, i18n } = useTranslation()
   const [section, setSection] = useState<Section>('main')
   const [prefs, setPrefs] = useState(getPrefs)
   const [reminder, setReminder] = useState(() => getPrefs().reminderTime)
@@ -22,12 +34,22 @@ export default function Settings({ onClose, navigate }: { onClose: () => void; n
   const [opened, setOpened] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+  const [update, setUpdate] = useState<AppUpdate>()
   const [feedback, setFeedback] = useState('')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const feedbackAttempt = useRef<{ content: string; key: string } | undefined>(undefined)
   const signedIn = isCloudAuthed()
 
   function change(next: Section) { setStatus(''); setSection(next) }
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (busy) return true
+      if (section === 'main') return false
+      change('main')
+      return true
+    })
+    return () => listener.remove()
+  }, [section, busy])
   function setPreference(patch: Partial<Prefs>) { setPrefs(updatePrefs(patch)) }
   async function selectLanguage(code: LangSetting) {
     try {
@@ -43,15 +65,9 @@ export default function Settings({ onClose, navigate }: { onClose: () => void; n
     setBusy(true)
     setStatus('')
     try {
-      const build = Number(Application.nativeBuildVersion)
-      if (!Number.isSafeInteger(build) || build < 1) throw new Error()
-      const update = await request<Update | undefined>('/app-releases/latest?platform=' + Platform.OS, { noRefresh: true })
-      if (!update || update.buildNumber <= build) { setStatus('当前已是最新版本。'); return }
-      if (!Number.isSafeInteger(update.buildNumber) || new URL(update.downloadUrl).protocol !== 'https:') throw new Error()
-      Alert.alert(`发现新版本 ${update.versionName}`, update.notes.zh ?? update.notes['zh-CN'], [
-        { text: '稍后', style: 'cancel' },
-        { text: '下载更新', onPress: () => { void Linking.openURL(update.downloadUrl).catch(() => setStatus('更新链接无法打开。')) } },
-      ])
+      const next = await checkForAppUpdate()
+      if (!next) setStatus('当前已是最新版本。')
+      setUpdate(next)
     } catch {
       setStatus('暂时无法检查更新，请稍后重试。')
     } finally {
@@ -100,86 +116,185 @@ export default function Settings({ onClose, navigate }: { onClose: () => void; n
     }
   }
 
-  const titles = { main: '设置', preferences: '训练偏好', language: '语言', reminder: '首页训练提醒', about: '关于 FITBEST', feedback: '意见反馈' }
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled"
-    refreshControl={section === 'about' ? <RefreshControl refreshing={busy} onRefresh={() => void checkUpdate()} /> : undefined}>
-    <Pressable accessibilityRole="button" style={styles.action} disabled={busy}
-      onPress={section === 'main' ? onClose : () => change('main')}><Text>‹ 返回</Text></Pressable>
-    <Text accessibilityRole="header" style={styles.title}>{titles[section]}</Text>
-    {section === 'main' && <View style={styles.card}>
-      {signedIn && <Menu label="登录方式" action={() => navigate('identities')} />}
-      <Menu label="首页训练提醒" action={() => change('reminder')} />
-      {signedIn && <Menu label="账号与安全" action={() => navigate('security')} />}
-      <Menu label="训练偏好" action={() => change('preferences')} />
-      <Menu label="语言" action={() => change('language')} />
-      <Menu label="数据管理" action={() => navigate('data')} />
-      <Menu label="仓储作业" action={() => navigate('warehouse')} />
-      <Menu label="意见反馈" action={() => change('feedback')} />
-      <Menu label="关于 FITBEST" action={() => change('about')} />
-    </View>}
-    {section === 'preferences' && <View style={styles.card}>
-      <View style={styles.row}><Text>提示音</Text><Switch accessibilityLabel="提示音" value={prefs.sound}
-        onValueChange={sound => setPreference({ sound })} /></View>
-      <View style={styles.row}><Text>震动反馈</Text><Switch accessibilityLabel="震动反馈" value={prefs.vibration}
-        onValueChange={vibration => setPreference({ vibration })} /></View>
-    </View>}
-    {section === 'language' && <View style={styles.card}>
-      {[{ code: 'system', label: '跟随系统' } as const, ...LANGS].map(item =>
-        <Pressable accessibilityRole="radio" accessibilityState={{ checked: lang === item.code }} key={item.code}
-          style={styles.row} onPress={() => void selectLanguage(item.code)}>
-          <Text>{item.label}</Text>{lang === item.code && <Text style={styles.accent}>✓</Text>}
-        </Pressable>)}
-    </View>}
-    {section === 'reminder' && <View style={styles.card}>
-      <View style={styles.row}><Text>训练提醒</Text><Switch value={prefs.reminderEnabled} accessibilityLabel="训练提醒"
-        onValueChange={reminderEnabled => setPreference({ reminderEnabled })} /></View>
-      <Text style={styles.muted}>到设定时间还没训练时，在首页提示你。</Text>
-      <TextInput accessibilityLabel="每天提醒时间" placeholder="HH:mm" value={reminder} style={styles.input}
-        editable={prefs.reminderEnabled} onChangeText={setReminder} maxLength={5} />
-      <Pressable accessibilityRole="button" style={styles.action} disabled={!prefs.reminderEnabled}
-        onPress={() => {
+  async function signOut() {
+    if (busy) return
+    setBusy(true)
+    try {
+      await logoutAccount()
+      onLogout()
+    } catch {
+      setStatus('退出失败，请重试。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const titles = { main: '设置', language: '语言', reminder: '首页训练提醒', about: '关于 FITBEST', feedback: '意见反馈' }
+  const language = LANGS.find(item => item.code === i18n.language)?.label ?? t('跟随系统')
+  return <View style={styles.container}>
+    {section === 'main' ? <View style={styles.header}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.back} disabled={busy}
+        onPress={onClose}>
+        <ArrowLeft size={26} color="#141719" strokeWidth={2.4} />
+      </Pressable>
+      <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>{t(titles[section])}</Text>
+    </View> : <DetailHeader title={t(titles[section])} disabled={busy} onBack={() => change('main')} />}
+    <ScrollView key={section} contentContainerStyle={section === 'main' ? styles.page : d.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+      pointerEvents={section === 'main' && busy ? 'none' : 'auto'}
+      refreshControl={section === 'about' ? <RefreshControl refreshing={busy} onRefresh={() => void checkUpdate()} /> : undefined}>
+      {section === 'main' && <>
+        <View style={styles.card}>
+          <Menu label={t('每天提醒时间')} value={prefs.reminderTime} action={() => change('reminder')} />
+          <Menu border label={t('语言')} value={language} action={() => change('language')} />
+        </View>
+        <View style={styles.card}>
+          <Toggle label={t('提示音')} checked={prefs.sound} onChange={sound => setPreference({ sound })} />
+          <Toggle border label={t('震动反馈')} checked={prefs.vibration} onChange={vibration => setPreference({ vibration })} />
+          <Toggle border label={t('首页训练提醒')} checked={prefs.reminderEnabled}
+            onChange={reminderEnabled => setPreference({ reminderEnabled })} />
+        </View>
+        <View style={styles.card}>
+          <Menu label={t('数据管理')} action={() => navigate('data')} />
+          <Menu border label={t('仓储作业')} action={() => navigate('warehouse')} />
+          <Menu border label={t('意见反馈')} action={() => change('feedback')} />
+          <Menu border label={t('关于 FITBEST')} value={Application.nativeApplicationVersion ?? ''} action={() => change('about')} />
+        </View>
+        {signedIn && <View style={styles.card}>
+          <Menu label={t('登录方式')} action={() => navigate('identities')} />
+          <Menu border label={t('账号与安全')} action={() => navigate('security')} />
+        </View>}
+        <Pressable accessibilityRole="button" style={styles.account} disabled={busy} onPress={() => {
+          if (!signedIn) { navigate('account'); return }
+          Alert.alert(t('退出登录？'), undefined, [
+            { text: t('取消'), style: 'cancel' },
+            { text: t('退出登录'), style: 'destructive', onPress: () => void signOut() },
+          ])
+        }}>
+          <Text style={styles.accountLabel}>{t(signedIn ? '退出登录' : '去登录')}</Text>
+        </Pressable>
+        {signedIn && <Pressable accessibilityRole="button" style={styles.link} disabled={busy} onPress={() => navigate('security')}>
+          <Text style={styles.linkLabel}>{t('注销账号')}</Text>
+        </Pressable>}
+      </>}
+      {section === 'language' && <View style={styles.card}>
+        {[{ code: 'system', label: t('跟随系统') } as const, ...LANGS].map((item, index) =>
+          <Pressable accessibilityRole="radio" accessibilityState={{ checked: lang === item.code }} key={item.code}
+            style={[styles.row, index > 0 && styles.border]} onPress={() => void selectLanguage(item.code)}>
+            <Text style={[styles.label, lang === item.code && styles.current]}>{item.label}</Text>
+            {lang === item.code && <Check size={21} color="#fb2637" />}
+          </Pressable>)}
+      </View>}
+      {section === 'reminder' && <>
+        <View style={styles.card}>
+          <Toggle label={t('训练提醒')} checked={prefs.reminderEnabled} onChange={reminderEnabled => setPreference({ reminderEnabled })} />
+          <View style={[styles.row, styles.border]}>
+            <Text style={styles.label}>{t('每天提醒时间')}</Text>
+            <TextInput accessibilityLabel={t('每天提醒时间')} placeholder="HH:mm" value={reminder} style={[d.input, styles.clock]}
+              editable={prefs.reminderEnabled} onChangeText={setReminder} maxLength={5} />
+          </View>
+        </View>
+        <Text style={d.muted}>{t('到设定时间还没训练时，在首页提示你。')}</Text>
+        <ServiceButton label={t('保存提醒时间')} disabled={!prefs.reminderEnabled} onPress={() => {
           if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminder)) { setStatus('请输入 24 小时制时间，例如 19:00。'); return }
           setPreference({ reminderTime: reminder })
           setStatus('提醒时间已保存。')
-        }}><Text>保存提醒时间</Text></Pressable>
-    </View>}
-    {section === 'about' && <>
-      <View style={styles.card}><Text style={styles.title}>FITBEST</Text><Text style={styles.muted}>版本 {Application.nativeApplicationVersion ?? '—'}</Text></View>
-      {legalSections.map(item => <View key={item.title} style={styles.card}>
-        <Menu label={item.title} action={() => setOpened(opened === item.title ? '' : item.title)} />
-        {opened === item.title && item.body.map(text => <Text key={text} style={styles.muted}>{text}</Text>)}
-      </View>)}
-    </>}
-    {section === 'feedback' && <View style={styles.card}>
-      <TextInput accessibilityLabel="意见反馈" style={styles.input} placeholder="描述你遇到的问题或建议" value={feedback}
-        editable={!busy} onChangeText={setFeedback} multiline maxLength={2000} />
-      <View style={styles.row}>{attachments.map(item => <Pressable accessibilityRole="button" accessibilityLabel="移除图片"
-        disabled={busy} key={item.uri} onPress={() => setAttachments(items => items.filter(other => other.uri !== item.uri))}>
-        <Image source={{ uri: item.uri }} style={styles.thumbnail} />
-      </Pressable>)}</View>
-      {attachments.length < 3 && <Pressable accessibilityRole="button" disabled={busy}
-        style={styles.action} onPress={() => void addImages().catch(() => setStatus('无法选择图片，请重试。'))}><Text>添加图片</Text></Pressable>}
-      <Pressable accessibilityRole="button" disabled={busy || !feedback.trim()} style={styles.primary}
-        onPress={() => void sendFeedback()}><Text style={styles.white}>提交反馈</Text></Pressable>
-    </View>}
-    {!!status && <Text style={styles.muted} accessibilityLiveRegion="polite">{status}</Text>}
-  </ScrollView>
+        }} />
+      </>}
+      {section === 'about' && <>
+        <View style={styles.brand}>
+          <ServiceBrand />
+          <Text style={d.muted}>{t('版本')} {Application.nativeApplicationVersion ?? '—'}</Text>
+        </View>
+        <ServiceButton disabled={busy} onPress={checkUpdate} label={t(busy ? '正在检查…' : '检查更新')} kind="secondary" />
+        {update && <UpdatePrompt update={update} onClose={() => setUpdate(undefined)} />}
+        {!!status && <Text style={d.muted} accessibilityLiveRegion="polite">{t(status)}</Text>}
+        <View style={styles.card}>
+          {legalSections.map((item, index) => <View key={item.title}>
+            <Menu border={index > 0} label={t(item.title)} expanded={opened === item.title} action={() => setOpened(opened === item.title ? '' : item.title)} />
+            {opened === item.title && <View style={styles.form}>
+              {item.body.map(text => <Text key={text} style={styles.muted}>{t(text)}</Text>)}
+            </View>}
+          </View>)}
+        </View>
+      </>}
+      {section === 'feedback' && <>
+        <View style={d.card}>
+          <TextInput accessibilityLabel={t('意见反馈')} style={styles.feedback} placeholder={t('描述你遇到的问题或建议')} value={feedback}
+            editable={!busy} onChangeText={setFeedback} multiline maxLength={2000} />
+          <Text style={styles.count}>{feedback.length}/2000</Text>
+          <View style={[styles.images, styles.border]}>
+            {attachments.map((item, index) => <Pressable accessibilityRole="button" accessibilityLabel={t('移除图片')}
+              disabled={busy} key={item.uri + index}
+              onPress={() => setAttachments(items => items.filter((_, i) => i !== index))}>
+              <Image source={{ uri: item.uri }} style={styles.thumbnail} />
+              <View style={styles.remove}><X size={14} color="#fff" /></View>
+            </Pressable>)}
+            {attachments.length < 3 && <Pressable accessibilityRole="button" disabled={busy} accessibilityLabel={t('添加图片')}
+              style={styles.add} onPress={() => void addImages().catch(() => setStatus('无法选择图片，请重试。'))}>
+              <ImagePlus color="#80828a" size={25} /><Text style={d.muted}>{attachments.length}/3</Text>
+            </Pressable>}
+          </View>
+          <Text style={d.muted}>{t('支持 JPG、PNG、WebP，单张最大 5 MB。')}</Text>
+        </View>
+        <ServiceButton label={t('提交反馈')} disabled={busy || !feedback.trim()} onPress={() => void sendFeedback()} />
+      </>}
+      {section !== 'about' && !!status && <Text style={styles.muted} accessibilityLiveRegion="polite">{t(status)}</Text>}
+    </ScrollView>
+  </View>
 }
 
-function Menu({ label, action }: { label: string; action: () => void }) {
-  return <Pressable accessibilityRole="button" style={styles.row} onPress={action}><Text>{label}</Text><Text style={styles.muted}>›</Text></Pressable>
+function Menu({ label, value, action, border, expanded }: {
+  label: string; value?: string; action: () => void; border?: boolean; expanded?: boolean
+}) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={[styles.row, border && styles.border]} onPress={action}>
+    <Text style={[styles.label, styles.grow]}>{label}</Text>
+    {!!value && <Text style={styles.value}>{value}</Text>}
+    <ChevronRight size={18} color="#999" style={expanded ? styles.rotated : undefined} />
+  </Pressable>
+}
+
+function Toggle({ label, checked, onChange, border }: {
+  label: string; checked: boolean; onChange: (value: boolean) => void; border?: boolean
+}) {
+  return <Pressable accessibilityRole="switch" accessibilityState={{ checked }} style={[styles.row, border && styles.border]}
+    onPress={() => onChange(!checked)}>
+    <Text style={[styles.label, styles.grow]}>{label}</Text>
+    <View style={[styles.track, checked && styles.active]}>
+      <View style={styles.thumb} />
+    </View>
+  </Pressable>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { color: '#0e0f11', fontWeight: '700', fontSize: 24 },
-  muted: { color: '#6b7280', lineHeight: 21 },
-  card: { backgroundColor: '#fff', padding: 14, borderRadius: 12, gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 8 },
-  action: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 10 },
-  accent: { color: '#b74122', fontWeight: '600' },
-  input: { minHeight: 44, borderWidth: 1, borderColor: '#e1e4e9', borderRadius: 8, padding: 10 },
-  primary: { minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0e0f11', borderRadius: 8 },
-  white: { color: '#fff', fontWeight: '700' },
-  thumbnail: { width: 56, height: 56, borderRadius: 6 },
+  container: { flex: 1, backgroundColor: '#f8f8f8' },
+  header: { height: 56, backgroundColor: '#fff', paddingHorizontal: 56, justifyContent: 'center', alignItems: 'center' },
+  back: { position: 'absolute', left: 5, width: 44, height: 46, alignItems: 'center', justifyContent: 'center' },
+  page: { padding: 15, paddingBottom: 32, gap: 15 },
+  title: { color: '#030305', fontWeight: '500', fontSize: 18 },
+  muted: { color: '#707174', lineHeight: 21 },
+  card: { backgroundColor: '#fff', paddingHorizontal: 14, borderRadius: 13 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 60 },
+  label: { fontSize: 14, fontWeight: '500', color: '#08090a' },
+  grow: { flex: 1, marginRight: 10 },
+  value: { fontSize: 13, color: '#999', maxWidth: '48%' },
+  border: { borderTopWidth: 1, borderColor: '#e8eaed' },
+  rotated: { transform: [{ rotate: '90deg' }] },
+  track: { minWidth: 51, minHeight: 31, borderRadius: 16, backgroundColor: '#dbdce1', padding: 1.5, marginRight: 4 },
+  active: { alignItems: 'flex-end', backgroundColor: '#f52939' },
+  thumb: { width: 28, height: 28, backgroundColor: '#fff', borderRadius: 14, elevation: 1 },
+  account: { minHeight: 60, justifyContent: 'center', alignItems: 'center', backgroundColor: '#fff', borderRadius: 13 },
+  accountLabel: { color: '#f52939', fontSize: 20 },
+  link: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  linkLabel: { color: '#999', textDecorationLine: 'underline', fontSize: 14 },
+  form: { paddingVertical: 14, gap: 12 },
+  current: { color: '#fb2637' },
+  brand: { paddingVertical: 18, alignItems: 'center' },
+  clock: { minWidth: 94, textAlign: 'center', fontWeight: '600', fontVariant: ['tabular-nums'] },
+  feedback: { minHeight: 158, textAlignVertical: 'top', padding: 0, fontSize: 15, color: '#141719' },
+  count: { color: '#888b91', alignSelf: 'flex-end', fontSize: 12 },
+  images: { flexDirection: 'row', gap: 12, flexWrap: 'wrap', paddingTop: 16 },
+  thumbnail: { width: 80, height: 80, borderRadius: 10 },
+  remove: { position: 'absolute', top: 3, right: 3, backgroundColor: '#0009', borderRadius: 11, width: 22, height: 22,
+    alignItems: 'center', justifyContent: 'center' },
+  add: { backgroundColor: '#f4f5f6', alignItems: 'center', justifyContent: 'center', width: 80, height: 80, borderRadius: 10, gap: 5 },
 })

@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native'
-import type { SessionMetric } from './SessionMetricCards'
+import type { SessionMetric } from './sessionMetric'
+export type { SessionMetric } from './sessionMetric'
 
 export default function SessionMetricCards({ metrics }: { metrics: SessionMetric[] }) {
   return <View style={styles.metrics}>

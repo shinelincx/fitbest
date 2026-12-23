@@ -8,19 +8,21 @@ import { subscribeOverview } from '../platform/trainingOverviewEvents'
 
 type Snapshot = {
   owner: string | null
+  retry: number
   sessions: MachineSession[]
   strength: StrengthSession[]
   activity: ActivityEntry[]
   failed: boolean
 }
 
-export function useTrainingOverview(owner: string | null, sessionExpired = false) {
+export function useTrainingOverview(owner: string | null, sessionExpired = false, enabled = true) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [time, setTime] = useState(() => new Date())
   const [online, setOnline] = useState(() => globalThis.navigator?.onLine !== false)
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
+    if (!enabled) return
     let generation = 0
     let active = true
     let controller: AbortController | undefined
@@ -39,6 +41,7 @@ export function useTrainingOverview(owner: string | null, sessionExpired = false
       if (!active || request !== generation) return
       setSnapshot({
         owner,
+        retry,
         sessions: cardio.status === 'fulfilled' ? cardio.value : [],
         strength: weights.status === 'fulfilled' ? weights.value : [],
         activity: race.status === 'fulfilled' ? race.value.items : [],
@@ -61,7 +64,7 @@ export function useTrainingOverview(owner: string | null, sessionExpired = false
       unsubscribeOverview()
       clearInterval(timer)
     }
-  }, [owner, retry, sessionExpired])
+  }, [owner, retry, sessionExpired, enabled])
 
   const current = snapshot?.owner === owner ? snapshot : undefined
   const sessions = current?.sessions ?? []
@@ -70,6 +73,7 @@ export function useTrainingOverview(owner: string | null, sessionExpired = false
     sessions, strength, time,
     ...summarizeTraining(sessions, strength, current?.activity ?? [], time),
     loading: current === undefined,
+    refreshing: current !== undefined && current.retry !== retry,
     failed: current?.failed ?? false,
     online,
     retry: () => setRetry((value) => value + 1),

@@ -1,105 +1,205 @@
-import { useState } from 'react'
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
-import { changePassword, deleteAccount, getSessionUser, isCloudAuthed, logoutAccount, sendSecurityCode, setPassword, type Verification } from '../src/utils/auth'
+import ShieldCheck from 'lucide-react-native/icons/shield-check'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceButton, ServiceRow, ServiceState } from './ServiceUI'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useTranslation } from 'react-i18next'
+import {
+  deleteAccount, getSessionUser, isCloudAuthed, logoutAccount, maskEmail, maskPhone,
+  sendSecurityCode, type Account, type Verification,
+} from '../src/utils/auth'
+import { checkAccount, saveAccountPassword } from './accountAccess'
+import { useCodeCooldown } from './useCodeCooldown'
 
-export default function Security({ onClose, onLogin, onLogout }: { onClose: () => void; onLogin: () => void; onLogout: () => void }) {
+type Props = {
+  onClose: () => void
+  onLogin: () => void
+  onLogout: () => void
+  onIdentities: () => void
+  onData: () => void
+  recovery?: boolean
+}
+type Page = 'menu' | 'password' | 'recover' | 'delete'
+
+export default function Security(props: Props) {
+  const { t } = useTranslation()
   const user = isCloudAuthed() ? getSessionUser() : null
-  const [view, setView] = useState<'menu' | 'password' | 'delete'>('menu')
+  if (!user) return <ServicePage title={t('账号与安全')} onBack={props.onClose}>
+    <ServiceState icon={<ShieldCheck color="#fb2637" size={36} />} title={t('账号与安全')} onLogin={props.onLogin} />
+  </ServicePage>
+  return <SecurityForm key={user.id} user={user} {...props} />
+}
+
+function SecurityForm({ user, recovery, onClose, onLogin, onLogout, onIdentities, onData }: Props & { user: Account }) {
+  const { t } = useTranslation()
+  const [view, setView] = useState<Page>(recovery ? 'recover' : 'menu')
   const [old, setOld] = useState('')
   const [next, setNext] = useState('')
   const [confirmation, setConfirmation] = useState('')
-  const [channel, setChannel] = useState<Verification['channel']>(user?.phone ? 'phone' : 'email')
+  const [channel, setChannel] = useState<Verification['channel']>(user.phone ? 'phone' : 'email')
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
+  const cooldown = useCodeCooldown(channel)
+  const recovering = view === 'recover' && !!user.passwordHash
+  const needsCode = recovering || (view === 'delete' && !user.passwordHash)
+  const phone = maskPhone(user.phone)
+  const email = maskEmail(user.email)
+  const contact = channel === 'phone' ? phone : email
+  const passwordTitle = !user.passwordHash ? '设置密码' : recovering ? '重设密码' : '修改密码'
 
-  async function perform(task: () => Promise<unknown>) {
-    if (busy) return
+  function open(page: Page) {
+    setView(page)
+    setOld('')
+    setNext('')
+    setConfirmation('')
+    setCode('')
+    setError('')
+    setNotice('')
+  }
+
+  const leaveScreen = view === 'menu' || (recovery && view === 'recover')
+  useEffect(() => {
+    const handler = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (inFlight.current) return true
+      if (leaveScreen) return false
+      open('menu')
+      return true
+    })
+    return () => handler.remove()
+  }, [leaveScreen])
+
+  async function perform(task: () => Promise<void>) {
+    if (inFlight.current) return
+    inFlight.current = true
     setBusy(true)
     setError('')
     setNotice('')
-    try { await task() }
-    catch (reason) { setError(reason instanceof Error ? reason.message : '操作失败，请重试。') }
-    finally { setBusy(false) }
+    try {
+      checkAccount(user.id)
+      await task()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作失败，请重试。')
+    } finally {
+      inFlight.current = false
+      setBusy(false)
+    }
+  }
+
+  async function send() {
+    if (!contact || cooldown.seconds) return
+    const sent = await sendSecurityCode(user.id, channel)
+    cooldown.start(sent.cooldown)
+    setCode('')
+    setNotice(t('已向 {{contact}} 发送身份验证码', { contact }))
+  }
+
+  async function save() {
+    const result = await saveAccountPassword(user, {
+      old, next, confirmation, verification: recovering ? { channel, code } : undefined,
+    })
+    if (result === 'reauth') {
+      Alert.alert(t('密码已重设，请重新登录'))
+      onLogin()
+    } else {
+      open('menu')
+      setNotice(t(user.passwordHash ? '密码已更新' : '密码已设置'))
+    }
   }
 
   function confirmDelete() {
-    if (!user) return
-    Alert.alert('确认注销账号？', '账号将停用并撤销登录凭证。确认后请重新登录其他账号。', [
-      { text: '取消', style: 'cancel' },
-      { text: '确认注销', style: 'destructive', onPress: () => void perform(async () => {
+    Alert.alert(t('确认注销账号？'), t('注销后不可恢复'), [
+      { text: t('取消'), style: 'cancel' },
+      { text: t('确认注销'), style: 'destructive', onPress: () => void perform(async () => {
         await deleteAccount(user.id, user.passwordHash ? old : undefined, user.passwordHash ? undefined : { channel, code })
         onLogout()
       }) },
     ])
   }
 
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-    <Pressable accessibilityRole="button" style={styles.action} disabled={busy} onPress={view === 'menu' ? onClose : () => setView('menu')}>
-      <Text>‹ 返回</Text>
-    </Pressable>
-    <Text accessibilityRole="header" style={styles.title}>{view === 'password' ? '修改密码' : view === 'delete' ? '注销账号' : '账号与安全'}</Text>
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-    {!!notice && <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text>}
-    {!user ? <Pressable accessibilityRole="button" style={styles.action} onPress={onLogin}><Text>先登录 FitBest</Text></Pressable>
-      : view === 'menu' ? <View style={styles.card}>
-        <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setOld(''); setNext(''); setConfirmation(''); setView('password') }}>
-          <Text>{user.passwordHash ? '修改密码' : '设置密码'}　›</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setOld(''); setCode(''); setView('delete') }}><Text>注销账号　›</Text></Pressable>
-        <Pressable accessibilityRole="button" style={styles.action} disabled={busy} onPress={() => Alert.alert('退出登录？', undefined, [
-          { text: '取消', style: 'cancel' },
-          { text: '退出登录', onPress: () => void perform(async () => { await logoutAccount(); onLogout() }) },
-        ])}><Text style={styles.error}>退出登录</Text></Pressable>
-      </View> : view === 'password' ? <View style={styles.card}>
-        {!!user.passwordHash && <Field label="当前密码" value={old} change={setOld} />}
-        <Field label="新密码" value={next} change={setNext} />
-        <Field label="确认新密码" value={confirmation} change={setConfirmation} />
-        <Pressable accessibilityRole="button" style={styles.primary} disabled={busy || !next || next !== confirmation || Boolean(user.passwordHash && !old)}
-          onPress={() => void perform(async () => {
-            if (user.passwordHash) await changePassword(user.id, old, next)
-            else await setPassword(user.id, next)
-            setNotice('密码已保存')
-            setView('menu')
-          })}><Text style={styles.white}>保存密码</Text></Pressable>
-      </View> : <View style={styles.card}>
-        <Text style={styles.muted}>注销会停用账号。本机已保存数据和外部备份可能继续保留。</Text>
-        {user.passwordHash ? <Field label="当前密码" value={old} change={setOld} /> : <>
-          <View style={styles.row}>
-            {!!user.phone && <Pressable accessibilityRole="radio" accessibilityState={{ checked: channel === 'phone' }}
-              style={styles.action} onPress={() => { setChannel('phone'); setCode('') }}><Text>手机号</Text></Pressable>}
-            {!!user.email && <Pressable accessibilityRole="radio" accessibilityState={{ checked: channel === 'email' }}
-              style={styles.action} onPress={() => { setChannel('email'); setCode('') }}><Text>邮箱</Text></Pressable>}
-          </View>
-          <Pressable accessibilityRole="button" disabled={busy || !(channel === 'phone' ? user.phone : user.email)}
-            onPress={() => void perform(async () => { await sendSecurityCode(user.id, channel); setNotice('验证码已发送') })}
-            style={styles.action}><Text>发送验证验证码</Text></Pressable>
-          <TextInput accessibilityLabel="验证码" keyboardType="number-pad" value={code} onChangeText={setCode}
-            maxLength={6} style={styles.input} placeholder="6 位验证码" />
-        </>}
-        <Pressable accessibilityRole="button" style={styles.action} disabled={busy || (user.passwordHash ? !old : !/^\d{6}$/.test(code))}
-          onPress={confirmDelete}><Text style={styles.error}>注销账号</Text></Pressable>
-      </View>}
-  </ScrollView>
-}
+  function passwordField(label: string, value: string, change: (value: string) => void, current = false) {
+    return <View style={styles.field}><Text style={styles.label}>{t(label)}</Text>
+      <TextInput accessibilityLabel={t(label)} value={value} editable={!busy} onChangeText={change}
+        autoComplete={current ? 'current-password' : 'new-password'} maxLength={32} secureTextEntry style={d.input} />
+    </View>
+  }
 
-function Field({ label, value, change }: { label: string; value: string; change: (value: string) => void }) {
-  return <View style={styles.field}><Text>{label}</Text>
-    <TextInput accessibilityLabel={label} value={value} onChangeText={change} secureTextEntry style={styles.input} />
-  </View>
+  return <ServicePage key={view} title={t(view === 'menu' ? '账号与安全' : view === 'delete' ? '注销账号' : passwordTitle)}
+    disabled={busy} onBack={leaveScreen ? onClose : () => open('menu')}>
+    {view === 'menu' ? <>
+      <View style={styles.group}>
+        <View style={styles.identity}>
+          <ShieldCheck size={23} color="#20bf84" />
+          <Text style={d.section}>{user.nickname}</Text>
+        </View>
+        {!!phone && <ServiceRow border label={t('手机号')} value={phone} />}
+        {!!email && <ServiceRow border label={t('邮箱')} value={email} />}
+      </View>
+      <View style={styles.group}>
+        <ServiceRow label={t('登录方式')} disabled={busy} onPress={onIdentities} />
+        <ServiceRow border label={t(passwordTitle)} disabled={busy} onPress={() => open('password')} />
+        <ServiceRow border label={t('注销账号')} disabled={busy} onPress={() => open('delete')} />
+      </View>
+      <ServiceButton label={t('退出登录')} kind="destructive" disabled={busy}
+        onPress={() => Alert.alert(t('退出登录？'), undefined, [
+          { text: t('取消'), style: 'cancel' },
+          { text: t('退出登录'), style: 'destructive', onPress: () => void perform(async () => { await logoutAccount(); onLogout() }) },
+        ])} />
+    </> : <View style={d.card}>
+      {view === 'delete' ? <>
+        <Text style={d.error}>{t('注销后账号停止使用，云端训练记录将无法访问。本机数据和已分享的记录可能仍会保留。')}</Text>
+        <ServiceRow border label={t('数据管理')} value={t('导出备份')} disabled={busy} onPress={onData} />
+        {!!user.passwordHash && passwordField('当前密码', old, setOld, true)}
+      </> : <>
+        {recovering && <Text style={d.muted}>{t('请重新获取身份验证码。重设密码后需要重新登录。')}</Text>}
+        {view === 'recover' && !user.passwordHash && <Text style={d.muted}>{t('该账号尚未设置密码')}</Text>}
+        {!!user.passwordHash && !recovering && passwordField('原密码', old, setOld, true)}
+        {passwordField('新密码', next, setNext)}
+        {passwordField('确认新密码', confirmation, setConfirmation)}
+      </>}
+      {needsCode && <>
+        <Text style={d.section}>{t('验证已有登录方式')}</Text>
+        {!phone && !email && <Text style={d.error}>{t('该账号没有可验证的联系方式')}</Text>}
+        {(['phone', 'email'] as const).filter(item => user[item]).map(item =>
+          <Pressable key={item} accessibilityRole="radio" accessibilityState={{ checked: channel === item }}
+            disabled={busy} style={[styles.action, channel === item && styles.selected]}
+            onPress={() => { if (item !== channel) { setChannel(item); setCode(''); setNotice(''); setError('') } }}>
+            <Text>{channel === item ? '●' : '○'} {item === 'phone' ? phone : email}</Text>
+          </Pressable>)}
+        <View style={styles.row}>
+          <TextInput accessibilityLabel={t('身份验证码')} keyboardType="number-pad" value={code}
+            onChangeText={value => setCode(value.replace(/\D/g, ''))} autoComplete="one-time-code"
+            editable={!busy} maxLength={6} style={[d.input, styles.code]} placeholder={t('6 位验证码')} />
+          <Pressable accessibilityRole="button" disabled={busy || !contact || cooldown.seconds > 0}
+            onPress={() => void perform(send)} style={styles.send}>
+            <Text style={styles.link}>{cooldown.seconds ? t('{{count}} 秒后重发', { count: cooldown.seconds }) : t('发送身份验证码')}</Text>
+          </Pressable>
+        </View>
+      </>}
+    </View>}
+    {!!notice && <Text accessibilityLiveRegion="polite" style={d.muted}>{notice}</Text>}
+    {!!error && <Text accessibilityLiveRegion="polite" style={d.error}>{t(error)}</Text>}
+    {view === 'delete' ? <ServiceButton label={t('注销账号')}
+      disabled={busy || (user.passwordHash ? !old : !contact || !/^\d{6}$/.test(code))} onPress={confirmDelete} />
+      : view !== 'menu' && <>
+        <ServiceButton disabled={busy} label={t(recovering ? '确认重设密码' : '保存密码')} onPress={() => void perform(save)} />
+        {!!user.passwordHash && <ServiceButton disabled={busy} kind="link" onPress={() => open(recovering ? 'password' : 'recover')}
+          label={t(recovering ? '返回修改密码' : '忘记原密码')} />}
+      </>}
+  </ServicePage>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { color: '#0e0f11', fontSize: 24, fontWeight: '700' },
-  card: { backgroundColor: '#fff', padding: 14, borderRadius: 12, gap: 10 },
-  field: { gap: 5 },
-  input: { minHeight: 44, padding: 10, borderWidth: 1, borderColor: '#e1e4e9', borderRadius: 8 },
-  action: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 10 },
-  primary: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#0e0f11' },
-  white: { color: '#fff', fontWeight: '700' },
-  muted: { color: '#6b7280' },
-  error: { color: '#b42318' },
-  row: { flexDirection: 'row', gap: 8 },
+  group: { borderRadius: 14, paddingHorizontal: 15, backgroundColor: '#fff' },
+  identity: { flexDirection: 'row', alignItems: 'center', minHeight: 66, gap: 12 },
+  field: { gap: 7 },
+  label: { fontSize: 14, fontWeight: '500', color: '#18191c' },
+  action: { minHeight: 46, borderRadius: 10, justifyContent: 'center', paddingHorizontal: 13, backgroundColor: '#f5f6f7' },
+  selected: { backgroundColor: '#ffedf0' },
+  row: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  send: { minHeight: 44, justifyContent: 'center', maxWidth: '50%' },
+  link: { fontSize: 14, color: '#ed2236', fontWeight: '600' },
+  code: { flex: 1 },
 })

@@ -1,5 +1,13 @@
+import CreditCard from 'lucide-react-native/icons/credit-card'
+import ShieldCheck from 'lucide-react-native/icons/shield-check'
+import ScanFace from 'lucide-react-native/icons/scan-face'
+import ClipboardList from 'lucide-react-native/icons/clipboard-list'
+import Check from 'lucide-react-native/icons/check'
+import { useTranslation } from 'react-i18next'
+import { detailStyles as d } from './DetailUI'
+import { ServicePage, ServiceRow, ServiceState, ServiceButton } from './ServiceUI'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import { getAccessUserId, request } from '../src/api/client'
 import { doorStatusLabels, faceQualityLabels, type DoorAccessSnapshot } from '../src/api/doorAccess'
 import { isCloudAuthed } from '../src/utils/auth'
@@ -17,6 +25,7 @@ function photoForm(uri: string, withConsent = false) {
 }
 
 export default function DoorAccess({ onClose, onLogin }: { onClose: () => void; onLogin: () => void }) {
+  const { t } = useTranslation()
   const userId = isCloudAuthed() ? getAccessUserId() : null
   const [section, setSection] = useState<Section>()
   const [snapshot, setSnapshot] = useState<DoorAccessSnapshot>()
@@ -118,73 +127,89 @@ export default function DoorAccess({ onClose, onLogin }: { onClose: () => void; 
   if (showCamera) return <NativeCamera mode="photo" onClose={() => setShowCamera(false)} onPhoto={photo => checkPhoto(photo.uri)} />
 
   const hasRecords = Boolean(snapshot?.requests.length || snapshot?.grants.length)
-  return <ScrollView contentContainerStyle={styles.page} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}>
-    <Pressable accessibilityRole="button" style={styles.button} onPress={section ? () => setSection(undefined) : onClose}
-      disabled={busy}><Text>‹ 返回</Text></Pressable>
-    <Text accessibilityRole="header" style={styles.title}>{section ? sections[section] : '门禁信息'}</Text>
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-    {!userId ? <Pressable accessibilityRole="button" style={styles.button} onPress={onLogin}><Text>先登录 FitBest</Text></Pressable>
-      : !section ? <View style={styles.card}>
-        {(Object.keys(sections) as Section[]).map(key => <Pressable accessibilityRole="button" key={key} style={styles.row}
-          onPress={() => setSection(key)}><Text style={styles.name}>{sections[key]}</Text><Text>›</Text></Pressable>)}
+  const icon = <ShieldCheck color="#fb2637" size={36} />
+  const icons = { card: <CreditCard size={21} color="#3b9aff" />, face: <ScanFace size={22} color="#10bca6" />,
+    status: <ClipboardList size={21} color="#ffac24" /> }
+  return <ServicePage key={section} title={t(section ? sections[section] : '门禁信息')} refreshing={loading} onRefresh={() => void load()}
+    disabled={busy} nested={!!section} onBack={section ? () => setSection(undefined) : onClose}>
+    {!!error && <Text accessibilityLiveRegion="polite" style={d.error}>{t(error)}</Text>}
+    {!userId ? <ServiceState title={t('门禁信息')} icon={icon} onLogin={onLogin} />
+      : !section ? <View style={styles.group}>
+        {(Object.keys(sections) as Section[]).map((key, index) =>
+          <ServiceRow border={index > 0} key={key} icon={icons[key]} label={t(sections[key])} onPress={() => setSection(key)} />)}
       </View>
-      : snapshot && section !== 'status' && !snapshot.phoneReady ? <Text style={styles.muted}>开通门禁前请先绑定已验证的 11 位手机号。</Text>
-      : snapshot && section === 'card' ? <View style={styles.card}>
-        {snapshot.cardHints?.length ? snapshot.cardHints.map(card => <Text style={styles.cardNumber} key={card}>{card}</Text>)
-          : <Text style={styles.muted}>请联系门店工作人员录入并关联门禁卡。</Text>}
-      </View>
-      : snapshot && section === 'face' ? <View style={styles.card}>
+      : snapshot && section !== 'status' && !snapshot.phoneReady
+        ? <ServiceState title={t(sections[section])} icon={icon} description={t('开通门禁前请先绑定已验证的 11 位手机号。')} />
+      : snapshot && section === 'card' ? <>
+        {snapshot.cardHints?.length ? snapshot.cardHints.map(card => <View style={styles.accessCard} key={card}>
+          <View style={styles.row}>
+            <Text style={styles.brand}>FITBEST</Text><CreditCard size={24} color="#fff" />
+          </View>
+          <Text style={styles.cardNumber}>{card}</Text>
+          <Text style={styles.white}>{t('门禁卡')}</Text>
+        </View>) : <ServiceState title={t('门禁卡')} icon={<CreditCard size={36} color="#fb2637" />}
+          description={t('请联系门店工作人员录入并关联门禁卡。')} />}
+      </>
+      : snapshot && section === 'face' ? <>
         <View style={styles.photo}>
-          {candidate || savedPhoto ? <Image accessibilityLabel={candidate ? '待保存的人脸照片' : '当前人脸认证照片'}
+          {candidate || savedPhoto ? <Image accessibilityLabel={t(candidate ? '待保存的人脸照片' : '当前人脸认证照片')}
             source={{ uri: candidate ?? savedPhoto }} style={styles.image} resizeMode="contain" />
-            : <Text style={styles.muted}>{busy ? '正在检查照片…' : '请正视相机，保持头部端正'}</Text>}
+            : <><ScanFace size={78} strokeWidth={1.2} color="#aaaeb6" />
+              <Text style={d.muted}>{t(busy ? '正在检查照片…' : '请正视相机，保持头部端正')}</Text></>}
         </View>
-        {candidate && <Text style={styles.muted}>照片质量检查通过{snapshot.faceId ? '，保存后将替换旧照片。' : '。'}</Text>}
-        <Text style={styles.name}>人脸照片使用说明</Text>
-        <Text style={styles.muted}>照片用于门禁通行，并会传输至海康互联以同步到门禁设备。保存后，原图将保存在私有存储中，直到你删除或替换。你也可以选择使用门禁卡。</Text>
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: consent }} disabled={busy}
-          style={styles.row} onPress={() => setConsent(value => !value)}>
-          <Text>{consent ? '☑' : '☐'} 我已阅读并同意上述人脸照片使用说明</Text>
-        </Pressable>
-        {candidate && <Pressable accessibilityRole="button" disabled={busy || !consent} style={styles.primary}
-          onPress={() => savePhoto(candidate)}><Text style={styles.white}>{snapshot.faceId ? '替换并删除旧照片' : '保存人脸照片'}</Text></Pressable>}
-        <Pressable accessibilityRole="button" disabled={busy || !consent} style={styles.button}
-          onPress={() => setShowCamera(true)}><Text>{snapshot.faceId || candidate ? '重新拍摄照片' : '打开相机'}</Text></Pressable>
-        {snapshot.requests.some(item => item.kind === 'face' && item.state === 'approved') && <Pressable accessibilityRole="button"
-          disabled={busy} style={styles.delete} onPress={confirmDelete}><Text style={styles.error}>删除人脸</Text></Pressable>}
-      </View>
-      : snapshot && section === 'status' ? <View style={styles.card}>
-        {!hasRecords && <Text style={styles.muted}>暂无记录</Text>}
-        {snapshot.requests.map(item => <View key={item.id} style={styles.row}>
-          <Text style={styles.name}>{item.kind === 'face' ? '人脸' : '门禁卡'} · {item.id === snapshot.faceId ? '已保存' : doorStatusLabels[item.state] ?? item.state}</Text>
-          {item.state === 'pending' && <Pressable accessibilityRole="button" style={styles.button} disabled={busy}
+        {candidate && <Text style={d.muted}>{t(snapshot.faceId ? '照片质量检查通过，保存后将替换旧照片。' : '照片质量检查通过。')}</Text>}
+        <View style={d.card}>
+          <Text style={d.section}>{t('人脸照片使用说明')}</Text>
+          <Text style={d.muted}>{t('照片用于门禁通行，并会传输至海康互联以同步到门禁设备。保存后，原图将保存在私有存储中，直到你删除或替换。你也可以选择使用门禁卡。')}</Text>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: consent }} disabled={busy}
+            style={styles.checkRow} onPress={() => setConsent(value => !value)}>
+            <View style={[styles.check, consent && styles.accepted]}>{consent && <Check size={14} color="#fff" />}</View>
+            <Text style={styles.agreement}>{t('我已阅读并同意上述人脸照片使用说明')}</Text>
+          </Pressable>
+        </View>
+        {candidate && <ServiceButton disabled={busy || !consent} label={t(snapshot.faceId ? '替换并删除旧照片' : '保存人脸照片')}
+          onPress={() => savePhoto(candidate)} />}
+        <ServiceButton disabled={busy || !consent} kind={candidate ? 'secondary' : 'primary'}
+          label={t(snapshot.faceId || candidate ? '重新拍摄照片' : '打开相机')} onPress={() => setShowCamera(true)} />
+        {snapshot.requests.some(item => item.kind === 'face' && item.state === 'approved') &&
+          <ServiceButton label={t('删除人脸')} kind="destructive" disabled={busy} onPress={confirmDelete} />}
+      </>
+      : snapshot && section === 'status' ? <>
+        {!hasRecords && <ServiceState title={t('暂无记录')} icon={icon} />}
+        {snapshot.requests.map(item => <View key={item.id} style={[d.card, styles.row]}>
+          <View style={styles.info}>
+            <Text style={d.section}>{t(item.kind === 'face' ? '人脸' : '门禁卡')}</Text>
+            <Text style={d.muted}>{t(item.id === snapshot.faceId ? '已保存' : doorStatusLabels[item.state] ?? item.state)}</Text>
+          </View>
+          {item.state === 'pending' && <ServiceButton label={t('撤回')} kind="link" disabled={busy}
             onPress={() => void action(async (id, signal) => {
               await request('/me/door-access/requests/' + encodeURIComponent(item.id), { userId: id, method: 'DELETE', signal })
               await load(signal)
-            })}><Text>撤回</Text></Pressable>}
+            })} />}
         </View>)}
-        {snapshot.grants.map(item => <View key={item.id} style={styles.grant}>
-          <Text style={styles.name}>{item.gym_name} · {doorStatusLabels[item.state] ?? item.state}</Text>
-          {item.expires_at && <Text style={styles.muted}>截止 {new Date(item.expires_at).toLocaleString()}</Text>}
+        {snapshot.grants.map(item => <View key={item.id} style={d.card}>
+          <View style={styles.row}>
+            <Text style={[d.section, styles.info]}>{item.gym_name}</Text>
+            <Text style={d.muted}>{t(doorStatusLabels[item.state] ?? item.state)}</Text>
+          </View>
+          {item.expires_at && <Text style={d.muted}>{t('截止')} {new Date(item.expires_at).toLocaleString()}</Text>}
         </View>)}
-      </View> : null}
-  </ScrollView>
+      </> : null}
+  </ServicePage>
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 32, gap: 12 },
-  title: { fontSize: 25, fontWeight: '700', color: '#0e0f11' },
-  card: { backgroundColor: '#fff', padding: 14, borderRadius: 12, gap: 12 },
-  name: { color: '#0e0f11', fontSize: 16, fontWeight: '600' },
-  cardNumber: { textAlign: 'right', color: '#0e0f11', fontSize: 17 },
-  muted: { color: '#6b7280', lineHeight: 21 },
-  error: { color: '#b42318' },
-  row: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  grant: { gap: 4, paddingVertical: 8 },
-  button: { minHeight: 44, alignSelf: 'flex-start', paddingHorizontal: 14, justifyContent: 'center', borderRadius: 8, backgroundColor: '#eef0f3' },
-  primary: { minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 8, backgroundColor: '#0e0f11' },
-  white: { color: '#fff', fontWeight: '700' },
-  delete: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-  photo: { width: '72%', maxWidth: 300, aspectRatio: 0.75, alignSelf: 'center', borderRadius: 12, backgroundColor: '#eef0f3', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  image: { width: '100%', height: '100%' },
+  group: { borderRadius: 14, paddingHorizontal: 15, backgroundColor: '#fff' },
+  accessCard: { borderRadius: 16, backgroundColor: '#1c2c37', padding: 22, gap: 14 },
+  brand: { fontSize: 18, fontStyle: 'italic', fontWeight: '900', color: '#fff', letterSpacing: 1.1 },
+  cardNumber: { fontSize: 24, fontWeight: '700', color: '#fff', marginTop: 14, letterSpacing: 2 },
+  white: { color: '#e0e2e6', fontSize: 13 },
+  photo: { height: 240, justifyContent: 'center', alignItems: 'center', gap: 16, borderRadius: 16, backgroundColor: '#fff', overflow: 'hidden' },
+  image: { height: '100%', width: '100%' },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  info: { flex: 1, gap: 5 },
+  checkRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9, borderTopWidth: 1, borderTopColor: '#ededef', paddingTop: 8 },
+  check: { borderRadius: 10, width: 20, height: 20, borderWidth: 1, borderColor: '#bdbec0', alignItems: 'center', justifyContent: 'center' },
+  accepted: { borderColor: '#fb2637', backgroundColor: '#fb2637' },
+  agreement: { color: '#16171b', fontSize: 13, flex: 1 },
 })

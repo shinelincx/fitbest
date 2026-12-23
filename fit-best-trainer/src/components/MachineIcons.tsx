@@ -2,9 +2,9 @@ import { Svg, Circle, Ellipse, Line, Path, Rect } from './MachineSvg'
 // 自定义智能器械图标 —— 线条风格与 lucide-react 保持一致
 // 接受 size / className / strokeWidth，可直接替换 lucide 图标
 
-import type { SVGProps } from 'react'
+import type { ComponentProps } from 'react'
 
-type IconProps = SVGProps<SVGSVGElement> & { size?: number | string }
+type IconProps = ComponentProps<typeof Svg> & { size?: number | string }
 
 function baseProps({ size = 24, strokeWidth = 1.5, ...rest }: IconProps) {
   return {
