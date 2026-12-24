@@ -1,5 +1,14 @@
 ## Agent skills
 
+### FitBest Android ADB development
+
+本项目各会话在真机联调 FitBest 原生 Android 时，默认使用用户指定的无线 ADB 手机 `192.168.0.23:5555`（型号 `23078RKD5C`）、`fit-best-trainer/native-app` 的同签名 Debug 开发包和 Metro Fast Refresh。除非用户指定独立包或发布验收，保留开发包和登录数据。此约定只适用于本项目。
+
+- 用 `adb devices -l` 核对地址、型号和在线状态，断线时用 `adb connect 192.168.0.23:5555` 重连。设备命令显式使用 `adb -s 192.168.0.23:5555`。目标离线或型号不匹配时先报告，不回退到旧 USB 手机或其他设备。
+- 先检查已装包和 `http://127.0.0.1:8081/status` 的项目根目录，复用本工作区的 Metro，不中断其他会话。服务缺失才从 `fit-best-trainer` 执行 `npm run preview:native -- --localhost --port 8081`。ADB 重连后用 `adb -s 192.168.0.23:5555 reverse tcp:8081 tcp:8081` 恢复转发，核对真机加载的是本工作区代码。
+- JS、TS、TSX、样式及普通界面改动优先热刷新，必要时重新加载 JS。开发包缺失或原生依赖、权限、原生配置等变化时再构建同签名 Debug 包并覆盖安装。不要卸载或清数据来解决签名问题。真机训练中避免触发可能中断器械连接的重载或重装。
+- 详见 [ADB 开发包与热刷新](docs/fitbestwiki/wiki/主题/客户端与站点.md#adb-开发包与热刷新)。
+
 ### Issue tracker
 
 Issues and specs live in GitHub Issues for `shinelincx/fitbest`. Read `docs/agents/issue-tracker.md` when working with tickets.
