@@ -2,6 +2,13 @@
   "expo": {
     "name": "FitBest",
     "scheme": "fitbest",
+    "extra": {
+      "wechat": {
+        "enabled": false,
+        "appId": "wx4ac364bafa3330a5",
+        "universalLink": "https://fitbest.thinkfiter.com/ulink/"
+      }
+    },
     "icon": "../native-assets/icon-only.png",
     "slug": "fitbest-native",
     "version": "1.0.6",
@@ -11,6 +18,7 @@
     ],
     "plugins": [
       "./withLaunchBackground.cjs",
+      ["expo-wechat", { "enablePay": false }],
       "expo-secure-store",
       ["expo-audio", { "microphonePermission": false, "recordAudioAndroid": false, "enableBackgroundPlayback": false }],
       ["expo-camera", { "cameraPermission": "允许 FitBest 扫码并拍摄门禁申请照片。", "recordAudioAndroid": false, "microphonePermission": false }],
@@ -33,6 +41,8 @@
       "versionCode": 1006
     },
     "ios": {
+      "scheme": "wx4ac364bafa3330a5",
+      "associatedDomains": ["applinks:fitbest.thinkfiter.com"],
       "bundleIdentifier": "com.ifitbest.app",
       "buildNumber": "1006"
     }

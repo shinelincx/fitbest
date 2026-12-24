@@ -84,6 +84,13 @@ class PacketReader {
   }
 }
 
+function readTotalEnergy(reader: PacketReader) {
+  const total = reader.u16()
+  reader.skip(3) // Energy per Hour and Energy per Minute
+  // FTMS reserves 0xffff for unavailable Total Energy. Zero is a valid reading.
+  return total === 0xffff ? undefined : total
+}
+
 export function parseTreadmillData(input: BleBuffer): DeviceMetrics {
   const reader = new PacketReader(toView(input))
   const flags = reader.u16()
@@ -103,10 +110,7 @@ export function parseTreadmillData(input: BleBuffer): DeviceMetrics {
   if (flags & 0x10) reader.skip(4)
   if (flags & 0x20) reader.skip(1)
   if (flags & 0x40) reader.skip(1)
-  if (flags & 0x80) {
-    m.calories = reader.u16()
-    reader.skip(3)
-  }
+  if (flags & 0x80) m.calories = readTotalEnergy(reader)
   if (flags & 0x100) m.heartRate = reader.u8()
   if (flags & 0x200) reader.skip(1)
   if (flags & 0x400) m.elapsedTime = reader.u16()
@@ -144,10 +148,7 @@ export function parseRowerData(input: BleBuffer): DeviceMetrics {
   if (flags & 0x20) m.power = reader.i16()
   if (flags & 0x40) reader.skip(2)
   if (flags & 0x80) m.resistance = reader.i16()
-  if (flags & 0x100) {
-    m.calories = reader.u16()
-    reader.skip(3)
-  }
+  if (flags & 0x100) m.calories = readTotalEnergy(reader)
   if (flags & 0x200) m.heartRate = reader.u8()
   if (flags & 0x400) reader.skip(1)
   if (flags & 0x800) m.elapsedTime = reader.u16()
@@ -173,7 +174,7 @@ export function parseIndoorBikeData(input: BleBuffer): DeviceMetrics {
   if (flags & 0x20) m.resistance = readResistance(reader, flags >> 6, [2, 2, 5, 1, 1, 2, 2])
   if (flags & 0x40) m.power = reader.i16()
   if (flags & 0x80) reader.skip(2)
-  if (flags & 0x100) { m.calories = reader.u16(); reader.skip(3) }
+  if (flags & 0x100) m.calories = readTotalEnergy(reader)
   if (flags & 0x200) m.heartRate = reader.u8()
   if (flags & 0x400) reader.skip(1)
   if (flags & 0x800) m.elapsedTime = reader.u16()
@@ -211,7 +212,7 @@ export function parseCrossTrainerData(input: BleBuffer): DeviceMetrics {
   if (flags & 0x80) m.resistance = readResistance(reader, flags >> 8, [2, 2, 5, 1, 1, 2, 2])
   if (flags & 0x100) m.power = reader.i16()
   if (flags & 0x200) reader.skip(2)
-  if (flags & 0x400) { m.calories = reader.u16(); reader.skip(3) }
+  if (flags & 0x400) m.calories = readTotalEnergy(reader)
   if (flags & 0x800) m.heartRate = reader.u8()
   if (flags & 0x1000) reader.skip(1)
   if (flags & 0x2000) m.elapsedTime = reader.u16()
@@ -232,7 +233,7 @@ export function parseClimberData(input: BleBuffer, stepClimber = false): DeviceM
   if (flags & 0x08) m.elevationGain = reader.u16()
   if (!stepClimber && (flags & 0x10)) m.strideCount = reader.u16()
   const optional = flags >> (stepClimber ? 4 : 5)
-  if (optional & 1) { m.calories = reader.u16(); reader.skip(3) }
+  if (optional & 1) m.calories = readTotalEnergy(reader)
   if (optional & 2) m.heartRate = reader.u8()
   if (optional & 4) reader.skip(1)
   if (optional & 8) m.elapsedTime = reader.u16()

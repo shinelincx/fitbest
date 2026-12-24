@@ -4,27 +4,31 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import DateTimePicker from '@react-native-community/datetimepicker'
 import Svg, { Circle, G } from 'react-native-svg'
 import CalendarDays from 'lucide-react-native/icons/calendar-days'
+import ChevronLeft from 'lucide-react-native/icons/chevron-left'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import ClipboardList from 'lucide-react-native/icons/clipboard-list'
 import Flame from 'lucide-react-native/icons/flame'
 import Footprints from 'lucide-react-native/icons/footprints'
-import Timer from 'lucide-react-native/icons/timer'
 import Settings from 'lucide-react-native/icons/settings'
 import { useTranslation } from 'react-i18next'
-import { WeekBars } from '../src/components/TrainingOverviewCharts'
-import { useTrainingOverview } from '../src/hooks/useTrainingOverview'
-import { MACHINE_MAP } from '../src/mock/data'
-import { getSessionUser, isCloudAccount, isCloudAuthed } from '../src/utils/auth'
-import { formatDate, formatDistance, formatDuration, startOfWeek } from '../src/utils/stats'
-import { trainingWeekDetails, weeklyRings, type DailyField } from './healthMetrics'
-import { isRaceRecord, recordKey, type RecordItem } from './recordDetails'
-import { RaceRecordModal } from './Records'
+import Apple from 'lucide-react-native/icons/apple'
+import UtensilsCrossed from 'lucide-react-native/icons/utensils-crossed'
+import { useSportOverview } from './useSportOverview'
+import { sportName } from './showMachines'
+import { useSportMachines } from './useSportMachines'
+import { getSessionUser, isCloudAuthed } from '../src/utils/auth'
+import { startOfWeek } from '../src/utils/stats'
+import { activityValue, activityWeek, type ActivityField, type DailyGoalValues } from './dailyGoalPreview'
+import { readDailyGoals } from './dailyGoalSettings'
+import { recordDate, recordKey } from './recordDetails'
+import { RecordDetail } from './Records'
+import DailyGoals, { MetricIcon } from './DailyGoals'
 import { ShowHeader } from './ShowHeader'
 import { DetailHeader, detailStyles as ui } from './DetailUI'
-import EditProfile from './EditProfile'
+type Overview = ReturnType<typeof useSportOverview>
 
 type Props = {
-  navigate: (action: 'records' | 'goals' | 'reports' | 'profile' | 'account' | 'plan-history', record?: string) => void
+  navigate: (action: 'records' | 'profile') => void
 }
 
 const rings = [
@@ -54,19 +58,24 @@ function Heading({ icon, label }: { icon: ReactNode; label: string }) {
 }
 
 const dailyLabels = {
-  calories: { name: '热量', unit: '千卡', Icon: Flame },
-  distanceM: { name: '距离', unit: '公里', Icon: Footprints },
-  durationSec: { name: '时间', unit: '分钟', Icon: Timer },
+  calories: { name: '热量', unit: '千卡' },
+  steps: { name: '步数', unit: '步' },
+  durationSec: { name: '时间', unit: '分钟' },
 }
 
-function dailyValue(key: DailyField, value: number) {
-  if (key === 'distanceM') return Number((value / 1000).toFixed(3))
+function dailyValue(key: ActivityField, value?: number) {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return '—'
   if (key === 'durationSec') return Number((value / 60).toFixed(2))
   return Number(value.toFixed(1))
 }
 
 const pad = (value: number) => String(value).padStart(2, '0')
-const dayTitle = (date: Date) => [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('.')
+function dayOffset(date: Date, days: number) {
+  const target = new Date(date)
+  target.setDate(target.getDate() + days)
+  target.setHours(0, 0, 0, 0)
+  return target
+}
 
 function HourBars({ hours, color, large = false }: { hours: number[]; color: string; large?: boolean }) {
   const peak = Math.max(...hours, 1)
@@ -83,51 +92,102 @@ function HourBars({ hours, color, large = false }: { hours: number[]; color: str
   </View>
 }
 
-function useHealthRecord(records: RecordItem[], navigate: Props['navigate']) {
-  const [key, setKey] = useState<string>()
-  const selected = key ? records.find(item => recordKey(item) === key) : undefined
-  function open(item: RecordItem) {
-    if (isRaceRecord(item)) setKey(recordKey(item))
-    else navigate('records', recordKey(item))
-  }
-  return { open, modal: isRaceRecord(selected) && <RaceRecordModal session={selected} onClose={() => setKey(undefined)} /> }
+type ActivityDay = ReturnType<typeof activityWeek>[number]
+
+function MetricChart({ metric }: { metric: ActivityDay['metrics'][number] }) {
+  const { t } = useTranslation()
+  const color = rings[metric.key === 'calories' ? 0 : metric.key === 'steps' ? 1 : 2].color
+  if (metric.value === undefined && metric.key === 'steps') return <View style={daily.empty}>
+    <Footprints size={42} color={color} />
+    <Text style={ui.muted}>{t('当天没有记录到器械步数。')}</Text>
+  </View>
+  return <>
+    <HourBars large hours={metric.hours} color={color} />
+    <Text style={ui.muted}>{t('按训练开始时间统计')}</Text>
+    {metric.missing && <Text style={ui.muted}>{t(metric.value === undefined
+      ? '当天没有记录到热量数据。' : '部分训练缺少该项数据，仅统计已记录的数值。')}</Text>}
+  </>
 }
 
-// 赛事摘要和力量记录没有消耗读数，汇总时补的 0 不代表实际测量值。
-const missingEnergy = (items: RecordItem[]) => items.length > 0 && items.every(item => item.app !== 'cardio' && !item.calories)
+function DietDetail({ overview, today, onBack, onCalories }: {
+  overview: Overview; today: ActivityDay; onBack: () => void; onCalories: () => void
+}) {
+  const { t } = useTranslation()
+  const energy = today.metrics[0]
+  return <>
+    <DetailHeader surface="page" title={t('饮食')} onBack={onBack} />
+    <ScrollView contentContainerStyle={daily.page}>
+      <Text style={ui.muted}>{recordDate(today.date)}</Text>
+      <View style={ui.card}>
+        <View style={ui.row}>
+          <Apple size={18} color="#20c749" />
+          <Text style={ui.section}>{t('今日摄入')}</Text>
+        </View>
+        <Text style={daily.value}>— <Text style={daily.unit}>{t('千卡')}</Text></Text>
+        <View style={ui.row}>
+          <Text style={[ui.muted, daily.flex]}>{t('还可摄入')}</Text>
+          <Text style={ui.muted}>— {t('千卡')}</Text>
+        </View>
+        <Text style={ui.muted}>{t('暂未记录饮食摄入，无法计算还可摄入的热量。')}</Text>
+      </View>
+      <Pressable accessibilityRole="button" onPress={onCalories} style={ui.card}>
+        <View style={ui.row}>
+          <Flame size={18} color="#ff6e1a" fill="#ff6e1a" />
+          <Text style={[ui.section, daily.flex]}>{t('今日消耗')}</Text>
+          <ChevronRight size={18} color="#949494" />
+        </View>
+        <Text style={daily.value}>{overview.loading ? '—' : dailyValue('calories', energy.value)} <Text style={daily.unit}>{t('千卡')}</Text></Text>
+        <MetricChart metric={energy} />
+      </Pressable>
+      {overview.failed && <Pressable disabled={overview.refreshing} onPress={overview.retry} accessibilityRole="button">
+        <Text style={ui.error}>{t('部分训练记录加载失败，已显示此设备可用的记录。')} {t('重试')}</Text>
+      </Pressable>}
+    </ScrollView>
+  </>
+}
 
-function DailyTraining({ overview, navigate, onClose }: Props & { overview: ReturnType<typeof useTrainingOverview>; onClose: () => void }) {
+type DailyPage = 'day' | 'calories' | 'diet'
+
+function DailyTraining({ overview, today, targets, onTargetsChange, onClose, initial }: {
+  overview: Overview; onClose: () => void; initial: DailyPage
+  today: ActivityDay; targets: DailyGoalValues; onTargetsChange: (values: DailyGoalValues) => void
+}) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState(overview.time)
+  const catalog = useSportMachines()
   const [picking, setPicking] = useState(false)
-  const [editing, setEditing] = useState(false)
-  const [detail, setDetail] = useState<number>()
-  const week = trainingWeekDetails(overview.counted, startOfWeek(selected))
+  const [detail, setDetail] = useState<ActivityField | undefined>(initial === 'calories' ? 'calories' : undefined)
+  const [goals, setGoals] = useState(false)
+  const [record, setRecord] = useState<string>()
+  const week = activityWeek(overview.counted, startOfWeek(selected), targets)
   const current = week[(selected.getDay() + 6) % 7]
-  const record = useHealthRecord(current.items, navigate)
-  const noEnergy = missingEnergy(current.items)
-  const metric = detail === undefined ? undefined : current.metrics[detail]
+  const previous = dayOffset(selected, -1)
+  const next = dayOffset(selected, 1)
+  const metric = current.metrics.find(item => item.key === detail)
+  const records = metric?.key === 'steps'
+    ? current.items.filter(item => activityValue(item, 'steps') !== undefined) : current.items
 
   function back() {
-    if (picking) setPicking(false)
-    else if (editing) setEditing(false)
-    else if (detail !== undefined) setDetail(undefined)
+    if (record) setRecord(undefined)
+    else if (goals) setGoals(false)
+    else if (picking) setPicking(false)
+    else if (detail !== undefined && initial !== 'calories') setDetail(undefined)
     else onClose()
   }
 
   return <Modal animationType="slide" onRequestClose={back}>
     <SafeAreaView style={ui.screen}>
-      {editing ? <EditProfile goals onClose={back} /> : <>
-        <DetailHeader title={metric ? t(dailyLabels[metric.key].name) : dayTitle(selected)} onBack={back}
+      {record ? <RecordDetail inline key={record} selected={record} overview={overview} onClose={back} />
+        : goals ? <DailyGoals onClose={back} onChange={onTargetsChange} />
+        : initial === 'diet' && !detail ? <DietDetail overview={overview} today={today} onBack={back}
+          onCalories={() => { setSelected(overview.time); setDetail('calories') }} />
+        : <>
+        <DetailHeader surface="page" title={metric ? t(dailyLabels[metric.key].name) : recordDate(selected)} onBack={back}
           right={!metric ? <>
             <Pressable style={daily.button} accessibilityRole="button" accessibilityLabel={t('选择日期')}
-              onPress={() => setPicking(value => !value)}><CalendarDays size={23} color="#111" strokeWidth={1.7} /></Pressable>
-            <Pressable style={daily.button} accessibilityRole="button" accessibilityLabel={t('本周目标')}
-              onPress={() => {
-                setPicking(false)
-                if (isCloudAccount() && !isCloudAuthed()) navigate('account')
-                else setEditing(true)
-              }}><Settings size={23} color="#111" strokeWidth={1.7} /></Pressable>
+              onPress={() => setPicking(value => !value)}><ClipboardList size={23} color="#111" strokeWidth={1.7} /></Pressable>
+            <Pressable style={daily.button} accessibilityRole="button" accessibilityLabel={t('每日目标')}
+              onPress={() => { setPicking(false); setGoals(true) }}><Settings size={23} color="#111" strokeWidth={1.7} /></Pressable>
           </> : undefined} />
         {picking && <>
           <DateTimePicker value={selected} maximumDate={overview.time} mode="date"
@@ -146,52 +206,63 @@ function DailyTraining({ overview, navigate, onClose }: Props & { overview: Retu
           </Pressable>}
           {metric ? <>
             <View style={ui.card}>
-              <Text style={ui.muted}>{dayTitle(selected)}</Text>
-              <Text style={daily.value}>{metric.key === 'calories' && noEnergy ? '—' : dailyValue(metric.key, metric.value)} <Text style={daily.unit}>{t(dailyLabels[metric.key].unit)}</Text></Text>
-              <HourBars large hours={metric.hours} color={rings[detail!].color} />
-              <Text style={ui.muted}>{t('按训练开始时间统计')}</Text>
+              <View style={daily.dateControls}>
+                <Pressable accessibilityRole="button" accessibilityLabel={recordDate(previous)} style={daily.button} onPress={() => setSelected(previous)}>
+                  <ChevronLeft size={20} color="#111" />
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={t('选择日期')} style={daily.datePicker} onPress={() => setPicking(value => !value)}>
+                  <Text style={ui.section}>{recordDate(selected)}</Text>
+                  <CalendarDays size={17} color="#929292" />
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={recordDate(next)} style={daily.button} disabled={next > overview.time}
+                  onPress={() => setSelected(next)}>
+                  <ChevronRight size={20} color={next > overview.time ? '#ddd' : '#111'} />
+                </Pressable>
+              </View>
+              <Text style={daily.value}>{overview.loading ? '—' : dailyValue(metric.key, metric.value)} <Text style={daily.unit}>{t(dailyLabels[metric.key].unit)}</Text></Text>
+              {!overview.loading && <MetricChart metric={metric} />}
             </View>
-            <Text style={ui.section}>{t('训练记录')}</Text>
-            {!current.items.length && <Text style={ui.muted}>{t('还没有这类训练记录')}</Text>}
-            {current.items.map(item => {
-              const date = new Date(item.date)
-              const name = item.app === 'cardio' ? t(MACHINE_MAP[item.machine]?.name ?? item.machine)
-                : item.app === 'strength' ? item.exerciseName : item.app.toUpperCase()
-              return <Pressable accessibilityRole="button" key={recordKey(item)} style={[ui.card, ui.row]}
-                onPress={() => record.open(item)}>
-                <View style={daily.flex}>
-                  <Text style={ui.section}>{name}</Text>
-                  <Text style={ui.muted}>{pad(date.getHours())}:{pad(date.getMinutes())}</Text>
-                </View>
-                <Text style={daily.unit}>{(item.app === 'strength' && metric.key !== 'durationSec') || (metric.key === 'calories' && missingEnergy([item]))
-                  ? '—' : dailyValue(metric.key, item[metric.key]) + ' ' + t(dailyLabels[metric.key].unit)}</Text>
-                <ChevronRight size={16} color="#999" />
-              </Pressable>
-            })}
+            {(metric.key !== 'steps' || records.length > 0) && <>
+              <Text style={ui.section}>{t('运动记录')}</Text>
+              {!records.length && <Text style={ui.muted}>{t(overview.loading ? '正在加载…' : '还没有这类训练记录')}</Text>}
+              {records.map(item => {
+                const date = new Date(item.date)
+                const name = t(sportName(catalog, item.machine))
+                return <Pressable accessibilityRole="button" key={recordKey(item)} style={[ui.card, ui.row]}
+                  onPress={() => { setPicking(false); setRecord(recordKey(item)) }}>
+                  <View style={daily.flex}>
+                    <Text style={ui.section}>{name}</Text>
+                    <Text style={ui.muted}>{pad(date.getHours())}:{pad(date.getMinutes())}</Text>
+                  </View>
+                  <Text style={daily.unit}>{dailyValue(metric.key, activityValue(item, metric.key))} {t(dailyLabels[metric.key].unit)}</Text>
+                  <ChevronRight size={16} color="#999" />
+                </Pressable>
+              })}
+            </>}
           </> : <>
             <View style={daily.week}>
               {week.map(({ date, metrics }, i) => <Pressable key={i} style={daily.day} accessibilityRole="button"
-                accessibilityLabel={dayTitle(date)} accessibilityState={{ selected: current.date === date }}
+                accessibilityLabel={recordDate(date)} accessibilityState={{ selected: current.date === date }}
                 disabled={date > overview.time} onPress={() => setSelected(date)}>
                 <Text style={[daily.weekday, current.date === date && daily.selected]}>{t(['一', '二', '三', '四', '五', '六', '日'][i])}</Text>
                 <Rings size={35} values={metrics} />
               </Pressable>)}
             </View>
             <View style={daily.center}><Rings size={200} values={current.metrics} /></View>
-            <Text style={[daily.caption, daily.explainer]}>{t('圆环表示当天占该周总量的比例')}</Text>
             {current.metrics.map(({ key, value, hours }, index) => {
-              const { name, unit, Icon } = dailyLabels[key]
+              const { name, unit } = dailyLabels[key]
               const color = rings[index].color
-              return <Pressable key={key} accessibilityRole="button" style={[ui.card, daily.card]} onPress={() => setDetail(index)}>
+              return <Pressable key={key} accessibilityRole="button" style={[ui.card, daily.card]}
+                onPress={() => setDetail(key)}>
                 <View style={daily.top}>
-                  <Icon size={16} color={color} fill={key === 'calories' ? color : 'none'} />
+                  <MetricIcon kind={key === 'durationSec' ? 'minutes' : key} />
                   <ChevronRight size={17} color="#929292" />
                 </View>
                 <View style={daily.bottom}>
                   <View style={daily.flex}>
                     <Text style={daily.label}>{t(name)}</Text>
                     <Text style={daily.value} numberOfLines={1} adjustsFontSizeToFit>
-                      {overview.loading || (key === 'calories' && noEnergy) ? '—' : dailyValue(key, value)} <Text style={daily.unit}>{t(unit)}</Text>
+                      {overview.loading ? '—' : dailyValue(key, value)} <Text style={daily.unit}>{t(unit)}</Text>
                     </Text>
                   </View>
                   <HourBars hours={hours} color={color} />
@@ -200,114 +271,101 @@ function DailyTraining({ overview, navigate, onClose }: Props & { overview: Retu
             })}
           </>}
         </ScrollView>
-        {record.modal}
       </>}
     </SafeAreaView>
   </Modal>
 }
 
-export default function Health({ navigate }: Props) {
+export default function Health(props: Props) {
+  const owner = isCloudAuthed() ? getSessionUser()?.id ?? null : null
+  return <HealthPage key={owner} {...props} owner={owner} />
+}
+
+function HealthPage({ navigate, owner }: Props & { owner: string | null }) {
   const { t, i18n } = useTranslation()
-  const user = getSessionUser()
-  const expired = isCloudAccount() && !isCloudAuthed()
-  const overview = useTrainingOverview(user?.id ?? null, expired)
-  const metrics = weeklyRings(overview, user)
-  const { weekly, loading } = overview
-  const recent = overview.all.slice(0, 3)
-  const record = useHealthRecord(overview.all, navigate)
-  const [dailyOpen, setDailyOpen] = useState(false)
+  const overview = useSportOverview(owner, false, !!owner)
+  const { loading, time } = overview
+  const [targets, setTargets] = useState(() => readDailyGoals(owner))
+  const today = activityWeek(overview.counted, startOfWeek(time), targets)[overview.todayIndex]
+  const { metrics } = today
+  const [dailyOpen, setDailyOpen] = useState<DailyPage>()
+  const calories = loading ? '—' : dailyValue('calories', metrics[0].value)
 
   return <View style={styles.page}>
     <ShowHeader title={t('健康')} onProfile={() => navigate('profile')} />
-    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={loading || overview.refreshing} onRefresh={overview.retry} />}>
-      {expired && <Pressable onPress={() => navigate('account')} accessibilityRole="button">
-        <Text style={styles.notice}>{t('登录已过期，重新登录后继续同步训练记录')}</Text>
-      </Pressable>}
+    {loading ? <View style={styles.loading} accessible accessibilityLabel={t('正在加载…')} accessibilityState={{ busy: true }}>
+      {[0, 1, 2].map(i => <View key={i} style={styles.placeholder} />)}
+    </View> : <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
+      refreshControl={<RefreshControl refreshing={overview.refreshing} onRefresh={overview.retry} />}>
       {overview.failed && <Pressable disabled={overview.refreshing} onPress={overview.retry} accessibilityRole="button">
         <Text style={styles.notice}>{t('部分训练记录加载失败，已显示此设备可用的记录。')} {t('重试')}</Text>
       </Pressable>}
-      <Pressable accessibilityRole="button" onPress={() => setDailyOpen(true)} style={styles.card}>
-        <Heading icon={<Rings size={16} />} label={t('本周目标')} />
+      <Pressable accessibilityRole="button" onPress={() => setDailyOpen('day')} style={styles.card}>
+        <Heading icon={<Rings size={16} />} label={t('每日目标')} />
         <View style={styles.rings}><Rings size={160} values={metrics} /></View>
         <View style={styles.metrics}>
-          {metrics.map(({ label, value, target, unit }, i) => <View style={styles.metric} key={label}>
-            <Text style={styles.label}>{t(label)}</Text>
-            <Text style={[styles.number, { color: rings[i].color }]}>{loading ? '—' : value}</Text>
-            <Text style={styles.target}>{target ? `/${target} ${t(unit)}` : t('设置目标')}</Text>
+          {metrics.map(({ key, value, target }, i) => <View style={styles.metric} key={key}>
+            <Text style={styles.label}>{t(dailyLabels[key].name)}</Text>
+            <Text style={[styles.number, { color: rings[i].color }]} numberOfLines={1} adjustsFontSizeToFit>{dailyValue(key, value)}</Text>
+            <Text style={styles.target} numberOfLines={1} adjustsFontSizeToFit>/{(key === 'durationSec' ? target / 60 : target).toLocaleString(i18n.language)} {t(dailyLabels[key].unit)}</Text>
           </View>)}
         </View>
       </Pressable>
 
-      <Pressable accessibilityRole="button" style={styles.card} onPress={() => navigate('records')}>
-        <Heading icon={<Footprints size={16} color="#11c640" />} label={t('本周训练')} />
+      <Pressable style={styles.card} accessibilityRole="button" onPress={() => setDailyOpen('diet')}>
+        <Heading icon={<UtensilsCrossed size={16} color="#11c640" />} label={t('饮食')} />
         <View style={styles.totals}>
           <View style={styles.stats}>
             <View style={styles.stat}>
-              <Text style={styles.muted}>{t('总距离')}</Text>
+              <Text style={styles.muted}>{t('今日摄入')}</Text>
               <View style={styles.statRow}>
-                <Footprints size={16} color="#20c749" />
-                <Text style={styles.statValue}>{loading ? '—' : formatDistance(weekly.distanceM)}</Text>
+                <Apple size={14} color="#20c749" fill="#20c749" />
+                <Text style={styles.statValue}>— <Text style={daily.unit}>{t('千卡')}</Text></Text>
               </View>
             </View>
             <View style={styles.stat}>
-              <Text style={styles.muted}>{t('总时长')}</Text>
+              <Text style={styles.muted}>{t('今日消耗')}</Text>
               <View style={styles.statRow}>
-                <Timer size={16} color="#ff6e1a" />
-                <Text style={styles.statValue}>{loading ? '—' : formatDuration(weekly.durationSec)}</Text>
+                <Flame size={16} color="#ff6e1a" fill="#ff6e1a" />
+                <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>{calories} <Text style={daily.unit}>{t('千卡')}</Text></Text>
               </View>
             </View>
           </View>
           <View style={styles.energy}>
-            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.energyValue}>
-              {loading || missingEnergy(overview.week) ? '—' : Math.round(weekly.calories).toLocaleString(i18n.language)}
-            </Text>
-            <Text style={styles.muted}>{t('总消耗')} (kcal)</Text>
+            <Text style={styles.energyValue}>—</Text>
+            <Text style={styles.muted}>{t('还可摄入')}</Text>
           </View>
         </View>
       </Pressable>
-
-      <View style={styles.card}>
-        <Pressable accessibilityRole="button" onPress={() => navigate('records')}>
-          <Heading icon={<Flame color="#ff6e1a" fill="#ff6e1a" size={16} />} label={t('训练记录')} />
-          <View style={styles.chart}>
-            <WeekBars values={overview.dayCounts} labels={['一', '二', '三', '四', '五', '六', '日'].map(day => t(day))}
-              todayIndex={overview.todayIndex} />
-          </View>
-        </Pressable>
-        {recent.map(item => <Pressable accessibilityRole="button" key={recordKey(item)} style={styles.workout}
-          onPress={() => record.open(item)}>
-          <View style={styles.workoutName}>
-            <Text style={styles.label}>{item.app === 'cardio' ? t(MACHINE_MAP[item.machine]?.name ?? item.machine)
-              : item.app === 'strength' ? item.exerciseName : item.app.toUpperCase()}</Text>
-            <Text style={styles.muted}>{formatDate(item.date)} · {formatDuration(item.durationSec)} · {formatDistance(item.distanceM)}</Text>
-          </View>
-          <ChevronRight size={16} color="#949494" />
-        </Pressable>)}
-      </View>
-      <Pressable accessibilityRole="button" style={styles.card} onPress={() => navigate('reports')}>
-        <Heading icon={<ClipboardList size={16} color="#439cfe" />} label={t('体测记录')} />
+      <Pressable accessibilityRole="button" onPress={() => setDailyOpen('calories')} style={styles.card}>
+        <Heading icon={<Flame color="#ff6e1a" fill="#ff6e1a" size={16} />} label={t('热量')} />
+        <View style={styles.chart}>
+          <Text style={daily.value}>{calories} <Text style={daily.unit}>{t('千卡')}</Text></Text>
+          <HourBars hours={metrics[0].hours} color={rings[0].color} />
+        </View>
       </Pressable>
-      <Pressable accessibilityRole="button" style={styles.card} onPress={() => navigate('plan-history')}>
-        <Heading icon={<CalendarDays size={16} color="#706df5" />} label={t('计划训练记录')} />
+      <Pressable accessibilityRole="button" onPress={() => navigate('records')} style={styles.card}>
+        <Heading icon={<ClipboardList size={16} color="#fb2637" />} label={t('运动记录')} />
       </Pressable>
-    </ScrollView>
-    {record.modal}
-    {dailyOpen && <DailyTraining overview={overview} navigate={navigate} onClose={() => setDailyOpen(false)} />}
+    </ScrollView>}
+    {dailyOpen && <DailyTraining overview={overview} today={today} targets={targets} onTargetsChange={setTargets}
+      onClose={() => setDailyOpen(undefined)} initial={dailyOpen} />}
   </View>
 }
 
 const daily = StyleSheet.create({
-  page: { paddingHorizontal: 15, paddingTop: 13, paddingBottom: 24, gap: 10 },
+  empty: { alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 48 },
+  page: { paddingHorizontal: 15, paddingTop: 7, paddingBottom: 24, gap: 10 },
+  dateControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  datePicker: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 },
   button: { width: 36, height: 44, justifyContent: 'center', alignItems: 'center' },
   week: { flexDirection: 'row', marginHorizontal: -6, justifyContent: 'space-around' },
   day: { flex: 1, alignItems: 'center', gap: 7 },
   weekday: { fontSize: 11, lineHeight: 20, color: '#989898', minWidth: 20, borderRadius: 10, textAlign: 'center' },
   selected: { backgroundColor: '#efefef' },
-  center: { alignItems: 'center', paddingTop: 37 },
+  center: { alignItems: 'center', paddingTop: 37, paddingBottom: 30 },
   caption: { color: '#979797', fontSize: 10, lineHeight: 14 },
-  explainer: { textAlign: 'center', marginVertical: 3 },
-  card: { minHeight: 136, padding: 17, justifyContent: 'space-between' },
+  card: { minHeight: 136, padding: 17, borderRadius: 17, justifyContent: 'space-between' },
   top: { flexDirection: 'row', justifyContent: 'space-between' },
   bottom: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
   label: { fontSize: 14, fontWeight: '700', color: '#151719' },
@@ -315,7 +373,7 @@ const daily = StyleSheet.create({
   value: { fontSize: 24, fontWeight: '800', color: '#151719' },
   unit: { fontSize: 12, fontWeight: '500', color: '#151719' },
   spark: { flex: 1 },
-  bars: { height: 44, flexDirection: 'row', paddingHorizontal: '6%', alignItems: 'flex-end', gap: 1,
+  bars: { height: 44, flexDirection: 'row', paddingHorizontal: '8%', alignItems: 'flex-end', gap: 1,
     borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ddd' },
   barsLarge: { height: 195, gap: 3, paddingHorizontal: 4 },
   bar: { flex: 1, borderTopLeftRadius: 4, borderTopRightRadius: 4, minHeight: 4 },
@@ -324,6 +382,8 @@ const daily = StyleSheet.create({
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f8f8f8' },
+  loading: { paddingHorizontal: 15, paddingTop: 18, gap: 15, overflow: 'hidden' },
+  placeholder: { height: 220, backgroundColor: '#e9e9e9', borderRadius: 10 },
   content: { paddingHorizontal: 15, paddingTop: 23, paddingBottom: 24, gap: 12 },
   card: { backgroundColor: '#fff', borderRadius: 17 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 65, paddingHorizontal: 17 },
@@ -343,9 +403,6 @@ const styles = StyleSheet.create({
   energy: { width: 142, maxWidth: '50%', aspectRatio: 1, borderRadius: 72, borderWidth: 5, borderColor: '#f8f8f8',
     alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6 },
   energyValue: { color: '#191b1d', fontSize: 30, lineHeight: 36, fontWeight: '700' },
-  chart: { paddingHorizontal: 18, paddingBottom: 20 },
-  workout: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, marginHorizontal: 17,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#e9e9e9' },
-  workoutName: { flex: 1, alignItems: 'flex-start', gap: 4 },
+  chart: { flexDirection: 'row', alignItems: 'flex-end', gap: 18, paddingHorizontal: 18, paddingBottom: 20 },
   notice: { fontSize: 13, color: '#b74122', padding: 8 },
 })

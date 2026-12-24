@@ -9,6 +9,7 @@ import type { MachineSession } from '../src/types'
 import { getSessionUser } from '../src/utils/auth'
 import { ServiceSheet } from './ServiceUI'
 import { detailStyles as d } from './DetailUI'
+import { distanceGoals } from './reportMilestones'
 
 type Kind = 'days' | 'workouts' | 'distance'
 type Collection = { title: string; kind: Kind; value: number; goals: readonly number[] }
@@ -17,9 +18,8 @@ type Award = { kind: Kind; goal: number; achieved: boolean }
 // Thresholds are local display milestones, not event registrations or server rewards.
 const dayGoals = [1, 7, 30, 60, 100, 180, 365, 730]
 const workoutGoals = [1, 10, 30, 50, 100, 200, 500, 1000]
-const distanceGoals = [10, 50, 100, 200, 500, 1000, 2000]
 
-function Medal({ kind, goal, achieved }: Award) {
+export function Medal({ kind, goal, achieved }: Award) {
   const days = kind === 'days'
   const distance = kind === 'distance'
   const paint = !achieved ? ['#c5c5c5', '#9c9c9c'] : days ? ['#4486d3', '#24467b']
@@ -107,7 +107,7 @@ export default function ProfileAwards({ days, count, sessions }: {
     <View style={styles.identity}>
       {user?.avatar ? <Image source={{ uri: user.avatar }} style={styles.avatar} accessibilityLabel={t('头像')} />
         : <View style={styles.avatar}><UserRound size={55} color="#24b7b7" strokeWidth={2.1} /></View>}
-      <Text style={styles.nickname} numberOfLines={1}>{user?.nickname && user.id !== 'guest' ? user.nickname : t('游客')}</Text>
+      <Text style={styles.nickname} numberOfLines={1}>{user?.nickname || '—'}</Text>
     </View>
     <Group group={{ title: t('运动天数'), kind: 'days', value: days, goals: dayGoals }} />
     <Group group={{ title: t('运动次数'), kind: 'workouts', value: count, goals: workoutGoals }} />

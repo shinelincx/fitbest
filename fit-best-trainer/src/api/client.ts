@@ -64,7 +64,7 @@ export function clearTokens() {
   }
 }
 
-function tokenUserId(token: string | null): string | null {
+export function tokenUserId(token: string | null): string | null {
   try {
     const payload = token?.split('.')[1]
     if (!payload) return null
@@ -171,6 +171,8 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     const next = getAccessToken()
     if (userId && next !== token && tokenUserId(next) === userId) {
       res = await doFetch(next)
+      // An authenticated retry can itself be rejected. Never clear a newer login.
+      if (res.status === 401 && getAccessToken() === next) clearTokens()
     } else if (next === token && sessionTokens.get(REFRESH_KEY) === refresh) {
       clearTokens()
     }

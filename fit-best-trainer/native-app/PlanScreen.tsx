@@ -36,11 +36,11 @@ import PlanEditor from './PlanEditor'
 import { PlanHistory, PlanHistoryItem } from './PlanHistory'
 import PlanMedia from './PlanMedia'
 import PlanProgrammes from './PlanProgrammes'
-import PlanLanding, { PlanChoices, PlanOverview } from './PlanLanding'
+import PlanLanding, { PlanChoices, PlanOverview, PlanSummary } from './PlanLanding'
 
 type Plan = { name: string; description?: string; blocks: { name: string; days: number[]; exercises: (Target & { seconds?: number; kg?: number })[] }[] }
 type Catalog = { plans: { id: string; data: Plan }[]; exercises: { id: string; data: { name: string }; active: boolean }[] }
-type ViewName = PlanView | 'landing' | 'choices'
+type ViewName = PlanView | 'landing' | 'choices' | 'overview'
 type Props = {
   initialView?: PlanView | 'create' | 'overview'
   onLogin: () => void
@@ -64,8 +64,9 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
   const { state, update, refresh, error: syncError, pending, loading, storageKey } = usePlanDocument(owner)
   const unit = state.unit ?? 'kg'
   const root: ViewName = initialView === 'plan' ? 'landing'
-    : initialView === 'overview' || initialView === 'create' ? 'plan' : initialView
+    : initialView === 'create' ? 'plan' : initialView
   const [view, setView] = useState<ViewName>(root)
+  const [parents, setParents] = useState<ViewName[]>([])
   const [importing, setImporting] = useState<ReturnType<typeof readPlanBundle>>()
   const [completedId, setCompletedId] = useState<string>()
   const completed = state.workouts?.find(workout => workout.id === completedId)
@@ -94,7 +95,7 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
   const [customName, setCustomName] = useState<string>()
   const [equipment, setEquipment] = useState('')
   const inProgress = !!editing || training || programmes
-  const hideTabs = inProgress || (view !== 'landing' && view !== 'choices')
+  const hideTabs = inProgress || !!selected || (view !== 'landing' && view !== 'choices')
 
   useEffect(() => {
     registerPlatformExercises(catalog?.exercises ?? [])
@@ -112,8 +113,16 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
     if (busy) return
     if (customName !== undefined) setCustomName(undefined)
     else if (selected || routine || exercise || completed) switchView(view)
-    else if (view !== root) switchView(root)
+    else if (parents.length) {
+      switchView(parents[parents.length - 1])
+      setParents(items => items.slice(0, -1))
+    } else if (view !== root) switchView(root)
     else onClose()
+  }
+
+  function openChild(target: ViewName) {
+    setParents(items => [...items, view])
+    switchView(target)
   }
 
   const loadCatalog = useCallback(async () => {
@@ -302,20 +311,23 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
     draft={drafts.get(routine.id)} draftKey={draftKey(routine.id)} onExit={leaveWorkout} onSave={saveWorkout} />
 
   if (view === 'landing') return <PlanLanding state={state} drafts={drafts} loading={loading} syncError={syncError} pending={pending}
-    onProfile={onProfile} onRefresh={refresh} onOverview={() => switchView('plan')} onCreate={() => switchView('choices')}
+    onProfile={onProfile} onRefresh={refresh} onOverview={() => switchView('overview')} onCreate={() => switchView('choices')}
     onOfficial={() => switchView('official')} onProgramme={() => setProgrammes(true)}
     onRoutine={item => { switchView('plan'); setRoutine(item) }} />
 
-  if (view === 'choices') return <PlanChoices onBack={back} onProfile={onProfile}
-    onCreate={() => editRoutine(newRoutine())} onOfficial={() => switchView('official')}
-    onProgramme={() => setProgrammes(true)} onImport={() => { switchView('plan'); void perform(importFile) }} />
+  const plans = catalog?.plans.filter(item => typeof item.data?.name === 'string' && Array.isArray(item.data.blocks)) ?? []
+  if (view === 'choices' && !selected) return <PlanChoices onBack={back} onProfile={onProfile}
+    templates={plans.map(({ id, data }) => ({
+      id, title: data.name, caption: t('{{count}} 个计划', { count: data.blocks.length }), open: () => setSelected(data),
+    }))}
+    onCreate={() => editRoutine(newRoutine())} onOfficial={() => openChild('official')}
+    onProgramme={() => setProgrammes(true)} onImport={() => { openChild('plan'); void perform(importFile) }} />
 
   const isCustom = view === 'library' && customName !== undefined
   const detail = !!(selected || routine || exercise || completed || isCustom)
   const title = isCustom ? '自定义动作' : exercise ? '动作详情' : completed ? '训练详情'
     : selected || routine ? '计划详情' : view === 'official' ? '官方训练计划'
     : view === 'library' ? '动作库' : view === 'history' ? '计划训练记录' : '我的计划'
-  const plans = catalog?.plans.filter(item => typeof item.data?.name === 'string' && Array.isArray(item.data.blocks)) ?? []
   const tools = [
     { title: '多周计划', icon: CalendarRange, color: '#00b7aa', onPress: () => setProgrammes(true) },
     { title: '新建计划', icon: Plus, color: '#fb2637', onPress: () => editRoutine(newRoutine()) },
@@ -323,7 +335,8 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
     ...(state.routines?.length ? [{ title: '导出计划', icon: FileUp, color: '#8873fd', onPress: () => void perform(exportFile) }] : []),
   ]
 
-  const hero = !!(selected || routine)
+  const overview = view === 'overview' && !detail
+  const hero = !!(selected || routine || overview)
   const right = exercise ? <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!favorite }}
     accessibilityLabel={t(favorite ? '取消收藏' : '收藏动作')} disabled={busy} style={styles.icon}
     onPress={() => void perform(() => update(before => {
@@ -340,7 +353,7 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
 
   return <View style={[ui.screen, hero && { marginTop: -top }]}>
     {hero ? <StatusBar barStyle="light-content"/> : <DetailHeader title={t(title)} onBack={back} right={right} disabled={busy} />}
-    {!detail && <View accessibilityRole="tablist" style={styles.tabs}>
+    {!detail && !overview && <View accessibilityRole="tablist" style={styles.tabs}>
       {([['plan', '我的计划'], ['official', '官方训练计划'], ['library', '动作库'], ['history', '训练记录']] as const).map(([key, label]) =>
         <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: view === key }} disabled={busy}
           onPress={() => switchView(key)} style={[styles.tab, key === 'official' && styles.wider]}>
@@ -357,17 +370,20 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
       </Pressable>
     </View>}
     <ScrollView key={selected ? 'official-detail' : routine?.id ?? completed?.id ?? exercise?.id ?? (isCustom ? 'custom' : view)}
-      contentContainerStyle={[ui.content, (hero || view === 'plan') && styles.overview]} keyboardShouldPersistTaps="handled"
+      contentContainerStyle={[ui.content, hero && styles.overview]} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={view === 'official' ? loadingCatalog : loading}
         onRefresh={view === 'official' ? () => void loadCatalog() : refresh} />}>
-      {view === 'plan' && !routine && <PlanOverview workouts={completedPlans} routines={state.routines} onHistory={() => switchView('history')} />}
+      {overview && <PlanOverview state={state} workouts={completedPlans} drafts={drafts} loading={loading} onRoutine={setRoutine}
+        onCompleted={setCompletedId} onHistory={() => openChild('history')} onManage={() => openChild('plan')}
+        onCreate={() => openChild('choices')} />}
       {selected && <PlanCover expanded title={selected.name} index={Math.max(0, plans.findIndex(item => item.data === selected))} />}
       {routine && <PlanCover expanded title={routine.name} caption={assignedDays(state, routine.id).map(i => t(weekdays[i])).join(' · ') || t('我的计划')} />}
-      {!!(error || ((view === 'plan' || view === 'history') && syncError)) &&
+      {!!(error || ((view === 'plan' || view === 'history' || view === 'overview') && syncError)) &&
         <Text style={ui.error} accessibilityLiveRegion="polite">{error || syncError}</Text>}
       {pending && <Text style={ui.muted}>{t('已存本机，等待同步。可下拉重试。')}</Text>}
       {!!notice && <Text style={ui.muted} accessibilityLiveRegion="polite">{notice}</Text>}
       {view === 'plan' && !routine && <>
+        <PlanSummary workouts={completedPlans} routines={state.routines} onHistory={() => switchView('history')} />
         {guest?.state && isCloudAuthed() && <View style={ui.card}>
           <Text style={ui.section}>{t('将本机游客数据并入当前账号？')}</Text>
           <Text style={ui.muted}>{guest.state.routines?.length ?? 0} 个计划 · {guest.state.workouts?.length ?? 0} 条记录 · {guest.state.customEx?.length ?? 0} 个自定义动作</Text>
@@ -438,7 +454,7 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
             }) },
           ])}><Text style={ui.muted}>{t('删除计划')}</Text></Pressable>}
       </>}
-      {view === 'official' && (selected ? <>
+      {(view === 'official' || selected) && (selected ? <>
         <View style={styles.description}>
           <View style={styles.info}><CalendarDays size={18} color="#161819" />
             <Text style={styles.name}>{t('{{count}} 个计划', { count: selected.blocks.length })}</Text></View>
@@ -469,7 +485,7 @@ function OwnedPlan({ owner, initialView = 'plan', onLogin, onClose, onProfile, o
           </Pressable>
         </View>}
       </>)}
-      {view === 'history' && (completed ? <PlanHistory workout={completed} state={state} displayName={displayName} /> : <>
+      {(view === 'history' || completed) && (completed ? <PlanHistory workout={completed} state={state} displayName={displayName} /> : <>
         {completedPlans.map(item => <PlanHistoryItem key={item.id} state={state} workout={item} onOpen={() => setCompletedId(item.id)} />)}
         {!completedPlans.length && !loading && !syncError && <Text style={styles.empty}>{t('暂无训练记录')}</Text>}
       </>)}

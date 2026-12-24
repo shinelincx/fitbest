@@ -1,23 +1,23 @@
 import { useState } from 'react'
 import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg'
 import CalendarDays from 'lucide-react-native/icons/calendar-days'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
 import Award from 'lucide-react-native/icons/award'
 import Trophy from 'lucide-react-native/icons/trophy'
-import Link2 from 'lucide-react-native/icons/link-2'
+import ExternalLink from 'lucide-react-native/icons/external-link'
 import { useTranslation } from 'react-i18next'
-import { EXTERNAL_APPS } from '../src/mock/data'
+import { getHttpsApiOrigin } from '../src/api/client'
 import { useTrainingOverview } from '../src/hooks/useTrainingOverview'
 import { currentUserId, isCloudAccount, isCloudAuthed } from '../src/utils/auth'
 import { formatDuration } from '../src/utils/stats'
 import { ShowHeader } from './ShowHeader'
+import { DetailHeader, detailStyles as ui } from './DetailUI'
+import { challenges, challengeUrl, type Challenge } from './challengeCatalog'
 
-type Props = { navigate: (action: 'profile' | 'goals' | 'health' | 'records') => void }
-type EventApp = typeof EXTERNAL_APPS[number]
-const eventColor = (app: EventApp) => app.id === 'hyrox' ? '#e03e34' : '#60a92c'
+type Props = { navigate: (action: 'profile') => void }
 
 const finishes = {
   steel: ['#fff', '#abb1c0', '#73798c', '#eff6ff', '#656878'],
@@ -66,10 +66,10 @@ const wing = 'M92 151C58 165 38 154 26 143L37 141C23 139 15 131 12 123L26 124C9 
 const eight = 'M100 107C70 107 66 128 80 135C62 147 72 168 100 168S138 147 120 135C134 128 130 107 100 107ZM100 120C111 120 111 130 100 130S89 120 100 120ZM100 141C113 141 113 154 100 154S87 141 100 141Z'
 const ai = 'M53 166L72 109H97L117 166H97L94 156H74L71 166ZM78 142H90L84 123ZM122 109H141V166H122Z'
 
-function Emblem({ race }: { race: boolean }) {
+function Emblem({ race, size = 190 }: { race: boolean; size?: number }) {
   const mark = race ? eight : ai
   const word = race ? 'ROUNDS' : 'COACH'
-  return <Svg width={190} height={190} viewBox="0 0 200 200" accessible={false}>
+  return <Svg width={size} height={size} viewBox="0 0 200 200" accessible={false}>
     <Defs>
       {Object.entries(finishes).map(([id, colors]) => <LinearGradient key={id} id={id} x1="15%" y1="0%" x2="72%" y2="100%">
         {colors.map((color, index) => <Stop key={index} offset={index / (colors.length - 1)} stopColor={color} />)}
@@ -100,31 +100,55 @@ function Emblem({ race }: { race: boolean }) {
   </Svg>
 }
 
-function ChallengeDetail({ app, onClose, onRecords }: { app: EventApp; onClose: () => void; onRecords: () => void }) {
+function ChallengeDetail({ app, onClose }: { app: Challenge; onClose: () => void }) {
   const { t } = useTranslation()
   const insets = useSafeAreaInsets()
+  const [showCourse, setShowCourse] = useState(false)
   const overview = useTrainingOverview(currentUserId(), isCloudAccount() && !isCloudAuthed())
   const entries = overview.week.filter(session => session.app === app.id)
   const duration = entries.reduce((time, item) => time + item.durationSec, 0)
   const race = app.id === 'hyrox'
-  const accent = { backgroundColor: eventColor(app) }
+  const accent = { backgroundColor: app.color }
   const facts = [
-    { Icon: CalendarDays, label: '本周训练', value: overview.loading ? t('正在加载…')
-      : `${entries.length} ${t('次')} · ${formatDuration(duration)}` },
     { Icon: Award, label: '挑战类型', value: t(race ? '室内体能赛备赛' : '体能赛专项训练') },
     { Icon: Trophy, label: '训练方式', value: t(race ? '8 组模拟赛计时' : 'AI 教练定制计划') },
+    { Icon: CalendarDays, label: '本周训练', value: overview.loading || overview.refreshing ? t('正在加载…')
+      : overview.failed && !entries.length ? '—' : entries.length + ' ' + t('次') + ' · ' + formatDuration(duration) },
   ]
 
-  async function openTraining(records = false) {
+  function back() {
+    if (showCourse) setShowCourse(false)
+    else onClose()
+  }
+
+  async function openTraining(page: 'home' | 'records') {
     try {
-      // 两个赛事训练端都使用 HashRouter，记录页与各自的账号和训练历史关联。
-      await Linking.openURL('https://cloud.thinkfiter.com' + app.href + (records ? '#/records' : ''))
+      const origin = getHttpsApiOrigin()
+      if (!origin) throw new Error('No HTTPS trainer origin')
+      await Linking.openURL(challengeUrl(origin, app, page))
     } catch {
       Alert.alert(t('无法打开训练链接，请稍后重试。'))
     }
   }
 
-  return <Modal animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+  return <Modal animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={back}>
+    {showCourse ? <SafeAreaView style={ui.screen}>
+      <DetailHeader surface="page" title={app.name + ' ' + t('挑战详情')} onBack={back}/>
+      <ScrollView contentContainerStyle={ui.content}>
+        <View style={ui.card}>
+          <Text style={ui.section}>{t(app.summary)}</Text>
+          {app.stations.map((exercises, index) => <View key={index} style={detail.row}>
+            <View style={[detail.number, accent]}>
+              <Text style={detail.tagLabel}>{String(index + 1).padStart(2, '0')}</Text>
+            </View>
+            <View style={[detail.info, detail.divider]}>
+              <Text style={ui.muted}>{t('跑步')} {app.runMeters} m</Text>
+              <Text style={detail.value}>{exercises.map(name => t(name)).join(' · ')}</Text>
+            </View>
+          </View>)}
+        </View>
+      </ScrollView>
+    </SafeAreaView> :
     <View style={styles.page}>
       <ScrollView showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
         <View style={[detail.hero, accent, { paddingTop: insets.top + 8 }]}>
@@ -134,16 +158,16 @@ function ChallengeDetail({ app, onClose, onRecords }: { app: EventApp; onClose: 
             <ArrowLeft size={26} color="#fff" strokeWidth={2.4} />
           </Pressable>
           <Text accessibilityRole="header" style={detail.title}>{app.name} {t('挑战')}</Text>
-          <Text style={detail.subtitle}>{t(app.subtitle)}</Text>
+          <Text style={detail.subtitle}>{t(app.summary)}</Text>
           <View style={detail.tag}>
             <CalendarDays color="#fff" size={14} />
-            <Text style={detail.tagLabel}>{t(race ? '模拟赛计时' : 'AI 教练')}</Text>
+            <Text style={detail.tagLabel}>{t(app.tag)}</Text>
           </View>
         </View>
         <View style={detail.content}>
           <View style={detail.heading}>
             <Text accessibilityRole="header" style={detail.section}>{t('挑战详情')}</Text>
-            <Pressable style={detail.all} accessibilityRole="button" onPress={onRecords}>
+            <Pressable style={detail.all} accessibilityRole="button" onPress={() => setShowCourse(true)}>
               <Text style={detail.label}>{t('查看全部')}</Text><ChevronRight color="#999" size={16} />
             </Pressable>
           </View>
@@ -155,8 +179,8 @@ function ChallengeDetail({ app, onClose, onRecords }: { app: EventApp; onClose: 
                 <Text style={detail.value}>{value}</Text>
               </View>
             </View>)}
-            <Pressable accessibilityRole="link" style={detail.row} onPress={() => void openTraining(true)}>
-              <View style={detail.icon}><Link2 size={17} color="#17191b" /></View>
+            <Pressable accessibilityRole="link" style={detail.row} onPress={() => void openTraining('records')}>
+              <View style={detail.icon}><ExternalLink size={17} color="#17191b" /></View>
               <View style={detail.fact}>
                 <Text style={detail.label}>{t('相关记录')}</Text>
                 <Text style={detail.value}>{app.name} · {t('查看记录')}</Text>
@@ -169,56 +193,51 @@ function ChallengeDetail({ app, onClose, onRecords }: { app: EventApp; onClose: 
           </Pressable>}
         </View>
       </ScrollView>
-      <View style={[detail.footer, { paddingBottom: Math.max(30, insets.bottom + 8) }]}>
-        <Pressable accessibilityRole="link" onPress={() => void openTraining()}
+      <View style={[detail.footer, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
+        <Text style={detail.notice}>{t('将在浏览器中打开，可能需要重新登录。')}</Text>
+        <Pressable accessibilityRole="link" onPress={() => void openTraining('home')}
           style={({ pressed }) => [detail.start, accent, pressed && styles.pressed]}>
-          <Text style={detail.startText}>{t('开始训练')}</Text>
+          <Text style={detail.startText}>{t('进入训练')}</Text>
+          <ExternalLink color="#fff" size={17} />
         </Pressable>
       </View>
-    </View>
+    </View>}
   </Modal>
 }
 
 export default function Challenges({ navigate }: Props) {
   const { t } = useTranslation()
-  const [selected, setSelected] = useState<EventApp>()
+  const [selected, setSelected] = useState<Challenge>()
   return <View style={styles.page}>
     <ShowHeader title={t('挑战')} onProfile={() => navigate('profile')} />
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      {EXTERNAL_APPS.map(app => {
-        const race = app.id === 'hyrox'
-        return <View key={app.id}>
-          <Text style={styles.section} accessibilityRole="header">{t(race ? '赛事训练' : '专项训练')}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={`${app.name} ${t('挑战')} · ${t('查看详情')}`}
-            onPress={() => setSelected(app)}
-            style={({ pressed }) => [styles.card, { backgroundColor: eventColor(app) }, pressed && styles.pressed]}>
-            <View style={styles.tag}>
-              <CalendarDays color="#fff" size={13} />
-              <Text style={styles.category}>{t(race ? '模拟赛计时' : 'AI 教练')}</Text>
-            </View>
-            <Emblem race={race} />
-            <Text style={styles.title}>{app.name} {t('挑战')}</Text>
-            <Text style={styles.subtitle}>{t(app.subtitle)}</Text>
-            <View style={styles.start}><Text style={styles.action}>{t('查看详情')}</Text></View>
-          </Pressable>
-        </View>
-      })}
-      <View>
-        <Text style={styles.section} accessibilityRole="header">{t('本周目标')}</Text>
-        <View style={styles.menu}>
-          {([['goals', '设置目标'], ['health', '目标进度'], ['records', '训练记录']] as const).map(([action, label]) =>
-            <Pressable key={action} accessibilityRole="button" onPress={() => navigate(action)} style={styles.item}>
-              <Text style={styles.label}>{t(label)}</Text><ChevronRight color="#969696" size={17} />
-            </Pressable>)}
-        </View>
-      </View>
+      {challenges.map(app => <View key={app.id}>
+        <Text style={styles.section} accessibilityRole="header">{t(app.section)}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={app.name + ' ' + t('挑战') + ' · ' + t('查看详情')}
+          accessibilityHint={t(app.summary)} onPress={() => setSelected(app)}
+          style={({ pressed }) => [styles.card, { backgroundColor: app.color }, pressed && styles.pressed]}>
+          <View style={styles.tag}>
+            <Trophy color="#fff" size={13} />
+            <Text style={styles.category}>{t(app.tag)}</Text>
+          </View>
+          <Emblem race={app.id === 'hyrox'} size={140} />
+          <Text style={styles.title}>{app.name} {t('挑战')}</Text>
+          <Text style={styles.subtitle}>{t(app.summary)}</Text>
+          <View style={styles.start}>
+            <Text style={styles.action}>{t('查看详情')}</Text>
+          </View>
+        </Pressable>
+      </View>)}
     </ScrollView>
-    {selected && <ChallengeDetail app={selected} onClose={() => setSelected(undefined)}
-      onRecords={() => { setSelected(undefined); navigate('records') }} />}
+    {selected && <ChallengeDetail app={selected} onClose={() => setSelected(undefined)} />}
   </View>
 }
 
 const detail = StyleSheet.create({
+  number: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  retry: { paddingVertical: 12, minHeight: 44 },
+  notice: { color: '#686868', fontSize: 12, lineHeight: 18, textAlign: 'center', marginBottom: 10 },
+  info: { flex: 1, gap: 5, paddingVertical: 6 },
   hero: { paddingHorizontal: 27, paddingBottom: 30 },
   emblem: { alignSelf: 'center' },
   back: { position: 'absolute', left: 15, width: 40, height: 40, borderRadius: 20,
@@ -232,35 +251,31 @@ const detail = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 64, paddingTop: 12 },
   section: { fontSize: 17, fontWeight: '800', color: '#111' },
   all: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
-  panel: { backgroundColor: '#fff', borderRadius: 11, paddingHorizontal: 20, paddingBottom: 18 },
+  panel: { backgroundColor: '#fff', borderRadius: 11, paddingHorizontal: 20, paddingBottom: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   icon: { alignSelf: 'flex-start', marginTop: 16, height: 33, width: 33, borderRadius: 10, alignItems: 'center',
     justifyContent: 'center', backgroundColor: '#f4f4f4' },
-  fact: { flex: 1, gap: 5, paddingTop: 15, paddingBottom: 12, minHeight: 82 },
+  fact: { flex: 1, gap: 5, paddingTop: 15, paddingBottom: 12, minHeight: 74 },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#eaeaea' },
   label: { fontSize: 12, color: '#959595' },
   value: { fontWeight: '800', fontSize: 15, lineHeight: 22, color: '#080808' },
-  retry: { paddingVertical: 14 },
-  footer: { backgroundColor: '#fff', paddingTop: 18, paddingHorizontal: 20, boxShadow: '0 -3px 16px #00000009' },
-  start: { borderRadius: 11, minHeight: 60, justifyContent: 'center', alignItems: 'center' },
+  footer: { backgroundColor: '#fff', paddingTop: 12, paddingHorizontal: 20, boxShadow: '0 -3px 16px #00000009' },
+  start: { flexDirection: 'row', gap: 8, borderRadius: 11, minHeight: 54, justifyContent: 'center', alignItems: 'center' },
   startText: { color: '#fff', fontSize: 16, fontWeight: '500' },
 })
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f8f8f8' },
   content: { paddingHorizontal: 15, paddingTop: 9, paddingBottom: 24, gap: 16 },
-  section: { color: '#191b1d', fontWeight: '800', fontSize: 15, lineHeight: 22, marginBottom: 17 },
-  card: { alignItems: 'center', borderRadius: 20, paddingTop: 38, paddingBottom: 38 },
+  section: { color: '#191b1d', fontWeight: '800', fontSize: 15, lineHeight: 22, marginBottom: 10 },
+  card: { alignItems: 'center', borderRadius: 20, paddingTop: 25, paddingBottom: 21 },
   tag: { position: 'absolute', top: 15, left: 19, flexDirection: 'row', alignItems: 'center', gap: 5,
     borderRadius: 5, backgroundColor: '#ffffff33', minHeight: 23, paddingHorizontal: 10 },
   category: { color: '#fff', fontSize: 12, fontWeight: '500' },
-  title: { color: '#fff', fontSize: 21, lineHeight: 28, fontWeight: '800', marginTop: 7, textAlign: 'center' },
-  subtitle: { color: '#ffffffcc', fontSize: 15, lineHeight: 22, marginTop: 7, textAlign: 'center', paddingHorizontal: 12 },
-  start: { marginTop: 26, minHeight: 36, minWidth: '64%', paddingHorizontal: 12, paddingVertical: 5,
+  title: { color: '#fff', fontSize: 21, lineHeight: 28, fontWeight: '800', marginTop: 4, textAlign: 'center' },
+  subtitle: { color: '#fff', fontSize: 15, lineHeight: 22, marginTop: 4, textAlign: 'center', paddingHorizontal: 12 },
+  start: { marginTop: 16, minHeight: 38, minWidth: '64%', paddingHorizontal: 12, paddingVertical: 5,
     backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderRadius: 28 },
   pressed: { opacity: 0.8 },
   action: { color: '#070707', fontSize: 16, fontWeight: '700' },
-  menu: { backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 16 },
-  item: { minHeight: 54, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  label: { color: '#191b1d', fontSize: 15 },
 })

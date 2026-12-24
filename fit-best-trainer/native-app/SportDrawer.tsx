@@ -23,16 +23,18 @@ export function SportDrawer({ catalog, selected, choose, onClose }: {
       <Animated.View style={[styles.drawer, { transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: ['-100%', '0%'] }) }] }]}>
         <ScrollView contentContainerStyle={{ paddingTop: inset.top + 31.5, paddingBottom: 26 + inset.bottom, paddingHorizontal: 20, gap: 10 }}>
           <Text accessibilityRole="header" style={styles.heading}>{t('设备类型')}</Text>
-          {catalog.map(machine => {
-            const active = machine.type === selected
-            return <Pressable key={machine.type} onPress={() => choose(machine.type)} accessibilityRole="radio"
+          {!catalog.length && <Text style={styles.empty}>{t('暂无可用器械')}</Text>}
+          {catalog.map(({ type, name }) => {
+            const active = type === selected
+            return <Pressable key={type} onPress={() => choose(type)} accessibilityRole="radio"
               accessibilityState={{ checked: active }} style={styles.tile}>
-              <View style={styles.machine}><MachineIcon machine={machine.type} color={active ? '#ff2335' : '#999'}/></View>
-              <Text style={styles.name} numberOfLines={2}>{t(machine.name)}</Text>
+              <View style={styles.machine}>
+                <MachineIcon machine={type} color={active ? '#ff2335' : '#999'}/>
+              </View>
+              <Text style={styles.name} numberOfLines={2}>{t(name)}</Text>
               <View style={[styles.check, active && styles.accent]}>{active && <Check size={14} strokeWidth={3} color="#fff"/>}</View>
             </Pressable>
           })}
-          {!catalog.length && <Text style={styles.caption}>{t('暂无可用器械')}</Text>}
         </ScrollView>
       </Animated.View>
     </Animated.View>
@@ -43,10 +45,10 @@ const styles = StyleSheet.create({
   dim: { flex: 1, backgroundColor: '#0008' },
   drawer: { width: '75%', maxWidth: 460, flex: 1, backgroundColor: '#f8f8f8' },
   heading: { fontSize: 22, color: '#121416', fontWeight: '800', marginLeft: 4, marginBottom: 13 },
+  empty: { fontSize: 15, color: '#737579', paddingVertical: 24, textAlign: 'center' },
   tile: { backgroundColor: '#fff', borderRadius: 5, paddingHorizontal: 15, minHeight: 65, alignItems: 'center', flexDirection: 'row', gap: 8 },
   name: { flex: 1, fontSize: 15, fontWeight: '800', color: '#121416' },
   machine: { backgroundColor: '#f8f8f8', width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   check: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#f8f8f8', alignItems: 'center', justifyContent: 'center' },
   accent: { backgroundColor: '#ff2436' },
-  caption: { fontSize: 15, color: '#777' },
 })

@@ -14,13 +14,15 @@ interface SearchRound {
   onDevices: (devices: BleDeviceRef[]) => void
   onTimeout: () => void
   onClosing?: () => Promise<void>
+  isForeground?: () => boolean
 }
 
 // One round owns the scanner until stopScan settles, including during permission prompts.
-export function startSearchRound({ request, transport, previous, showAll, interacting, onDevices, onTimeout, onClosing }: SearchRound) {
+export function startSearchRound({ request, transport, previous, showAll, interacting, onDevices, onTimeout, onClosing, isForeground }: SearchRound) {
   const found = new Map<string, BleDeviceRef>()
   let closed = false
   let changed = false
+  let starting = false
   let scan: Promise<void> | undefined
   let ending: Promise<void> | undefined
   let hint: ReturnType<typeof setTimeout> | undefined
@@ -58,10 +60,19 @@ export function startSearchRound({ request, transport, previous, showAll, intera
   }
 
   function receive(device: BleDeviceRef, services: string[]) {
-    if (closed || ending || (!showAll && !request.matches(device, services))) return
-    if (request.autoSelect) return finish(device)
+    if (closed || ending || isForeground?.() === false || request.isInUse?.(device)) return
+    const current = found.get(device.id)
+    const next = {
+      ...device,
+      name: device.name || device.localName || current?.name,
+      localName: device.localName || current?.localName,
+      rssi: device.rssi ?? current?.rssi,
+    }
+    if (!showAll && !request.matches(next, services)) return
+    if (request.autoSelect) return finish(next)
+    if (current && current.name === next.name && current.localName === next.localName && current.rssi === next.rssi) return
     const first = !found.size
-    found.set(device.id, device)
+    found.set(device.id, next)
     changed = true
     if (first) publish()
   }
@@ -71,21 +82,31 @@ export function startSearchRound({ request, transport, previous, showAll, intera
     await previous
     if (closed) return
     try {
+      starting = true
       scan = transport.startScan([], receive, error => { if (!ending) finish(null, error) }, !request.autoSelect)
       await scan
       if (closed) return
+      if (isForeground?.() === false) return finish(null)
       hint = setTimeout(() => {
         if (request.autoSelect) return finish(null)
-        if (request.quickStart && !found.size) void stop()
+        // Like the original machine picker, keep receiving late advertisements while the hint is visible.
+        if (request.heartRate && !found.size) void stop()
         onTimeout()
-      }, request.quickStart ? 8000 : 30_000)
+      }, request.quickStart || request.heartRate ? 8000 : 30_000)
     } catch (error) {
       finish(null, error)
+    } finally {
+      starting = false
     }
   }, 0)
 
   return {
     finish,
+    background() {
+      // Android's runtime permission Activity temporarily pauses the app. Check again on return.
+      if (starting) return
+      void finish(null)
+    },
     dispose() {
       closed = true
       return stop()

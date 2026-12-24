@@ -85,6 +85,13 @@ it('清空显式选中的资料字段，留存其他资料和目标', async () =
   expect(saved).toMatchObject({ heightCm: undefined, weightKg: 72, goalSessions: 2, goalMinutes: 60 })
 })
 
+it('服务端返回其他账号时不能用旧缓存冒充已验证的资料', async () => {
+  await signIn()
+  transport.mockResolvedValueOnce(json({ ...profile, id: 'account-b' }))
+  expect(await restoreSharedSession()).toBeNull()
+  expect(currentUserId()).toBe(profile.id)
+})
+
 it('赛事端切换凭证时隐藏旧账号并恢复新凭证对应的资料', async () => {
   await signIn()
   localStorage.setItem('fitbest:session', JSON.stringify('account-b'))

@@ -1,100 +1,181 @@
 import Check from 'lucide-react-native/icons/check'
+import ArrowLeft from 'lucide-react-native/icons/arrow-left'
+import CircleHelp from 'lucide-react-native/icons/circle-question-mark'
+import Eye from 'lucide-react-native/icons/eye'
+import EyeOff from 'lucide-react-native/icons/eye-off'
 import { DetailHeader, detailStyles as d } from './DetailUI'
-import { ServiceBrand, ServiceButton, ServicePage } from './ServiceUI'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, BackHandler, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { ServiceButton, ServiceSheet } from './ServiceUI'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
-import { getAccessUserId } from '../src/api/client'
 import { flushMachineSessions } from '../src/api'
-import { fetchAccountProfile, getSessionUser, isCloudAuthed, logoutAccount, maskEmail, maskPhone, normalizeEmail, restoreSharedSession, sendEmailCode, sendSmsCode, type Account as UserProfile } from '../src/utils/auth'
-import { subscribeToSessionCleared } from '../src/api/clientPlatform.native'
+import { loginWithWechatCode, normalizeEmail, sendEmailCode, sendSmsCode, sendWechatBindCode, submitWechatPhone } from '../src/utils/auth'
 import { legalSections } from '../src/utils/legalSections'
-import { contactError, signInTrainer, type LoginMode } from './accountAccess'
+import { checkAccount, contactError, signInTrainer } from './accountAccess'
+import { authorizeWechat } from './wechatAuth'
+import { loginFlow, type LoginStep } from './loginFlow'
+import LoginFeedback from './LoginFeedback'
+import LoginWelcome, { WechatMark, type AccountEntry } from './LoginWelcome'
+import VerificationEntry from './VerificationEntry'
 import { useCodeCooldown } from './useCodeCooldown'
 
-type ErrorField = 'account' | 'password' | 'code' | 'agreement' | 'general'
+type ErrorField = 'account' | 'password' | 'code' | 'agreement'
+type WechatBinding = { ticket: string; expiresAt: number; origin: 'phone' | 'email' }
+const device = `trainer-${Platform.OS}`
+const expired = '绑定已过期，请重新授权微信登录'
 
-export default function Account({ onClose, onSignedIn, onSignedOut, onRecover }: {
-  onClose: () => void; onSignedIn: () => void; onSignedOut: () => void; onRecover: () => void
+export default function Account({ onSignedIn, onRecover }: {
+  onSignedIn: () => void; onRecover: () => void
 }) {
   const { t } = useTranslation()
+  const insets = useSafeAreaInsets()
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
-  const [mode, setMode] = useState<LoginMode>('sms')
-  const [recovery, setRecovery] = useState(false)
+  const [entry, setEntry] = useState<AccountEntry>()
+  const registering = entry === 'register'
+  const [methods, setMethods] = useState(false)
+  const [step, setStep] = useState<LoginStep>('phone')
+  const [bindingInfo, setBindingInfo] = useState<WechatBinding>()
+  const [authorization, setAuthorization] = useState<AbortController>()
+  const { recovery, binding, enteringCode, password: usesPassword, contact, mode, codeStep, back, showOtherMethods } = loginFlow(step)
+  const phone = contact === 'sms'
+  const emailRegistration = registering && !phone
+  const [reveal, setReveal] = useState(false)
   const [agreed, setAgreed] = useState(false)
-  const [termsOpen, setTermsOpen] = useState(false)
-  const target = mode === 'email' ? normalizeEmail(account) : account.trim()
-  const cooldown = useCodeCooldown(`${mode}:${target}`)
-  const [profile, setProfile] = useState<UserProfile | undefined>(() => isCloudAuthed() ? getSessionUser() ?? undefined : undefined)
-  const [pending, setPending] = useState(Boolean(getAccessUserId()))
+  const [policy, setPolicy] = useState<'隐私政策' | '用户协议'>()
+  const [supportOpen, setSupportOpen] = useState(false)
+  const [feedback, setFeedback] = useState(false)
+  const [region, setRegion] = useState(false)
+  const target = phone ? account.trim() : normalizeEmail(account)
+  const cooldown = useCodeCooldown(`${binding ? 'bind' : 'login'}:${contact}:${target}`)
+  const [pending, setPending] = useState(false)
   const [error, setError] = useState<{ field: ErrorField; message: string }>()
   const inFlight = useRef(false)
+  useEffect(() => () => authorization?.abort(), [authorization])
 
   function fieldError(field: ErrorField) {
-    return error?.field === field && <Text accessibilityLiveRegion="polite" style={d.error}>{t(error.message)}</Text>
+    return error?.field === field && <Text accessibilityLiveRegion="polite"
+      style={[d.error, field === 'agreement' && styles.agreementError]}>{t(error.message)}</Text>
   }
 
-  const switchMode = useCallback((next: LoginMode, recovering = recovery) => {
-    setMode(next)
-    setRecovery(recovering)
-    if (next !== 'password') setAccount(current => contactError(next, current) ? '' : current)
+  function go(next: LoginStep) {
+    if (inFlight.current) return
+    Keyboard.dismiss()
+    if (loginFlow(next).contact !== contact) setAccount('')
+    setStep(next)
+    setReveal(false)
     setPassword('')
     setCode('')
     setError(undefined)
-  }, [recovery])
+  }
 
-  useEffect(() => subscribeToSessionCleared(() => setProfile(undefined)), [])
+  function leaveBinding() {
+    setBindingInfo(undefined)
+    setAccount('')
+    setCode('')
+    setError(undefined)
+    setStep(bindingInfo?.origin ?? 'phone')
+  }
 
+  function leaveForm() {
+    if (authorization) return authorization.abort()
+    if (pending || inFlight.current) return
+    if (step === 'wechatPhone') return leaveBinding()
+    if (back) return go(back)
+    go('phone')
+    setAccount('')
+    setAgreed(false)
+    setEntry(undefined)
+  }
+
+  const handleBack = useEffectEvent(() => {
+    if (!entry) return false
+    leaveForm()
+    return true
+  })
   useEffect(() => {
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (pending) return true
-      if (!recovery) return false
-      switchMode('password', false)
-      return true
-    })
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => handleBack())
     return () => listener.remove()
-  }, [pending, recovery, switchMode])
-
-  useEffect(() => {
-    const id = getAccessUserId()
-    if (!id) return
-    const controller = new AbortController()
-    const cached = getSessionUser()
-    const load = cached?.id === id ? fetchAccountProfile(id, controller.signal) : restoreSharedSession()
-    void load
-      .then(value => {
-        if (controller.signal.aborted || getAccessUserId() !== id) return
-        if (value?.id !== id) throw new Error('账号信息不匹配，请重新登录。')
-        setProfile(value)
-      })
-      .catch(reason => {
-        if (!controller.signal.aborted) setError({ field: 'general', message: reason instanceof Error ? reason.message : '读取账号失败' })
-      })
-      .finally(() => { if (!controller.signal.aborted) setPending(false) })
-    return () => controller.abort()
   }, [])
 
-  async function signIn() {
-    if (pending || inFlight.current) return
-    const invalid = contactError(mode, account)
+  function showWechatError(message: string) {
+    Alert.alert(t('微信登录'), t(message), [{ text: t('知道了') }], { cancelable: true })
+  }
+
+  function finishLogin() {
+    void flushMachineSessions().catch(() => undefined)
+    setPassword('')
+    setCode('')
+    setBindingInfo(undefined)
+    if (recovery) onRecover()
+    else onSignedIn()
+  }
+
+  async function startWechat() {
+    if (!showOtherMethods || pending || inFlight.current || (step !== 'phone' && step !== 'email')) return
+    Keyboard.dismiss()
+    if (!agreed) return setError({ field: 'agreement', message: '请先阅读并同意用户协议与隐私政策' })
+    const controller = new AbortController()
+    inFlight.current = true
+    setAuthorization(controller)
+    setPending(true)
+    setError(undefined)
+    try {
+      const authCode = await authorizeWechat(controller.signal)
+      if (!authCode || controller.signal.aborted) return
+      setAuthorization(undefined)
+      const result = await loginWithWechatCode(authCode, device)
+      if ('account' in result) {
+        checkAccount(result.account.id)
+        finishLogin()
+      } else {
+        setBindingInfo({ ticket: result.bindTicket, origin: step, expiresAt: Date.now() + 600_000 })
+        setStep('wechatPhone')
+        setPassword('')
+        setReveal(false)
+        setAccount('')
+      }
+    } catch (reason) {
+      showWechatError(reason instanceof Error ? reason.message : '微信授权失败，请重试。')
+    } finally {
+      inFlight.current = false
+      setAuthorization(undefined)
+      setPending(false)
+    }
+  }
+
+  function bindingExpired() {
+    if (!binding || (bindingInfo && Date.now() < bindingInfo.expiresAt)) return false
+    leaveBinding()
+    showWechatError(expired)
+    return true
+  }
+
+  async function signIn(secret: string) {
+    if (emailRegistration || (!usesPassword && !enteringCode) || pending || inFlight.current) return
+    if (bindingExpired()) return
+    const invalid = contactError(contact, account)
     if (invalid) return setError({ field: 'account', message: invalid })
     if (!agreed) return setError({ field: 'agreement', message: '请先阅读并同意用户协议与隐私政策' })
     inFlight.current = true
     setPending(true)
     setError(undefined)
     try {
-      const device = `trainer-${Platform.OS}`
-      const user = await signInTrainer(mode, account, mode === 'password' ? password : code, recovery, device)
-      void flushMachineSessions()
-      setProfile(user)
-      setPassword('')
-      setCode('')
-      if (recovery) onRecover()
-      else onSignedIn()
+      if (binding) {
+        const user = await submitWechatPhone(bindingInfo?.ticket ?? '', target, secret, device)
+        checkAccount(user.id)
+      } else {
+        await signInTrainer(mode, account, secret, recovery, device)
+      }
+      finishLogin()
     } catch (reason) {
+      if (binding && reason instanceof Error && reason.message === expired) {
+        leaveBinding()
+        return showWechatError(expired)
+      }
+      if (enteringCode) setCode('')
       setError({ field: mode === 'password' ? 'password' : 'code', message: reason instanceof Error ? reason.message : '登录失败' })
     } finally {
       inFlight.current = false
@@ -103,145 +184,239 @@ export default function Account({ onClose, onSignedIn, onSignedOut, onRecover }:
   }
 
   async function sendCode() {
-    if (mode === 'password' || cooldown.seconds || pending || inFlight.current) return
-    const invalid = contactError(mode, account)
+    if (!codeStep || pending || inFlight.current) return
+    if (bindingExpired()) return
+    const invalid = contactError(contact, account)
     if (invalid) return setError({ field: 'account', message: invalid })
+    if (!agreed) {
+      Keyboard.dismiss()
+      return setError({ field: 'agreement', message: '请先阅读并同意用户协议与隐私政策' })
+    }
+    if (cooldown.seconds) {
+      if (!enteringCode) go(codeStep)
+      return
+    }
+    Keyboard.dismiss()
     inFlight.current = true
     setPending(true)
     setError(undefined)
     try {
-      const result = await (mode === 'sms' ? sendSmsCode(target) : sendEmailCode(target))
+      const result = await (binding ? sendWechatBindCode(target) : phone ? sendSmsCode(target) : sendEmailCode(target))
       cooldown.start(result.cooldown)
       setCode('')
+      setStep(codeStep)
     } catch (reason) {
-      setError({ field: 'account', message: reason instanceof Error ? reason.message : '获取验证码失败' })
+      setError({ field: enteringCode ? 'code' : 'account', message: reason instanceof Error ? reason.message : '获取验证码失败' })
     } finally {
       inFlight.current = false
       setPending(false)
     }
   }
 
-  async function signOut() {
-    setPending(true)
-    setError(undefined)
-    try {
-      await logoutAccount()
-    } catch {
-      // A failed remote revoke must still sign out on this phone.
-    } finally {
-      setProfile(undefined)
-      setPending(false)
-      onSignedOut()
-    }
-  }
+  if (!entry) return <LoginWelcome onSelect={setEntry}/>
 
-  const accountLabel = t(mode === 'sms' ? '手机号' : mode === 'email' ? '邮箱' : '手机号或邮箱')
-  return <ServicePage title={t(profile ? '我的' : recovery ? '找回密码' : '登录')} disabled={pending}
-    onBack={recovery ? () => switchMode('password', false) : onClose}>
-    <ServiceBrand />
-    {profile ? <>
-      <Text style={styles.nickname}>{profile.nickname}</Text>
-      <ServiceButton kind="destructive" disabled={pending} label={t('退出登录')} onPress={() => void signOut()} />
-    </> : <>
-      <View style={d.card}>
-        <View style={styles.tabs} accessibilityRole="tablist">
-          {([['sms', '手机号'], ['email', '邮箱'], ['password', '密码登录']] as const).map(([key, label]) =>
-            recovery && key === 'password' ? null :
-            <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: mode === key }}
-              disabled={pending} style={[styles.tab, mode === key && styles.selectedTab]}
-              onPress={() => switchMode(key)}>
-              <Text style={mode === key ? styles.active : styles.label}>{t(label)}</Text>
-            </Pressable>
-          )}
+  const title = enteringCode ? (phone ? '手机号验证' : '邮箱验证') : binding ? '绑定手机号' : recovery ? '找回密码' : step === 'phonePassword' ? '手机密码登录'
+    : registering ? '注册' : '登录'
+  const accountLabel = t(phone ? '手机号' : '邮箱账号')
+  const action = usesPassword ? (registering ? '账号注册' : '登录')
+    : recovery || cooldown.seconds ? '继续' : '获取验证码'
+  const disabled = pending || !target || (usesPassword && !password)
+  const Visibility = reveal ? EyeOff : Eye
+  const agreement = <View>
+    <View style={styles.agreement}>
+      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} disabled={pending}
+        style={styles.checkRow} onPress={() => {
+          setAgreed(value => !value)
+          if (error?.field === 'agreement') setError(undefined)
+        }}>
+        <View style={[styles.checkbox, agreed && styles.checked]}>
+          {agreed && <Check color="white" size={14} strokeWidth={3}/>}
         </View>
-        <Text style={styles.label}>{accountLabel}</Text>
-        <View style={styles.inputGroup}>
-          <TextInput accessibilityLabel={accountLabel} style={d.input} autoCapitalize="none" autoCorrect={false}
-            keyboardType={mode === 'sms' ? 'phone-pad' : 'email-address'} maxLength={mode === 'sms' ? 11 : undefined}
-            autoComplete="username" value={account} editable={!pending}
-            onChangeText={value => { setAccount(value); setCode(''); setError(undefined) }} />
-          {fieldError('account')}
-        </View>
-        {mode === 'password' ? <>
-          <Text style={styles.label}>{t('密码')}</Text>
-          <View style={styles.inputGroup}>
-            <TextInput accessibilityLabel={t('密码')} style={d.input} secureTextEntry autoComplete="current-password"
-              maxLength={32} value={password} editable={!pending} onChangeText={value => { setPassword(value); setError(undefined) }} />
-            {fieldError('password')}
-          </View>
-          <Pressable accessibilityRole="button" style={styles.help} disabled={pending}
-            onPress={() => switchMode(account.includes('@') ? 'email' : 'sms', true)}>
-            <Text style={styles.link}>{t('忘记密码')}</Text>
-          </Pressable>
-        </> : <>
-          <Text style={styles.label}>{t('验证码')}</Text>
-          <View style={styles.inputGroup}>
-            <View style={styles.tabs}>
-              <TextInput accessibilityLabel={t('验证码')} style={[d.input, styles.code]} keyboardType="number-pad"
-                autoComplete="one-time-code" maxLength={6} value={code} editable={!pending}
-                onChangeText={value => { setCode(value.replace(/\D/g, '')); setError(undefined) }} />
-              <Pressable accessibilityRole="button" style={styles.send} disabled={pending || cooldown.seconds > 0}
-                onPress={() => void sendCode()}><Text style={cooldown.seconds ? styles.label : styles.link}>{cooldown.seconds
-                  ? t('{{count}} 秒后重发', { count: cooldown.seconds }) : t('获取验证码')}</Text></Pressable>
-            </View>
-            {fieldError('code')}
-          </View>
-          {cooldown.seconds > 0 && <Text accessibilityLiveRegion="polite" style={styles.label}>
-            {t('已发送至 {{target}}。可编辑上方联系方式。', { target: mode === 'sms' ? maskPhone(target) : maskEmail(target) })}
-          </Text>}
-          <Text style={styles.label}>{t(recovery
-            ? '请使用原账号已绑定的手机号或邮箱验证。找回密码流程仅用于已有账号。'
-            : '首次验证此联系方式会创建账号。游客训练记录会保留在本机的游客空间。')}</Text>
-          {recovery && <Pressable accessibilityRole="link" style={styles.help} disabled={pending}
-            onPress={() => void Linking.openURL('https://cloud.thinkfiter.com/fitbestwebsite/#contact')
-              .catch(() => setError({ field: 'general', message: '打开失败，请重试' }))}>
-            <Text style={styles.label}>{t('无法使用已绑定的手机号和邮箱？')} <Text style={styles.link}>{t('联系支持')}</Text></Text>
-          </Pressable>}
-        </>}
-      </View>
-      <View style={styles.agreement}>
-        <Pressable style={styles.checkRow} accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} disabled={pending}
-          onPress={() => { setAgreed(!agreed); setError(undefined) }}>
-          <View style={[styles.checkbox, agreed && styles.checked]}>{agreed && <Check color="#fff" size={13} strokeWidth={3} />}</View>
-          <Text style={styles.label}>{t('我已阅读并同意')}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" disabled={pending} onPress={() => setTermsOpen(true)}><Text style={styles.link}>{t('用户协议与隐私政策')}</Text></Pressable>
-      </View>
-      {fieldError('agreement')}
-      <Pressable accessibilityRole="button" style={d.primary} onPress={() => void signIn()} disabled={pending}>
-        {pending ? <ActivityIndicator color="#fff" /> : <Text style={d.primaryText}>{t(recovery ? '验证并继续' : '登录')}</Text>}
+        <Text style={styles.caption}>{t('我同意 FitBest 的')}</Text>
       </Pressable>
-    </>}
-    {fieldError('general')}
-    <Modal visible={termsOpen} animationType="slide" onRequestClose={() => setTermsOpen(false)}>
+      <Pressable accessibilityRole="link" disabled={pending} onPress={() => setPolicy('隐私政策')} style={styles.legal}>
+        <Text style={styles.link}>{t('隐私政策')}</Text>
+      </Pressable>
+      <Text style={styles.caption}>{t('和')}</Text>
+      <Pressable accessibilityRole="link" disabled={pending} onPress={() => setPolicy('用户协议')} style={styles.legal}>
+        <Text style={styles.link}>{t('用户协议')}</Text>
+      </Pressable>
+    </View>
+    {fieldError('agreement')}
+  </View>
+
+  return <SafeAreaView style={styles.page}>
+    <View style={styles.header}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '返回')} style={styles.back} disabled={pending && !authorization}
+        onPress={leaveForm}>
+        <ArrowLeft size={26} color="#111" strokeWidth={2.2}/>
+      </Pressable>
+      {!back && <Pressable accessibilityRole="button" accessibilityLabel={t('问题反馈')} disabled={pending}
+        onPress={() => { Keyboard.dismiss(); setFeedback(true) }} style={styles.feedback}>
+        <CircleHelp color="#222" size={23} strokeWidth={1.6}/>
+      </Pressable>}
+    </View>
+    <ScrollView key={step} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+      <Text accessibilityRole="header" style={styles.heading}>{t(title)}</Text>
+      {step === 'wechatPhone' && <Text style={styles.bindingHint}>
+        {t('首次微信登录，请验证手机号。验证后会关联该手机号对应的 FitBest 账号，没有账号将自动注册。')}
+      </Text>}
+      {!back && <View accessibilityRole="tablist" style={styles.tabs}>
+        {([['phone', '手机'], ['email', '邮箱']] as const).map(([key, label]) =>
+          <Pressable accessibilityRole="tab" accessibilityState={{ selected: step === key }} key={key}
+            style={styles.tab} disabled={pending} onPress={() => { if (step !== key) go(key) }}>
+            <Text style={[styles.tabText, step === key && styles.active]}>{t(label)}</Text>
+            {step === key && <View style={styles.underline}/>}
+          </Pressable>)}
+      </View>}
+      {enteringCode ? <VerificationEntry phone={phone} target={target} pending={pending}
+        code={code} seconds={cooldown.seconds} error={error?.message}
+        onChange={digits => { setCode(digits); setError(undefined) }}
+        onComplete={digits => void signIn(digits)} onResend={() => void sendCode()}/> : <>
+        <View style={[styles.form, phone && styles.phoneForm, back && styles.secondary]}>
+          <View style={styles.field}>
+            {phone && <Pressable accessibilityRole="button" accessibilityLabel={t('选择区号')}
+              disabled={pending} onPress={() => { Keyboard.dismiss(); setRegion(true) }} style={styles.prefix}>
+              <Text style={styles.number}>+86</Text>
+            </Pressable>}
+            <TextInput accessibilityLabel={accountLabel} style={styles.input} autoCapitalize="none" autoCorrect={false}
+              placeholder={accountLabel} placeholderTextColor="#999a9e" keyboardType={phone ? 'phone-pad' : 'email-address'}
+              maxLength={phone ? 11 : 254} autoComplete={phone ? 'tel' : 'email'} value={account} editable={!pending}
+              onChangeText={value => { setAccount(phone ? value.replace(/\D/g, '') : value); setCode(''); setError(undefined) }}/>
+            {step === 'phone' && !registering && !!account && <Pressable accessibilityRole="button"
+              style={styles.send} disabled={pending} onPress={() => go('phonePassword')}>
+              <Text style={styles.link}>{t('密码登录')}</Text>
+            </Pressable>}
+          </View>
+          {fieldError('account')}
+          {usesPassword && <>
+            <View style={[styles.field, styles.next]}>
+              <TextInput accessibilityLabel={t('密码')} placeholder={t('密码')} placeholderTextColor="#999a9e"
+                style={styles.input} secureTextEntry={!reveal} autoComplete={registering ? 'off' : 'current-password'} autoCapitalize="none" autoCorrect={false}
+                maxLength={32} value={password} editable={!pending} onChangeText={value => { setPassword(value); setError(undefined) }}/>
+              {!!password && <Pressable accessibilityRole="button" accessibilityLabel={t(reveal ? '隐藏密码' : '显示密码')}
+                style={styles.eye} disabled={pending} onPress={() => setReveal(value => !value)}>
+                <Visibility size={22} color="#85858a"/>
+              </Pressable>}
+            </View>
+            {fieldError('password')}
+          </>}
+          <Pressable accessibilityRole="button" disabled={disabled || emailRegistration}
+            accessibilityState={{ busy: pending, disabled: disabled || emailRegistration }}
+            style={({ pressed }) => [styles.primary, step === 'phone' && styles.phoneButton, registering && !phone && styles.registerButton,
+              disabled && !pending && styles.disabled, pressed && styles.pressed]}
+            onPress={() => { Keyboard.dismiss(); void (usesPassword ? signIn(password) : sendCode()) }}>
+            {pending && !authorization ? <ActivityIndicator color="#fff"/> : <Text style={[styles.primaryText, disabled && styles.disabledText]}>{t(action)}</Text>}
+          </Pressable>
+          {usesPassword && !registering && <Pressable style={styles.help} accessibilityRole="button" disabled={pending}
+            onPress={() => go(phone ? 'recoverPhone' : 'recoverEmail')}>
+            <Text style={styles.forgot}>{t('忘记密码？')}</Text>
+          </Pressable>}
+          {recovery && <Pressable accessibilityRole="button" style={styles.help} disabled={pending}
+            onPress={() => { Keyboard.dismiss(); setSupportOpen(true) }}>
+            <Text style={styles.caption}>{t('联系支持')}</Text>
+          </Pressable>}
+        </View>
+        <View style={[styles.footer, { paddingBottom: Math.max(16, 59 - insets.bottom) }]}>
+          {agreement}
+          {showOtherMethods && <>
+            <Pressable style={styles.alternatives} accessibilityRole="button" disabled={pending}
+              onPress={() => { Keyboard.dismiss(); setMethods(true) }}>
+              <Text style={styles.other}>{t('其他登录方式')}</Text>
+            </Pressable>
+            <View style={styles.methods}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '微信授权登录')} style={styles.method}
+                disabled={pending && !authorization} onPress={() => authorization ? authorization.abort() : void startWechat()}>
+                {authorization ? <ActivityIndicator color="#07c160"/> : <WechatMark/>}
+              </Pressable>
+            </View>
+          </>}
+        </View>
+      </>}
+    </ScrollView>
+    {showOtherMethods && methods && <ServiceSheet title={t('其他登录方式')} onClose={() => setMethods(false)}>
+      <ServiceButton label={t('使用手机密码登录')} onPress={() => {
+        setMethods(false)
+        setEntry('login')
+        go('phonePassword')
+      }}/>
+    </ServiceSheet>}
+    {feedback && <LoginFeedback onClose={() => setFeedback(false)}/>}
+    {region && <ServiceSheet title={t('选择区号')} onClose={() => setRegion(false)}>
+      <Pressable accessibilityRole="radio" accessibilityState={{ checked: true }}
+        style={[d.card, d.row]} onPress={() => setRegion(false)}>
+        <Text style={[styles.paragraph, styles.grow]}>{t('中国大陆')}  +86</Text>
+        <Check color="#f62839" size={20}/>
+      </Pressable>
+      <Text style={styles.paragraph}>{t('目前仅支持中国大陆手机号。')}</Text>
+    </ServiceSheet>}
+    {supportOpen && <ServiceSheet title={t('联系支持')} onClose={() => setSupportOpen(false)}>
+      <View style={d.card}>
+        <Text style={styles.paragraph}>{t('可通过 FitBest 官网联系支持。')}</Text>
+        <Text style={styles.caption} selectable>https://cloud.thinkfiter.com/fitbestwebsite/#contact</Text>
+      </View>
+    </ServiceSheet>}
+    {policy && <Modal visible animationType="slide" onRequestClose={() => setPolicy(undefined)}>
       <SafeAreaView style={d.screen}>
-        <DetailHeader title={t('用户协议与隐私政策')} onBack={() => setTermsOpen(false)} />
+        <DetailHeader title={t(policy)} onBack={() => setPolicy(undefined)}/>
         <ScrollView contentContainerStyle={d.content}>
-          {legalSections.map(section => <View key={section.title} style={d.card}>
-            <Text accessibilityRole="header" style={d.section}>{t(section.title)}</Text>
-            {section.body.map(line => <Text key={line} style={styles.paragraph}>{t(line)}</Text>)}
-          </View>)}
+          {legalSections.filter(section => section.title === (policy === '隐私政策' ? '隐私说明' : '用户协议')).map(section =>
+            <View key={section.title} style={d.card}>
+              {section.body.map(line => <Text key={line} style={styles.paragraph}>{t(line)}</Text>)}
+            </View>)}
         </ScrollView>
       </SafeAreaView>
-    </Modal>
-  </ServicePage>
+    </Modal>}
+  </SafeAreaView>
 }
 
 const styles = StyleSheet.create({
-  inputGroup: { gap: 4 },
-  help: { minHeight: 40, justifyContent: 'center', alignSelf: 'flex-end' },
-  nickname: { fontSize: 21, fontWeight: '600', color: '#0e0f11', textAlign: 'center' },
-  label: { color: '#60636a', fontSize: 13, lineHeight: 20 },
-  active: { color: '#111', fontWeight: '700', fontSize: 15 },
-  tabs: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  tab: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: '#f1f2f4' },
-  selectedTab: { borderBottomColor: '#16191c' },
-  send: { maxWidth: '48%', minHeight: 46, justifyContent: 'center', paddingHorizontal: 8 },
-  code: { flex: 1 },
-  agreement: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5, paddingHorizontal: 4 },
-  checkRow: { minHeight: 44, alignItems: 'center', flexDirection: 'row', gap: 7 },
-  checkbox: { alignItems: 'center', justifyContent: 'center', borderColor: '#bcbec2', borderWidth: 1, width: 18, height: 18, borderRadius: 9 },
-  checked: { backgroundColor: '#fb2637', borderColor: '#fb2637' },
-  link: { color: '#ed2236', fontWeight: '500', fontSize: 14 },
+  page: { flex: 1, backgroundColor: '#fff' },
+  header: { height: 56, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  back: { width: 60, height: 56, alignItems: 'center', justifyContent: 'center' },
+  feedback: { width: 48, height: 48, marginRight: 10, alignItems: 'center', justifyContent: 'center' },
+  content: { flexGrow: 1, paddingTop: 20 },
+  heading: { color: '#101012', fontWeight: '800', fontSize: 25, lineHeight: 36, paddingHorizontal: 15 },
+  bindingHint: { color: '#68696e', fontSize: 14, lineHeight: 22, marginTop: 12, paddingHorizontal: 15 },
+  tabs: { flexDirection: 'row', marginTop: 20 },
+  tab: { minWidth: 68, paddingHorizontal: 15, minHeight: 54, alignItems: 'center', justifyContent: 'center' },
+  tabText: { color: '#69696b', fontSize: 16, fontWeight: '500' },
+  active: { color: '#101012', fontWeight: '700' },
+  underline: { position: 'absolute', bottom: 9, width: 32, height: 2, borderRadius: 1, backgroundColor: '#111' },
+  form: { paddingHorizontal: 15, marginTop: 16 },
+  phoneForm: { marginTop: 10 },
+  secondary: { marginTop: 40 },
+  field: { minHeight: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 17, borderRadius: 10, backgroundColor: '#f6f6f7' },
+  next: { marginTop: 36 },
+  input: { flex: 1, minHeight: 48, fontSize: 16, color: '#151619', paddingVertical: 8, paddingHorizontal: 0 },
+  prefix: { minHeight: 46, minWidth: 40, justifyContent: 'center' },
+  number: { color: '#18181a', fontSize: 17, fontWeight: '500' },
+  eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
+  send: { maxWidth: '52%', minHeight: 44, justifyContent: 'center', paddingLeft: 6 },
+  primary: { marginTop: 30, minHeight: 56, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#f62839', borderRadius: 11 },
+  registerButton: { marginTop: 24 },
+  phoneButton: { marginTop: 36 },
+  disabled: { backgroundColor: '#e9e9eb' },
+  disabledText: { color: '#88898c' },
+  primaryText: { color: '#fff', fontSize: 18, fontWeight: '600', textAlign: 'center' },
+  pressed: { opacity: .68 },
+  help: { marginTop: 30, alignSelf: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 10 },
+  forgot: { color: '#55565a', fontSize: 15, fontWeight: '400' },
+  footer: { marginTop: 'auto', paddingHorizontal: 15, paddingTop: 30 },
+  agreement: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', columnGap: 3 },
+  agreementError: { textAlign: 'center' },
+  checkRow: { flexDirection: 'row', alignItems: 'center', minHeight: 36, gap: 16 },
+  checkbox: { width: 20, height: 20, borderRadius: 2, borderColor: '#b9babc', borderWidth: 1.2, alignItems: 'center', justifyContent: 'center' },
+  checked: { backgroundColor: '#f62839', borderColor: '#f62839' },
+  caption: { fontSize: 14, color: '#68696e', lineHeight: 20 },
+  legal: { justifyContent: 'center', minHeight: 36 },
+  link: { fontSize: 14, color: '#ed2335', lineHeight: 20, fontWeight: '500' },
+  alternatives: { minHeight: 44, alignSelf: 'center', justifyContent: 'center' },
+  other: { fontSize: 15, lineHeight: 21, color: '#8f9094', textAlign: 'center' },
+  methods: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingRight: 28, marginTop: 23 },
+  method: { width: 45, height: 45, borderRadius: 23, backgroundColor: '#f5f5f6', justifyContent: 'center', alignItems: 'center' },
   paragraph: { color: '#484a50', fontSize: 14, lineHeight: 23 },
+  grow: { flex: 1 },
 })

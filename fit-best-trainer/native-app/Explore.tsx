@@ -1,5 +1,7 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { ActivityIndicator, AppState, BackHandler, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, AppState, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { BottomSheet } from './BottomSheet'
+import { EmptySportList, SportPreview } from './SportPreview'
 import { useTranslation } from 'react-i18next'
 import { VideoView, useVideoPlayer } from 'expo-video'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -10,117 +12,86 @@ import Heart from 'lucide-react-native/icons/heart'
 import ListFilter from 'lucide-react-native/icons/list-filter'
 import { MACHINE_MAP } from '../src/mock/data'
 import type { MachineType } from '../src/types'
-import { currentUserId } from '../src/utils/auth'
-import { loadJSON, saveJSON } from '../src/utils/storage'
 import { formatDuration } from '../src/utils/stats'
 import {
-  catalogDuration, durationGroup, fetchExploreCatalog, segmentAt, targetMetrics, useExploreCatalog,
-  type CatalogEntry, type ExploreKind, type Segment,
+  catalogDuration, durationGroup, fetchExploreCatalog, landscapes, levels, segmentAt, targetMetrics, useExploreCatalog,
+  type CatalogEntry, type ExploreKind, type ExploreVideo, type Segment,
 } from './exploreCatalog'
 import { useTrainingAwake } from './useTrainingAwake'
 
-const titles = { VOD: '课程训练', SCENIC: '风景视频', PROGRAM: '训练程序' }
+const titles = { VOD: '课程训练', SCENIC: '风景视频' }
 const durations = ['', '≤30', '30–45', '>45']
 
 type Props = {
   machine: MachineType
   kind: ExploreKind
   onClose: () => void
-  resume?: CatalogEntry
   onWatch: () => void
-  onEquipment: (machine: MachineType, resume?: CatalogEntry) => void
 }
 
 function clock(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
 }
 
-export default function Explore(props: Props) {
-  const owner = currentUserId() || 'guest'
-  return <Directory key={JSON.stringify([owner, props.machine, props.kind])} {...props} owner={owner} />
-}
-
-function Directory({ machine: initial, kind, resume, onWatch, onClose, onEquipment, owner }: Props & { owner: string }) {
+export default function Explore({ machine, kind, onWatch, onClose }: Props) {
   const { t } = useTranslation()
-  const [machine, setMachine] = useState(initial)
-  const [selected, setSelected] = useState<CatalogEntry | undefined>(resume)
-  const [playing, setPlaying] = useState(false)
+  const [selected, setSelected] = useState<ExploreVideo>()
   const [tag, setTag] = useState('')
-  const [favoriteOnly, setFavoriteOnly] = useState(false)
   const [duration, setDuration] = useState(0)
   const [filter, setFilter] = useState(false)
-  const favoriteKey = 'fitbest:explore:favorites:' + owner
-  const [favorites, setFavorites] = useState(() => {
-    const ids = loadJSON<string[]>(favoriteKey, [])
-    return Array.isArray(ids) ? ids : []
-  })
+  const [favorites, setFavorites] = useState(false)
+  const [marked, setMarked] = useState<string[]>([])
+  const [preview, setPreview] = useState<string>()
   const { data, loading, error, refresh } = useExploreCatalog(machine)
   const entries = data?.filter(item => item.kind === kind) ?? []
-  const tags = [...new Set(entries.flatMap(item => item.tags).filter(Boolean))]
   const visible = entries.filter(item => (!tag || item.tags.includes(tag)) &&
-    (!favoriteOnly || favorites.includes(item.id)) && (!duration || durationGroup(catalogDuration(item)) === duration))
-  const activeHeart = selected ? favorites.includes(selected.id) : favoriteOnly
-  const backToDirectory = selected !== undefined || machine !== initial
+    (!duration || durationGroup(catalogDuration(item)) === duration))
+  const scenic = kind === 'SCENIC'
 
-  function favorite() {
-    if (!selected) { setFavoriteOnly(!favoriteOnly); return }
-    const next = activeHeart ? favorites.filter(id => id !== selected.id) : [...favorites, selected.id]
-    saveJSON(favoriteKey, next)
-    setFavorites(next)
-  }
-
-  function resetFilters() {
-    setTag('')
-    setDuration(0)
-    setFavoriteOnly(false)
-  }
-
-  function back() {
-    if (playing) setPlaying(false)
-    else if (selected) setSelected(undefined)
-    else if (machine !== initial) { setMachine(initial); resetFilters() }
-    else onClose()
-  }
-
-  const onHardwareBack = useEffectEvent(back)
   useEffect(() => {
-    if (!backToDirectory) return
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { onHardwareBack(); return true })
+    if (!selected) return
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setSelected(undefined); return true })
     return () => subscription.remove()
-  }, [backToDirectory])
+  }, [selected])
 
-  if (selected && !playing) return <ExploreDetail entry={selected} machine={machine} saved={activeHeart}
-    favorite={favorite} onBack={back} onStart={() => setPlaying(true)}
-    onEquipment={() => onEquipment(machine, selected)} onWatch={onWatch} />
+  if (selected) return <>
+    <ExploreDetail entry={selected} machine={machine} marked={marked.includes(selected.id)}
+      onMark={() => setMarked(ids => ids.includes(selected.id) ? ids.filter(id => id !== selected.id) : [...ids, selected.id])}
+      onBack={() => setSelected(undefined)} onWatch={onWatch} onPreview={setPreview}/>
+    {preview && <SportPreview title={t(preview)} onBack={() => setPreview(undefined)}>
+      <ScrollView contentContainerStyle={styles.preview}>
+        <View style={styles.card}>
+          <ExploreCover entry={selected}/>
+          <View style={styles.shade}/>
+          <View style={styles.caption}><Text style={styles.cardTitle}>{selected.title}</Text></View>
+        </View>
+        <Overview entry={selected} machine={machine}/>
+        <SegmentList machine={machine} segments={selected.segments}/>
+        {scenic && <Pressable accessibilityRole="button" style={styles.primary} disabled>
+          <Text style={styles.white}>{t('开始运动')}</Text>
+        </Pressable>}
+      </ScrollView>
+    </SportPreview>}
+  </>
 
-  const equipment = <Pressable accessibilityRole="button" style={styles.action} onPress={() => onEquipment(machine, selected)}>
-    <Text style={styles.actionText}>{t('连接器械')} · {t(MACHINE_MAP[machine].name)}</Text>
-  </Pressable>
-
-  return <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: '#fff' }}>
+  return <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
     <View style={styles.page}>
-    <View style={styles.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.icon} onPress={back}>
-        <ArrowLeft size={26} color="#141719" strokeWidth={2.4} />
-      </Pressable>
-      <Text style={styles.title} numberOfLines={1} accessibilityRole="header">{selected?.title ?? t(titles[kind])}</Text>
-      <Pressable accessibilityRole="button" accessibilityState={{ selected: activeHeart }} style={styles.icon}
-        accessibilityLabel={t(selected ? activeHeart ? '取消收藏' : '收藏' : favoriteOnly ? '显示全部' : '我的收藏')} onPress={favorite}>
-        <Heart size={selected ? 21 : 13} color={activeHeart ? '#f52939' : '#15172a'}
-          fill={activeHeart ? '#f52939' : selected ? 'none' : '#15172a'} style={!selected ? styles.heart : undefined} />
-        {!selected && <ListFilter color={activeHeart ? '#f52939' : '#15172a'} size={21} />}
-      </Pressable>
-    </View>
-    {selected ? <ScrollView contentContainerStyle={styles.details}>
-      {selected.kind === 'PROGRAM' ? <Program initial={selected} machine={machine} />
-        : <Video entry={selected} machine={machine} />}
-    </ScrollView> : <>
-      {kind === 'SCENIC' && !!tags.length && <View>
+      <View style={styles.header}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.icon} onPress={onClose}>
+          <ArrowLeft size={26} color="#141719" strokeWidth={2.4} />
+        </Pressable>
+        <Text style={styles.title} numberOfLines={1} accessibilityRole="header">{t(titles[kind])}</Text>
+        <Pressable onPress={() => setFavorites(true)} accessibilityRole="button" style={styles.icon} accessibilityLabel={t('我的收藏')}>
+          <Heart size={13} color="#15172a" fill="#15172a" style={styles.heart} />
+          <ListFilter color="#15172a" size={21} />
+        </Pressable>
+      </View>
+      {scenic && <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipList}>
-          {['', ...tags].map(label => <Pressable key={label} accessibilityRole="button"
-            accessibilityState={{ selected: label === tag }} onPress={() => setTag(label)}
-            style={[styles.chip, label === tag && styles.highlight]}>
-            <Text style={[styles.actionText, label === tag && { color: 'white' }]}>{label || t('全部')}</Text>
+          {['', ...landscapes].map(label => <Pressable key={label} accessibilityRole="button"
+            accessibilityState={{ selected: label === tag }}
+            onPress={() => setTag(label)} style={[styles.chip, label === tag && styles.highlight]}>
+            <Text style={[styles.actionText, label === tag && styles.white]}>{t(label || '全部')}</Text>
           </Pressable>)}
         </ScrollView>
       </View>}
@@ -129,36 +100,35 @@ function Directory({ machine: initial, kind, resume, onWatch, onClose, onEquipme
         renderItem={({ item }) => <ContentCard entry={item} machine={machine} onPress={() => setSelected(item)} />}
         ListEmptyComponent={<View style={styles.empty}>
           {loading ? <ActivityIndicator size="large" /> : <>
-            <Text style={styles.section}>{t(MACHINE_MAP[machine].name)}</Text>
-            <Text style={styles.muted}>{t(error || (!entries.length ? '暂无已发布内容。' : favoriteOnly ? '暂无符合条件的收藏' : '暂无符合条件的内容'))}</Text>
-            {entries.length ? <Pressable accessibilityRole="button" style={styles.primary} onPress={resetFilters}>
+            <Text style={styles.muted}>{t(error || (!entries.length ? '暂无已发布内容。' : '暂无符合条件的内容'))}</Text>
+            {!!(duration || tag) && <Pressable accessibilityRole="button" style={styles.primary}
+              onPress={() => { setTag(''); setDuration(0) }}>
               <Text style={styles.white}>{t('显示全部')}</Text>
-            </Pressable> : <>
-              {!error && machine !== 'treadmill' && <Pressable accessibilityRole="button" style={styles.primary}
-                onPress={() => { resetFilters(); setMachine('treadmill') }}>
-                <Text style={styles.white}>{t('跑步机')} · {t(titles[kind])}</Text>
-              </Pressable>}
-              <Pressable accessibilityRole="button" style={styles.action} onPress={refresh}>
-                <Text style={styles.actionText}>{t('重试')}</Text>
-              </Pressable>
-              {equipment}
-            </>}
+            </Pressable>}
+            {!!error && <Pressable accessibilityRole="button" style={styles.action} onPress={refresh}>
+              <Text style={styles.actionText}>{t('重试')}</Text>
+            </Pressable>}
           </>}
         </View>} />
-      {entries.length > 0 && <Pressable accessibilityRole="button" style={styles.filter} onPress={() => setFilter(true)}>
+      <Pressable accessibilityRole="button" style={styles.filter} onPress={() => setFilter(true)}>
         <ListFilter size={17} strokeWidth={3} color={duration || tag ? '#f52939' : '#111'} />
-        <Text style={styles.actionText}>{duration ? durations[duration] + ' ' + t('分钟').trim() : tag || t('筛选')}</Text>
-      </Pressable>}
-      {filter && <ExploreFilter tags={tags} initial={{ duration, tag }} onClose={() => setFilter(false)}
-        onApply={next => { setTag(next.tag); setDuration(next.duration); setFilter(false) }} />}
-    </>}
+        <Text style={styles.actionText}>{duration ? durations[duration] + ' ' + t('分钟').trim() : t('筛选')}</Text>
+      </Pressable>
+      {favorites && <SportPreview title={t('我的收藏')} onBack={() => setFavorites(false)}>
+        <FlatList data={entries.filter(item => marked.includes(item.id))} contentContainerStyle={styles.preview}
+          keyExtractor={item => item.id}
+          renderItem={({item}) => <ContentCard entry={item} machine={machine} onPress={() => setSelected(item)}/>}
+          ListEmptyComponent={<EmptySportList icon={<Heart size={48} color="#cbcbce" strokeWidth={1.6}/>} label={t('暂无符合条件的收藏')}/>}/>
+      </SportPreview>}
+      {filter && <ExploreFilter scenic={scenic} initial={{ duration, tag }} onClose={() => setFilter(false)}
+        onApply={next => { setTag(next.tag); setDuration(next.duration) }} />}
     </View>
   </SafeAreaView>
 }
 
 type Filters = { duration: number; tag: string }
-function ExploreFilter({ initial, tags, onApply, onClose }: {
-  initial: Filters; tags: string[]; onApply: (value: Filters) => void; onClose: () => void
+function ExploreFilter({ initial, scenic, onApply, onClose }: {
+  initial: Filters; scenic: boolean; onApply: (value: Filters) => void; onClose: () => void
 }) {
   const { t } = useTranslation()
   const [duration, setDuration] = useState(initial.duration)
@@ -168,20 +138,18 @@ function ExploreFilter({ initial, tags, onApply, onClose }: {
       style={[styles.choice, active && styles.selected]} onPress={select}>
       <Text numberOfLines={2} style={[styles.choiceLabel, active && styles.red]}>{label}</Text>
     </Pressable>
-  return <Modal transparent visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-    <View style={styles.overlay}>
-      <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} style={StyleSheet.absoluteFill} onPress={onClose}/>
-      <SafeAreaView edges={['bottom']} style={styles.sheet}>
+  return <BottomSheet onClose={onClose} style={styles.sheet}>{close => <>
         <View style={styles.sheetTitle}>
           <Text style={styles.title} accessibilityRole="header">{t('筛选')}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} onPress={onClose} style={styles.close} hitSlop={9}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} onPress={() => close()} style={styles.close} hitSlop={9}>
             <X size={15} color="#141518" />
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={styles.options}>
-          {tags.length > 0 && <View style={styles.group}>
-            <Text style={styles.section}>{t('标签')}</Text>
-            <View style={styles.grid}>{tags.map(item => choice(item, tag === item, () => setTag(tag === item ? '' : item)))}</View>
+          {!scenic && <View style={styles.group}>
+            <Text style={styles.section}>{t('等级')}</Text>
+            <View style={styles.grid}>{levels.map(item => choice(t(item), tag === item,
+              () => setTag(tag === item ? '' : item)))}</View>
           </View>}
           <View style={styles.group}>
             <Text style={styles.section}>{t('时长')}</Text>
@@ -189,21 +157,20 @@ function ExploreFilter({ initial, tags, onApply, onClose }: {
               choice(label + ' ' + t('分钟').trim(), duration === index + 1, () => setDuration(duration === index + 1 ? 0 : index + 1)))}</View>
           </View>
         </ScrollView>
-        <Pressable accessibilityRole="button" style={[styles.primary, styles.apply]} onPress={() => onApply({ tag, duration })}>
+        <Pressable accessibilityRole="button" style={[styles.primary, styles.apply]} onPress={() => close(() => onApply({ tag, duration }))}>
           <Text style={styles.white}>{t('筛选')}</Text>
         </Pressable>
-      </SafeAreaView>
-    </View>
-  </Modal>
+  </>}</BottomSheet>
 }
 
-function ContentCard({ entry, machine, onPress }: { entry: CatalogEntry; machine: MachineType; onPress: () => void }) {
+function ContentCard({ entry, machine, onPress }: { entry: ExploreVideo; machine: MachineType; onPress: () => void }) {
   const { t } = useTranslation()
   const scenic = entry.kind === 'SCENIC'
   const values = entry.segments.map(segment => targetMetrics(machine, segment)[0]?.value ?? 0)
   const peak = Math.max(...values, 1)
   const duration = catalogDuration(entry)
-  const meta = [duration && formatDuration(duration), entry.tags[0], entry.coach, t(MACHINE_MAP[machine].name)]
+  const level = levels.find(label => entry.tags.includes(label))
+  const meta = [duration && formatDuration(duration), !scenic && level && t(level)]
   return <Pressable accessibilityRole="button" style={styles.card} onPress={onPress}>
     <ExploreCover key={entry.imageUrl} entry={entry} />
     <View style={[styles.shade, scenic && { backgroundColor: '#0004' }]} />
@@ -233,10 +200,10 @@ function Overview({ entry, machine }: { entry: CatalogEntry; machine: MachineTyp
   </View>
 }
 
-function SegmentList({ machine, segments, position }: { machine: MachineType; segments: Segment[]; position: number }) {
+function SegmentList({ machine, segments, position }: { machine: MachineType; segments: Segment[]; position?: number }) {
   const { t } = useTranslation()
   if (!segments.length) return null
-  const active = segmentAt(segments, position)
+  const active = position === undefined ? -1 : segmentAt(segments, position)
   return <View style={styles.panel}>
     <Text style={styles.section}>{t('训练分段')}</Text>
     {segments.map((segment, index) => {
@@ -253,7 +220,8 @@ function SegmentList({ machine, segments, position }: { machine: MachineType; se
   </View>
 }
 
-function Video({ entry, machine }: { entry: CatalogEntry; machine: MachineType }) {
+// Kept outside the FitShow navigation until media playback matches that flow.
+export function Video({ entry, machine }: { entry: CatalogEntry; machine: MachineType }) {
   const [attempt, setAttempt] = useState(0)
   const [time, setTime] = useState(0)
   return <>
@@ -285,7 +253,7 @@ function Player({ uri, onTime, onRetry }: { uri?: string; onTime: (seconds: numb
   return <VideoView player={player} nativeControls contentFit="contain" style={styles.video} />
 }
 
-function Program({ initial, machine }: { initial: CatalogEntry; machine: MachineType }) {
+export function Program({ initial, machine }: { initial: CatalogEntry; machine: MachineType }) {
   const { t } = useTranslation()
   const [entry, setEntry] = useState(initial)
   const [elapsed, setElapsed] = useState(0)
@@ -357,6 +325,8 @@ function Program({ initial, machine }: { initial: CatalogEntry; machine: Machine
 }
 
 const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#fff' },
+  preview: { padding: 15, gap: 14, paddingBottom: 32 },
   page: { flex: 1, backgroundColor: '#f8f8f8' },
   header: { height: 56, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff' },
   icon: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
@@ -371,7 +341,6 @@ const styles = StyleSheet.create({
   chart: { position: 'absolute', left: 14, right: 14, bottom: 8, flexDirection: 'row', alignItems: 'flex-end' },
   filter: { position: 'absolute', bottom: 32, alignSelf: 'center', flexDirection: 'row', gap: 4, paddingHorizontal: 26,
     minWidth: 116, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: 25, backgroundColor: '#fff', elevation: 4 },
-  overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#fff', maxHeight: '85%', paddingHorizontal: 15, borderTopLeftRadius: 14, borderTopRightRadius: 14 },
   sheetTitle: { flexDirection: 'row', alignItems: 'center', height: 66, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ebebee' },
   close: { position: 'absolute', right: 5, borderRadius: 15, width: 30, height: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eee' },
@@ -385,7 +354,6 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 16, minHeight: 36, justifyContent: 'center', borderRadius: 18, backgroundColor: '#eeeef0' },
   empty: { paddingTop: 110, gap: 15, alignItems: 'center' },
   muted: { fontSize: 13, lineHeight: 20, color: '#73767e' },
-  details: { padding: 15, paddingBottom: 32, gap: 15 },
   panel: { padding: 16, backgroundColor: '#fff', borderRadius: 13, gap: 10 },
   section: { color: '#151719', fontSize: 18, fontWeight: '700' },
   description: { fontSize: 14, color: '#25272d', lineHeight: 22 },

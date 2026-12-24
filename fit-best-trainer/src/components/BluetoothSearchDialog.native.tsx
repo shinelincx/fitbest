@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AccessibilityInfo, Animated, AppState, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Animated, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useTranslation } from 'react-i18next'
+import { useSheetMotion } from './useSheetMotion.native'
 import Bluetooth from 'lucide-react-native/icons/bluetooth'
 import BluetoothSearching from 'lucide-react-native/icons/bluetooth-searching'
+import ArrowLeft from 'lucide-react-native/icons/arrow-left'
+import HeartPulse from 'lucide-react-native/icons/heart-pulse'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { nativeBleTransport } from '../platform/ble/index.native'
 import { startSearchRound } from '../platform/ble/searchRound'
@@ -13,8 +16,6 @@ export type { BluetoothSearchRequest } from '../platform/ble/searchRequest'
 
 const Sheet = Animated.createAnimatedComponent(SafeAreaView)
 const SHEET_FRACTION = 0.6
-const FADE_MS = 200
-const SLIDE_MS = 300
 
 const quickHints = [
   '请开启手机蓝牙权限，若系统提示需要位置权限，请一并允许',
@@ -56,53 +57,7 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
   const close = () => finish.current(null)
   const sheetHeight = Math.ceil(useWindowDimensions().height * SHEET_FRACTION)
   const dragStart = useRef(0)
-  const [shade] = useState(() => new Animated.Value(quick ? 0 : 1))
-  const [position] = useState(() => new Animated.Value(quick ? 0 : 1))
-  const translateY = useMemo(() => position.interpolate({
-    inputRange: [0, 1], outputRange: [sheetHeight, 0], extrapolate: 'clamp',
-  }), [position, sheetHeight])
-  const motion = useRef<Animated.CompositeAnimation | null>(null)
-  const closing = useRef(false)
-  const [shown, setShown] = useState(false)
-  const [reduced, setReduced] = useState(false)
-  const skipMotion = useRef(false)
-
-  const transition = useCallback((open: boolean) => {
-    motion.current?.stop()
-    const toValue = open ? 1 : 0
-    // On dismissal the backdrop must stay visible until the sheet clears the screen.
-    const easing = open ? Easing.out(Easing.cubic) : Easing.inOut(Easing.quad)
-    const animation = Animated.parallel([
-      Animated.timing(shade, { toValue, duration: FADE_MS, easing: open ? Easing.linear : easing, useNativeDriver: true }),
-      Animated.timing(position, { toValue, duration: open ? SLIDE_MS : FADE_MS, easing, useNativeDriver: true }),
-    ])
-    motion.current = animation
-    return new Promise<void>(resolve => animation.start(() => resolve()))
-  }, [position, shade])
-
-  useEffect(() => {
-    if (!shown || !quick) return
-    let mounted = true
-    void AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then(reduce => {
-      if (!mounted || closing.current) return
-      skipMotion.current = reduce
-      if (reduce) {
-        setReduced(true)
-        shade.setValue(1)
-        position.setValue(1)
-      } else void transition(true)
-    })
-    return () => {
-      mounted = false
-      motion.current?.stop()
-    }
-  }, [shown, quick, transition, position, shade])
-
-  const onClosing = useCallback(async () => {
-    closing.current = true
-    if (!skipMotion.current && AppState.currentState === 'active') await transition(false)
-  }, [transition])
-
+  const { shade, position, translateY, closing, stopMotion, setShown, reduced, onClosing, transition } = useSheetMotion(quick, sheetHeight)
   function resetDrag() {
     if (closing.current) return
     if (reduced) {
@@ -115,21 +70,22 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
     interacting.current = false
     const search = startSearchRound({
       request, transport: nativeBleTransport, previous: stopped.current, showAll,
+      isForeground: () => AppState.currentState !== 'background',
       onClosing: quick ? onClosing : undefined,
       interacting: () => interacting.current, onDevices: setDevices, onTimeout: () => setTimedOut(true),
     })
     finish.current = search.finish
     const lifecycle = AppState.addEventListener('change', state => {
       if (state === 'background') {
-        search.finish(null)
-        motion.current?.stop()
+        search.background()
+        if (closing.current) stopMotion()
       }
     })
     return () => {
       lifecycle.remove()
       stopped.current = search.dispose()
     }
-  }, [request, round, showAll, quick, onClosing])
+  }, [request, round, showAll, quick, onClosing, stopMotion, closing])
 
   if (request.autoSelect) return null
 
@@ -145,6 +101,42 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
     setTimedOut(false)
     setRound(value => value + 1)
   }
+  if (request.heartRate) return <Modal visible animationType="fade" statusBarTranslucent navigationBarTranslucent
+    onShow={() => setShown(true)} onRequestClose={close}>
+    <SafeAreaView style={styles.heartPage} accessibilityViewIsModal onAccessibilityEscape={close}>
+      <Pressable style={styles.back} accessibilityRole="button" accessibilityLabel={t('返回')} onPress={close}>
+        <ArrowLeft size={26} color="#131516"/>
+      </Pressable>
+      <View style={styles.heartHeader}>
+        <Text accessibilityRole="header" style={styles.heartTitle}>{t('心率设备')}</Text>
+        {!empty && !timedOut && <ActivityIndicator color="#fa283a"/>}
+      </View>
+      {empty && !timedOut ? <View style={styles.heartScan}>
+        <ScanningBadge reduced={reduced}/>
+      </View> : <ScrollView contentContainerStyle={styles.heartResults}
+        onScrollBeginDrag={() => { interacting.current = true }} onScrollEndDrag={() => { interacting.current = false }}>
+        {empty ? <View style={styles.noSensor}>
+          <HeartPulse color="#fb2637" size={44} strokeWidth={1.5}/>
+          <Text style={styles.device}>{t('未发现设备')}</Text>
+          <Text style={styles.hint}>{t('请佩戴心率带或开启手表的心率广播。')}</Text>
+          <Text style={styles.hint}>{t('设备需支持标准蓝牙心率服务（HRS）。')}</Text>
+        </View> : devices.map(device => <Pressable key={device.id} accessibilityRole="button"
+          onPressIn={() => { interacting.current = true }} onPressOut={() => { interacting.current = false }}
+          onPress={() => finish.current(device)} style={styles.heartRow}>
+          <HeartPulse size={29} color="#25262a" strokeWidth={1.6}/>
+          <Text style={[styles.detail, styles.device]} numberOfLines={2}>{device.name || t('未命名设备')}</Text>
+          <View style={styles.connect}><Text style={styles.connectLabel}>{t('连接')}</Text></View>
+        </Pressable>)}
+      </ScrollView>}
+      {(timedOut || showAll) && <Pressable accessibilityRole="button" onPress={() => retry(true)} style={styles.action}>
+        <Text style={styles.hint}>{t(showAll ? '支持标准蓝牙心率服务的设备' : '找不到设备？显示附近全部蓝牙设备')}</Text>
+      </Pressable>}
+      {timedOut && <Pressable accessibilityRole="button" onPress={() => retry()} style={styles.heartRetry}>
+        <Text style={styles.device}>{t('重新搜索')}</Text>
+      </Pressable>}
+    </SafeAreaView>
+  </Modal>
+
   return <Modal transparent animationType={quick ? 'none' : 'slide'} visible onRequestClose={close}
     onShow={quick ? () => setShown(true) : undefined} statusBarTranslucent navigationBarTranslucent={quick}>
     <View style={styles.overlay}>
@@ -155,7 +147,7 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
         <View onStartShouldSetResponder={() => quick && !closing.current}
           onResponderGrant={event => {
             if (closing.current) return
-            motion.current?.stop()
+            stopMotion()
             dragStart.current = event.nativeEvent.pageY
           }}
           onResponderMove={event => {
@@ -217,6 +209,17 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
 }
 
 const styles = StyleSheet.create({
+  heartPage: { flex: 1, backgroundColor: '#f8f8f8', paddingHorizontal: 20 },
+  back: { width: 46, height: 56, marginLeft: -15, alignItems: 'center', justifyContent: 'center' },
+  heartHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 29 },
+  heartTitle: { fontSize: 22, color: '#111', fontWeight: '700' },
+  heartScan: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: '42%' },
+  heartResults: { flexGrow: 1, gap: 14, paddingVertical: 14 },
+  heartRow: { flexDirection: 'row', alignItems: 'center', gap: 19, minHeight: 94, borderRadius: 14, padding: 20, backgroundColor: 'white' },
+  noSensor: { flex: 1, gap: 14, justifyContent: 'center', alignItems: 'center', paddingBottom: 38 },
+  connect: { minHeight: 30, paddingHorizontal: 21, justifyContent: 'center', backgroundColor: '#fb2637', borderRadius: 19 },
+  connectLabel: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  heartRetry: { minHeight: 60, marginBottom: 20, backgroundColor: '#fff', borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   overlay: { flex: 1, justifyContent: 'flex-end' },
   shade: { ...StyleSheet.absoluteFill, backgroundColor: '#0008' },
   sheet: { height: `${SHEET_FRACTION * 100}%`, paddingHorizontal: 20, borderTopLeftRadius: 14, borderTopRightRadius: 14, backgroundColor: 'white' },

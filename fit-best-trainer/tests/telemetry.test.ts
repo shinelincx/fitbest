@@ -111,6 +111,20 @@ describe('NewAiFitbest 跑步机私有协议', () => {
 })
 
 describe('FTMS 与心率协议', () => {
+  it.each([
+    ['跑步机', parseTreadmillData, [0x81, 0x05]],
+    ['划船机', parseRowerData, [0x01, 0x0b]],
+    ['单车', parseIndoorBikeData, [0x01, 0x0b]],
+    ['椭圆机', parseCrossTrainerData, [0x01, 0x2c, 0]],
+    ['楼梯机', parseClimberData, [0x61, 0x01]],
+    ['踏步机', (data: Uint8Array) => parseClimberData(data, true), [0xb1, 0]],
+  ] as const)('%s 区分缺测热量与零，保持后续心率和时间的偏移', (_, parse, flags) => {
+    const read = (total: number) => parse(packet(...flags, total & 0xff, total >> 8, 4, 2, 8, 126, 0x2c, 1))
+    expect(read(0xffff)).toStrictEqual({ calories: undefined, heartRate: 126, elapsedTime: 300 })
+    expect(read(0)).toStrictEqual({ calories: 0, heartRate: 126, elapsedTime: 300 })
+    expect(read(350)).toStrictEqual({ calories: 350, heartRate: 126, elapsedTime: 300 })
+  })
+
   it('解析跑步机速度、距离和器械时间', () => {
     const data = packet(0x04, 0x04, 0xd2, 0x04, 0x01, 0x02, 0x03, 0x2c, 0x01)
     expect(parseTreadmillData(data)).toEqual({ speed: 12.34, distance: 0x030201, elapsedTime: 300 })

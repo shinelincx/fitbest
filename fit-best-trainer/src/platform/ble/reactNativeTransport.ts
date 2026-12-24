@@ -1,8 +1,16 @@
 import { fromByteArray, toByteArray } from 'base64-js'
 import { PermissionsAndroid, Platform } from 'react-native'
-import { BleManager, State, type Device, type Subscription } from 'react-native-ble-plx'
+import { BleAndroidErrorCode, BleErrorCode, BleManager, ScanMode, State, type Device, type Subscription } from 'react-native-ble-plx'
+import { connectWithGattRetry } from './connectWithGattRetry'
 import type { BleCharacteristic, BleConnection, BleDeviceRef } from './types'
 import { normalizeUuid } from './uuid'
+
+// ble-plx reports Android GATT status 133 (0x85) separately from its display message.
+function isGatt133(error: unknown) {
+  return typeof error === 'object' && error !== null &&
+    'androidErrorCode' in error && error.androidErrorCode === BleAndroidErrorCode.Error &&
+    'errorCode' in error && (error.errorCode === BleErrorCode.DeviceDisconnected || error.errorCode === BleErrorCode.DeviceConnectionFailed)
+}
 
 export class ReactNativeBleTransport {
   private manager?: BleManager
@@ -24,12 +32,15 @@ export class ReactNativeBleTransport {
 
   async startScan(services: string[], onDevice: (device: BleDeviceRef, services: string[]) => void, onError: (error: Error) => void, allowDuplicates = false) {
     const manager = await this.ready()
-    await manager.startDeviceScan(services.length ? services.map(normalizeUuid) : null, { allowDuplicates }, (error, device) => {
+    // Before API 26, ble-plx maps RxAndroidBle's LEGACY_UNKNOWN to false.
+    const legacyScan = Platform.OS === 'android' && Platform.Version < 26
+    const options = Platform.OS === 'android' ? { allowDuplicates, scanMode: ScanMode.Balanced } : { allowDuplicates }
+    await manager.startDeviceScan(services.length ? services.map(normalizeUuid) : null, options, (error, device) => {
       if (error) onError(error)
-      if (device?.isConnectable !== false && device) {
+      if (device && (legacyScan || device.isConnectable !== false)) {
         onDevice({
           id: device.id,
-          name: device.name ?? device.localName ?? undefined,
+          name: device.name || device.localName || undefined,
           localName: device.localName ?? undefined,
           rssi: device.rssi ?? undefined,
         }, device.serviceUUIDs ?? [])
@@ -41,10 +52,14 @@ export class ReactNativeBleTransport {
     await this.manager?.stopDeviceScan()
   }
 
-  async connect(ref: BleDeviceRef, onDisconnect: () => void): Promise<BleConnection> {
+  async connect(ref: BleDeviceRef, onDisconnect: () => void, isCancelled?: () => boolean): Promise<BleConnection> {
     const manager = await this.ready()
-    const device = await manager.connectToDevice(ref.id, { timeout: 15_000 })
+    const cancelled = () => this.manager !== manager || !!isCancelled?.()
+    const device = await connectWithGattRetry(
+      Platform.OS, () => manager.connectToDevice(ref.id, { timeout: 15_000 }), isGatt133, cancelled,
+    )
     try {
+      if (cancelled()) throw new Error('BLE connection cancelled')
       await device.discoverAllServicesAndCharacteristics()
       const services = new Set((await device.services()).map(service => normalizeUuid(service.uuid)))
       const listener = device.onDisconnected(() => onDisconnect())
@@ -81,10 +96,11 @@ export class ReactNativeBleTransport {
 }
 
 function createCharacteristic(device: Device, service: string, uuid: string): BleCharacteristic {
-  let subscription: Subscription | undefined
+  let subscription: { listener?: Subscription } | undefined
   function unsubscribe() {
-    subscription?.remove()
+    const old = subscription
     subscription = undefined
+    old?.listener?.remove()
   }
   return {
     async read() {
@@ -92,16 +108,21 @@ function createCharacteristic(device: Device, service: string, uuid: string): Bl
       if (value === null) throw new Error('蓝牙特征值为空。')
       return toByteArray(value)
     },
-    async startNotifications(callback) {
+    async startNotifications(callback, onError) {
       unsubscribe()
-      const current = device.monitorCharacteristicForService(service, uuid, (error, characteristic) => {
+      const current: { listener?: Subscription } = {}
+      subscription = current
+      current.listener = device.monitorCharacteristicForService(service, uuid, (error, characteristic) => {
+        // Cancelling a previous monitor can deliver a late error to its listener.
+        if (subscription !== current) return
         if (error) {
           unsubscribe()
+          onError?.(error)
           return
         }
         if (characteristic?.value) callback(toByteArray(characteristic.value))
       })
-      subscription = current
+      if (subscription !== current) current.listener.remove()
       return () => {
         if (subscription === current) unsubscribe()
       }

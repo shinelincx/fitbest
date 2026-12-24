@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiBase, fetchApi } from '../src/api/clientPlatform'
 import type { MachineType } from '../src/types'
+import { isSportMachine } from './showMachines'
 
-export type ExploreKind = 'VOD' | 'SCENIC' | 'PROGRAM'
+export type ExploreKind = 'VOD' | 'SCENIC'
 export type Segment = {
   title: string
   seconds: number
@@ -12,7 +13,7 @@ export type Segment = {
 }
 export type CatalogEntry = {
   id: string
-  kind: ExploreKind
+  kind: ExploreKind | 'PROGRAM'
   title: string
   description?: string | null
   coach?: string | null
@@ -22,6 +23,10 @@ export type CatalogEntry = {
   videoUrl?: string
   segments: Segment[]
 }
+
+export type ExploreVideo = CatalogEntry & { kind: ExploreKind }
+export const levels = ['初级', '中级', '高级'] as const
+export const landscapes = ['海滨', '城市', '森林', '山脉', '景区'] as const
 
 // The server returns /api/v1/... paths. Keep the native gateway prefix, including /fit-best.
 function mediaPath(id: string, asset: 'image' | 'video', path?: string | null) {
@@ -44,7 +49,18 @@ function parseEntry(item: CatalogEntry): CatalogEntry {
   }
 }
 
-export async function fetchExploreCatalog(machine: MachineType, controller: AbortController): Promise<CatalogEntry[]> {
+export function fetchExploreCatalog(machine: MachineType, controller: AbortController): Promise<CatalogEntry[]> {
+  return fetchCatalog(machine, controller, false)
+}
+
+export async function fetchExploreVideos(machine: MachineType, controller: AbortController): Promise<ExploreVideo[]> {
+  if (!isSportMachine(machine)) return []
+  return fetchCatalog(machine, controller, true)
+}
+
+function fetchCatalog(machine: MachineType, controller: AbortController, videosOnly: true): Promise<ExploreVideo[]>
+function fetchCatalog(machine: MachineType, controller: AbortController, videosOnly: false): Promise<CatalogEntry[]>
+async function fetchCatalog(machine: MachineType, controller: AbortController, videosOnly: boolean): Promise<CatalogEntry[]> {
   const timer = setTimeout(() => controller.abort(), 12000)
   try {
     const response = await fetchApi(`${apiBase}/equipment-content?machineType=${encodeURIComponent(machine)}`, {
@@ -53,7 +69,8 @@ export async function fetchExploreCatalog(machine: MachineType, controller: Abor
     if (!response.ok) throw Error('内容加载失败')
     const raw = await response.json()
     if (!Array.isArray(raw)) throw Error('内容格式有误')
-    return raw.filter(item => item && ['VOD', 'SCENIC', 'PROGRAM'].includes(item.kind)).map(parseEntry)
+    return raw.filter(item => item && (!item.machineType || item.machineType === machine) &&
+      (item.kind === 'VOD' || item.kind === 'SCENIC' || (!videosOnly && item.kind === 'PROGRAM'))).map(parseEntry)
   } finally {
     clearTimeout(timer)
   }
@@ -61,7 +78,7 @@ export async function fetchExploreCatalog(machine: MachineType, controller: Abor
 
 export function useExploreCatalog(machine: MachineType | undefined) {
   const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<{ key: string; data?: CatalogEntry[]; error?: string }>()
+  const [result, setResult] = useState<{ key: string; data?: ExploreVideo[]; error?: string }>()
   const key = machine && machine + ':' + attempt
   const refresh = useCallback(() => setAttempt(value => value + 1), [])
 
@@ -69,7 +86,7 @@ export function useExploreCatalog(machine: MachineType | undefined) {
     if (!machine || !key) return
     let active = true
     const controller = new AbortController()
-    void fetchExploreCatalog(machine, controller).then(data => {
+    void fetchExploreVideos(machine, controller).then(data => {
       if (active) setResult({ key, data })
     }).catch(() => {
       if (active) setResult({ key, error: '内容加载失败，请重试。' })

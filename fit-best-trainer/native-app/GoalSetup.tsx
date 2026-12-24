@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+import { Animated, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
@@ -8,7 +8,8 @@ import X from 'lucide-react-native/icons/x'
 import Svg, { Circle, Path } from 'react-native-svg'
 import { useDevices } from '../src/context/DeviceContext'
 import type { MachineType } from '../src/types'
-import { getPrefs, updatePrefs } from '../src/utils/prefs'
+import { BottomSheet } from './BottomSheet'
+import WorkoutMusic from './WorkoutMusic'
 import { goalOptions, goalSettings, parseCustomGoal, type GoalKind } from './goalTarget'
 import type { TrainingSettings } from './useMachineWorkout'
 
@@ -48,7 +49,7 @@ function GoalWheel({ kind, options, selected, unit, step, onChange }: {
         const inputRange = [-2, -1, 0, 1, 2].map(delta => step * (index + delta))
         const scale = offset.interpolate({ inputRange, outputRange: [0.42, 0.59, 1, 0.59, 0.42], extrapolate: 'clamp' })
         const color = offset.interpolate({ inputRange, outputRange: ['#e5e5e5', '#999', accent, '#999', '#e5e5e5'], extrapolate: 'clamp' })
-        const text = kind === 'distance' ? value.toFixed(1) : String(value)
+        const text = kind === 'distance' && Number.isInteger(value) ? value.toFixed(1) : String(value)
         return <Pressable key={value} accessibilityRole="button" accessibilityLabel={text + ' ' + unit}
           accessibilityState={{ selected: selected === value }} style={[styles.option, { height: step }]}
           onPress={() => {
@@ -82,16 +83,14 @@ function GoalWatch({ onWatch }: Pick<Props, 'onWatch'>) {
   </Pressable>
 }
 
-function GoalActions({ sound, toggle, start }: { sound: boolean; toggle: () => void; start?: () => void }) {
+function GoalActions({ music, start }: { music: () => void; start?: () => void }) {
   const { t } = useTranslation()
   return <View style={styles.actions}>
     <Pressable accessibilityRole="button" accessibilityState={{ disabled: !start }} disabled={!start} onPress={start}
       style={[styles.start, !start && styles.disabled]}><Text style={styles.startText}>{t('开始运动')}</Text></Pressable>
-    <Pressable accessibilityRole="switch" accessibilityLabel={t('提示音')} accessibilityState={{ checked: sound }}
-      onPress={toggle} style={styles.sound}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('音乐')} onPress={music} style={styles.sound}>
       <Svg width={24} height={24} viewBox="0 0 24 24">
-        <Path fill={sound ? '#000' : '#999'} d="M6 4.5 20 2v15c0 3.5-6 4.5-6.4 1.6-.3-2.5 2.4-3.5 5-3.6V7L7.5 9v10c0 3.4-6 4.4-6.4 1.6-.3-2.5 2.5-3.5 4.9-3.6Z" />
-        {!sound && <Path d="M2 2 22 22" strokeWidth={2} stroke="#666" />}
+        <Path fill="#000" d="M6 4.5 20 2v15c0 3.5-6 4.5-6.4 1.6-.3-2.5 2.4-3.5 5-3.6V7L7.5 9v10c0 3.4-6 4.4-6.4 1.6-.3-2.5 2.5-3.5 4.9-3.6Z" />
       </Svg>
     </Pressable>
   </View>
@@ -101,18 +100,28 @@ export default function GoalSetup({ machine, onClose, onWatch, onStart }: Props)
   const { t } = useTranslation()
   const options = useMemo(() => goalOptions(machine), [machine])
   const [values, setValues] = useState(options.defaults)
+  const [extra, setExtra] = useState<Partial<typeof options.defaults>>({})
+  const [selectionId, setSelectionId] = useState(0)
   const [tab, setTab] = useState<typeof tabs[number]>(tabs[0])
   const [step, setStep] = useState(0)
-  const [sound, setSound] = useState(() => getPrefs().sound)
+  const [music, setMusic] = useState(false)
   const [input, setInput] = useState<string>()
   const unit = t(tab.unit)
+  const customValue = extra[tab.key]
+  const wheelOptions = customValue === undefined ? options[tab.key]
+    : [...options[tab.key], customValue].sort((a, b) => a - b)
   const custom = input === undefined ? undefined : parseCustomGoal(tab.key, input)
   const closeCustom = () => setInput(undefined)
-  const toggle = () => setSound(updatePrefs({ sound: !sound }).sound)
 
-  function start(value: number) {
-    closeCustom()
-    onStart(goalSettings(tab.key, { ...values, [tab.key]: value }))
+  function startCustom(value: number) {
+    if (!options[tab.key].includes(value)) {
+      setExtra(prev => ({ ...prev, [tab.key]: value }))
+    }
+    const next = { ...values, [tab.key]: value }
+    setValues(next)
+    // Recenter even when manual input matches a preset or a previous custom value.
+    setSelectionId(id => id + 1)
+    onStart(goalSettings(tab.key, next))
   }
 
   return <View style={styles.page}>
@@ -131,17 +140,16 @@ export default function GoalSetup({ machine, onClose, onWatch, onStart }: Props)
       </Pressable>)}
     </View>
     <View style={styles.wheel} onLayout={event => setStep(Math.min(80, Math.floor(event.nativeEvent.layout.height / 5)))}>
-      {step > 0 && <GoalWheel key={tab.key + step} kind={tab.key} options={options[tab.key]} selected={values[tab.key]}
+      {step > 0 && <GoalWheel key={tab.key + step + ':' + selectionId} kind={tab.key} options={wheelOptions} selected={values[tab.key]}
         unit={unit} step={step} onChange={value => setValues(prev => ({ ...prev, [tab.key]: value }))} />}
     </View>
     <Pressable accessibilityRole="button" style={styles.custom} onPress={() => setInput('')}>
       <Text style={styles.customLabel}>{t('自定义')}</Text>
     </Pressable>
-    <GoalActions sound={sound} toggle={toggle} start={() => start(values[tab.key])} />
-    {input !== undefined && <Modal transparent visible animationType="slide" onRequestClose={closeCustom}>
-      <KeyboardAvoidingView style={styles.shade} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView style={styles.sheet} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.form}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} style={styles.dismiss} onPress={closeCustom}>
+    <GoalActions music={() => setMusic(true)} start={() => onStart(goalSettings(tab.key, values))} />
+    {input !== undefined && !music && <BottomSheet onClose={closeCustom} style={styles.sheet}>{close =>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.form}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} style={styles.dismiss} onPress={() => close()}>
             <X size={14} color="#121416" />
           </Pressable>
           <Text style={styles.customTitle} accessibilityRole="header">{t('自定义目标')}</Text>
@@ -155,10 +163,11 @@ export default function GoalSetup({ machine, onClose, onWatch, onStart }: Props)
               {t(tab.key === 'distance' ? '请输入有效距离，最多三位小数' : '请输入有效的正整数')}
             </Text>}
           </View>
-          <GoalActions sound={sound} toggle={toggle} start={custom ? () => start(custom) : undefined} />
+          <GoalActions music={() => { Keyboard.dismiss(); setMusic(true) }}
+            start={custom ? () => { Keyboard.dismiss(); close(() => startCustom(custom)) } : undefined} />
         </ScrollView>
-      </KeyboardAvoidingView>
-    </Modal>}
+    }</BottomSheet>}
+    <WorkoutMusic visible={music} onClose={() => setMusic(false)}/>
   </View>
 }
 
@@ -188,8 +197,7 @@ const styles = StyleSheet.create({
   disabled: { backgroundColor: '#dadfe5' },
   sound: { alignItems: 'center', justifyContent: 'center', width: 60, minHeight: 60, borderRadius: 10,
     borderColor: '#c6c6c6', borderWidth: StyleSheet.hairlineWidth },
-  shade: { flex: 1, backgroundColor: 'rgba(0,0,0,0.54)', paddingTop: 34 },
-  sheet: { flex: 1, backgroundColor: '#f8f8f8', borderTopLeftRadius: 13, borderTopRightRadius: 13 },
+  sheet: { height: '92%', backgroundColor: '#f8f8f8' },
   form: { paddingTop: 54, paddingBottom: 28 },
   dismiss: { position: 'absolute', top: 18, right: 20, height: 30, width: 30, alignItems: 'center', justifyContent: 'center',
     borderRadius: 15, backgroundColor: '#ededed' },

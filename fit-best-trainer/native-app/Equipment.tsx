@@ -5,10 +5,10 @@ import { useDevices, type DeviceType } from '../src/context/DeviceContext'
 import { MACHINES, MODE_LABELS } from '../src/mock/data'
 import type { MachineInfo, MachineType, TrainMode } from '../src/types'
 import Bluetooth from 'lucide-react-native/icons/bluetooth'
-import BluetoothConnected from 'lucide-react-native/icons/bluetooth-connected'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import HeartPulse from 'lucide-react-native/icons/heart-pulse'
 import Nfc from 'lucide-react-native/icons/nfc'
-import Pause from 'lucide-react-native/icons/pause'
+import { BottomSheet } from './BottomSheet'
 import Play from 'lucide-react-native/icons/play'
 import Target from 'lucide-react-native/icons/target'
 import { DetailHeader, detailStyles as ui } from './DetailUI'
@@ -18,19 +18,20 @@ import { useSportMachines } from './useSportMachines'
 import { currentUserId, isCloudAccount, isCloudAuthed } from '../src/utils/auth'
 import { useTrainingOverview } from '../src/hooks/useTrainingOverview'
 import { useMachineWorkout, type TrainingSettings } from './useMachineWorkout'
-import EquipmentControls from './EquipmentControls'
-import { useTrainingAwake } from './useTrainingAwake'
+import { useWorkoutOrientation } from './useWorkoutOrientation'
+import { showWorkoutConsole } from './workoutOrientation'
+import WorkoutConsole from './WorkoutConsole'
+import { movementCount } from './workoutTrack'
 import { useTrainingFeedback } from './useTrainingFeedback'
 import { formatTime } from '../src/utils/format'
 import { cadenceDisplay } from '../src/utils/cadence'
-import MachineResult from './MachineResult'
 
 type Props = {
+  sessionExpired?: boolean
   onClose: () => void
-  onRecords: (id: string) => void
   connectedType?: DeviceType
 } & (
-  | { quickStart: true; preset: { machine: MachineType; settings?: never }; autoSearch?: never; onNfc?: never }
+  | { quickStart: true; preset: { machine: MachineType; settings?: TrainingSettings }; autoSearch?: never; onNfc?: never }
   | { quickStart?: false; preset?: { machine: MachineType; settings?: TrainingSettings }; autoSearch: boolean; onNfc: () => void }
 )
 
@@ -84,26 +85,29 @@ function TrainingModes({ machine, settings, change, pending }: {
   </View>
 }
 
-export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRecords, connectedType, preset }: Props) {
+export default function Equipment({ autoSearch, quickStart, onClose, onNfc, connectedType, preset, sessionExpired = false }: Props) {
   const { t } = useTranslation()
   const { devices, connectDevice, connectForQuickStart, disconnectDevice, scanAllDevices, allError, allScanning } = useDevices()
   const catalog = useSportMachines()
-  const overview = useTrainingOverview(currentUserId(), isCloudAccount() && !isCloudAuthed(), !quickStart)
+  const overview = useTrainingOverview(currentUserId(), isCloudAccount() && !isCloudAuthed(), !quickStart && !sessionExpired)
   const [selected, setSelected] = useState(connectedType ?? preset?.machine)
   const [settings, setSettings] = useState(() => preset?.settings ?? defaults(selected))
   const alive = useRef(true)
   const startedSearch = useRef(false)
   const device = selected ? devices[selected] : undefined
   const [picking, setPicking] = useState(!!quickStart && !device?.connected)
+  const [connectionError, setConnectionError] = useState('')
   const machine = MACHINES.find(item => item.type === selected)
-  const workout = useMachineWorkout(machine?.type, settings)
+  const workout = useMachineWorkout(machine?.type, settings, sessionExpired)
   const hasWorkout = workout.active
-  useTrainingAwake(hasWorkout)
-  useTrainingFeedback(workout.result ? 'complete'
+  const showConsole = !!machine && showWorkoutConsole(workout, sessionExpired)
+  const returningToPortrait = useWorkoutOrientation(showConsole)
+  useTrainingFeedback(sessionExpired ? undefined : workout.result ? 'complete'
     : settings.mode === 'interval' && workout.state === 'running' && !workout.preparing && !workout.goal.reached
       ? workout.interval.phase : undefined)
   const pending = workout.busy
   const cadence = machine && cadenceDisplay(machine.type)
+  const counter = machine && movementCount(machine.type, workout.metrics)
   const target = settings.calories ? settings.calories + ' ' + t('千卡')
     : settings.mode === 'time' ? formatTime(settings.seconds)
     : settings.mode === 'distance' ? (settings.distance / 1000) + ' km'
@@ -127,11 +131,15 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
 
   async function pickForQuickStart() {
     if (!selected) return
+    setConnectionError('')
     setPicking(true)
     const result = await connectForQuickStart(selected)
     if (!alive.current) return
     if (result === 'cancelled') onClose()
-    else setPicking(false)
+    else {
+      if (typeof result === 'object') setConnectionError(result.error)
+      setPicking(false)
+    }
   }
 
   const startSearch = useEffectEvent(() => {
@@ -140,11 +148,11 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
     } else void search()
   })
   useEffect(() => {
-    if ((quickStart || autoSearch) && !startedSearch.current) {
+    if (!sessionExpired && (quickStart || autoSearch) && !startedSearch.current) {
       startedSearch.current = true
       startSearch()
     }
-  }, [autoSearch, quickStart])
+  }, [autoSearch, quickStart, sessionExpired])
 
   function back() {
     if (workout.countdown) { workout.cancelStart(); return }
@@ -155,18 +163,43 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
   }
 
   useEffect(() => {
+    if (showConsole) return
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      back()
+      if (!sessionExpired) back()
       return true
     })
     return () => subscription.remove()
   })
 
-  if (workout.result && !hasWorkout && !pending) return <MachineResult session={workout.result} onBack={back}
-    onRecords={onRecords} onRestart={() => {
-      workout.clearResult()
-      if (device?.connected) void workout.begin(false)
-    }} />
+  // Keep the original workout mounted until STOP and the owner-scoped local write have completed.
+  const leaveWorkout = useEffectEvent(() => {
+    if (sessionExpired && workout.error) Alert.alert(t(workout.error))
+    onClose()
+  })
+  const saved = !!workout.result && !hasWorkout && !pending
+  useEffect(() => {
+    if (sessionExpired ? !hasWorkout && !pending : saved && !returningToPortrait) leaveWorkout()
+  }, [sessionExpired, hasWorkout, pending, saved, returningToPortrait])
+
+  if (sessionExpired) return <SafeAreaView style={ui.screen} accessibilityViewIsModal>
+    {hasWorkout && <ScrollView contentContainerStyle={styles.expired}>
+      <Text accessibilityRole="header" style={ui.section}>{t('登录已过期')}</Text>
+      <Text style={ui.muted}>{t('登录已过期，重新登录后继续同步训练记录')}</Text>
+      {!!workout.error && <Text accessibilityLiveRegion="polite" style={ui.error}>{t(workout.error)}</Text>}
+      {workout.confirmPanelPause && <Pressable accessibilityRole="button" style={styles.connect} onPress={workout.confirmPanelPause}>
+        <Text style={styles.link}>{t('已在器械面板暂停')}</Text>
+      </Pressable>}
+      <View style={ui.row}>
+        {workout.state === 'running'
+          ? <MainAction disabled={pending} label={t('暂停')} onPress={() => void workout.pause()} />
+          : <MainAction disabled={pending} label={t(workout.retrySave ? '重新保存本次训练' : '结束训练')}
+            onPress={() => void workout.finish(false)} />}
+      </View>
+      {pending && <ActivityIndicator color="#fb2637"/>}
+    </ScrollView>}
+  </SafeAreaView>
+
+  if (saved || (returningToPortrait && !hasWorkout && !pending)) return <View style={styles.returning} />
 
   const title = selected === 'heartRate' ? t('心率带')
     : selected ? t(catalog.find(item => item.type === selected)?.name ?? machine?.name ?? device?.name ?? '智能器械') : t('智能器械')
@@ -174,7 +207,7 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
   const heartBusy = heart.status === 'scanning' || heart.status === 'connecting'
   const connecting = device?.status === 'scanning' || device?.status === 'connecting'
   const connected = !!device?.connected
-  const countdown = workout.countdown > 0
+  const countdown = workout.countdown > 0 || workout.waitingForStart
   const heartCard = <View style={[ui.card, ui.row]}>
     <View style={styles.symbol}><HeartPulse size={22} color="#fb2637" /></View>
     <View style={styles.grow}>
@@ -236,36 +269,52 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
   </View>
 
   const stateText = connected ? t('已连接') : t(connecting ? '连接中…' : device?.status === 'failed' ? '连接失败，请重试' : '未连接')
-  const status = workout.state === 'paused' ? t('已暂停') : workout.preparing ? t('设备准备中')
-    : workout.state === 'running' ? t('训练中') : stateText
   const modeLabel = t(settings.calories ? '热量' : settings.mode === 'free' ? '快速开始' : MODE_LABELS[settings.mode])
   const canDisconnect = connected && !hasWorkout && !pending && !allScanning
   const showGoal = settings.mode !== 'free' || !!settings.calories
-  if (quickStart && !hasWorkout) {
-    // Keep the home screen visible underneath the native device picker.
+  if (machine && showConsole) {
+    const originalDevice = connected && (!hasWorkout || device?.deviceId === workout.deviceId)
+    return <WorkoutConsole machine={machine.type} name={device?.name || title} settings={settings}
+      workout={workout} connected={originalDevice} connecting={connecting} target={showGoal ? target : undefined}
+      reconnect={() => void connectDevice(selected, workout.deviceId).then(ok => {
+        if (!ok && alive.current) Alert.alert(t('未重新连接，请选择本次训练的原器械。'))
+      })}/>
+  }
+  if (quickStart) {
+    // The search dialog owns the screen until the user selects a device.
     if (picking && !connecting) return null
-    return <View style={styles.quickOverlay}>
-      <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={t('取消')} onPress={back}/>
-      <View style={styles.quickSheet}>
-        {countdown ? <Text style={styles.countdown} accessibilityLiveRegion="polite">{workout.countdown}</Text> : <>
-          <View style={ui.row}>
-            {connecting ? <ActivityIndicator color="#fb2637"/> : <Bluetooth size={24} color={connected ? '#00b8ad' : '#fb2637'}/>}
-            <View style={styles.grow}>
-              <Text style={styles.name}>{connected && device?.name || title}</Text>
-              <Text style={ui.muted} accessibilityLiveRegion="polite">{stateText}</Text>
-            </View>
-            {canDisconnect && <Pressable accessibilityRole="button" style={styles.connect} onPress={() => { disconnectDevice(selected); onClose() }}>
-              <Text style={styles.link}>{t('断开')}</Text>
-            </Pressable>}
+    const locked = pending || picking || connecting || allScanning
+    return <BottomSheet onClose={back} disabled={locked}>
+      {close => <ScrollView contentContainerStyle={styles.quickSheet}>
+        <View style={styles.handle}/>
+        <View style={ui.row}>
+          <View style={[styles.symbol, connected && styles.connected]}>
+            {connecting ? <ActivityIndicator color="#fb2637"/> : machine
+              ? <MachineIcon machine={machine.type} color={connected ? '#00b8ad' : '#fb2637'}/>
+              : <Bluetooth size={24} color="#fb2637"/>}
           </View>
-          {!!workout.error && <Text accessibilityLiveRegion="polite" style={styles.link}>{t(workout.error)}</Text>}
-        </>}
-        {countdown ? <MainAction label={t('取消开始')} onPress={workout.cancelStart} />
-          : <MainAction disabled={pending || connecting || picking || !machine || allScanning}
-            label={t(connected ? '开始训练' : connecting ? '连接中…' : '重新搜索')}
-            onPress={() => void (connected ? workout.begin(false) : pickForQuickStart())} />}
-      </View>
-    </View>
+          <View style={styles.grow}>
+            <Text numberOfLines={1} style={styles.name}>{connected && device?.name || title}</Text>
+            <Text style={connected ? styles.teal : ui.muted} accessibilityLiveRegion="polite">{connectionError || stateText}</Text>
+          </View>
+          {canDisconnect && <Pressable accessibilityRole="button" style={styles.connect} disabled={locked}
+            onPress={() => close(() => disconnectDevice(selected))}>
+            <Text style={styles.link}>{t('断开')}</Text>
+          </Pressable>}
+        </View>
+        {showGoal && <View style={styles.goal}>
+          <Text style={ui.muted}>{modeLabel}</Text>
+          <Text style={styles.targetValue}>{target}</Text>
+        </View>}
+        {!!settings.calories && <Text style={ui.muted}>{t('热量以器械上报为准')}</Text>}
+        {!!workout.error && <Text accessibilityLiveRegion="polite" style={styles.link}>{t(workout.error)}</Text>}
+        <Pressable disabled={locked || !machine} accessibilityRole="button" accessibilityState={{ disabled: locked || !machine }}
+          style={({ pressed }) => [ui.primary, styles.start, (locked || !machine) && styles.disabled, pressed && styles.pressed]}
+          onPress={() => void (connected ? workout.begin(false) : pickForQuickStart())}>
+          <Text style={ui.primaryText}>{t(connected ? '开始训练' : connecting ? '连接中…' : '重新搜索')}</Text>
+        </Pressable>
+      </ScrollView>}
+    </BottomSheet>
   }
   return <View style={ui.screen}>
     <DetailHeader title={title} onBack={back} disabled={pending || hasWorkout || allScanning} />
@@ -285,9 +334,6 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
           <Text style={styles.link}>{t('断开')}</Text>
         </Pressable>}
       </View>}
-      {countdown && <View style={styles.preview}>
-        <Text style={styles.countdown} accessibilityLiveRegion="polite">{workout.countdown}</Text>
-      </View>}
       {preset && !hasWorkout && machine && <View style={ui.card}>
         <View style={ui.row}>
           <View style={styles.target}><Target color="#00b5ae" size={23} /></View>
@@ -301,20 +347,6 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
       {connected && !hasWorkout && machine && !preset && !countdown && <TrainingModes machine={machine} settings={settings}
         pending={pending} change={patch => setSettings(previous => ({ ...previous, ...patch }))} />}
       {!hasWorkout && !countdown && machine && heartCard}
-      {hasWorkout && <View style={[ui.card, ui.row]}>
-        {connected ? <BluetoothConnected size={20} color="#00b8ad" /> : <Bluetooth size={20} color="#fb2637" />}
-        <Text style={[styles.name, styles.grow]} numberOfLines={1}>{device?.name || title}</Text>
-        <Text style={connected && workout.state !== 'paused' ? styles.teal : styles.link}
-          accessibilityLiveRegion="polite">{connected ? status : stateText}</Text>
-      </View>}
-      {hasWorkout && showGoal && <View style={ui.card}>
-        <Text style={styles.name}>{settings.mode === 'interval'
-          ? `${t(workout.interval.phase === 'work' ? '运动' : '休息')} · ${workout.interval.round} / ${settings.interval.rounds} · ${formatTime(workout.interval.remain)}`
-          : `${t('目标')} ${target} · ${Math.floor(workout.goal.progress)}%`}</Text>
-        <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(workout.goal.progress) }}>
-          <View style={[styles.progress, { width: `${workout.goal.progress}%` }]} />
-        </View>
-      </View>}
       {(connected || hasWorkout) && !countdown && <View style={styles.metrics}>
         {([
           ['已用时', formatTime(workout.elapsed), ''],
@@ -322,43 +354,32 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, onRe
           ['距离', workout.metrics.distance === undefined ? undefined : (workout.metrics.distance / 1000).toFixed(2), 'km'],
           ['功率', workout.metrics.power, 'W'],
           ['消耗', workout.metrics.calories, 'kcal'],
-          ['心率', devices.heartRate.metrics.heartRate ?? workout.metrics.heartRate, 'bpm'],
+          ['心率', workout.liveHeartRate, 'bpm'],
           ...(cadence ? [[cadence.label, workout.metrics.cadence, cadence.unit] as const] : []),
-          ['划次', workout.metrics.strokeCount, ''],
-          ['步数', workout.metrics.strideCount, ''],
+          ...(counter ? [[counter.label, counter.value, ''] as const] : []),
           ['楼层', workout.metrics.floors, ''],
           ['爬升', workout.metrics.elevationGain, 'm'],
         ] as const).map(([label, amount, unit], index) => index >= 6 && amount === undefined ? null :
           <Metric key={label} label={t(label)} amount={amount} unit={unit} />)}
       </View>}
-      {machine && device?.connected && workout.state === 'running' && <EquipmentControls machine={machine.type} disabled={pending} />}
     </ScrollView>
     {!!workout.error && <Text accessibilityLiveRegion="polite" style={styles.error}>{t(workout.error)}</Text>}
     <View style={styles.footer}>
-      {countdown ? <MainAction label={t('取消开始')} onPress={workout.cancelStart} />
-        : workout.retrySave ? <MainAction disabled={pending} onPress={() => void workout.finish(false)} label={t('重新保存本次训练')} />
-        : hasWorkout && !connected ? <MainAction disabled={pending || connecting} label={t('重新连接原器械')}
-          onPress={() => void connectDevice(selected, workout.deviceId).then(ok => {
-            if (!ok && alive.current) Alert.alert(t('未重新连接，请选择本次训练的原器械。'))
-          })} />
-        : !connected ? <MainAction disabled={connecting || allScanning || pending} onPress={() => void connectDevice(selected)}
-          label={t(connecting ? '连接中…' : '连接')} icon={<Bluetooth size={20} color="#fff" />} />
-        : <MainAction label={t(workout.state === 'running' ? '暂停' : workout.state === 'paused' ? '恢复训练' : '开始训练')}
-          disabled={pending || !device?.connected || !machine}
-          icon={workout.state === 'running' ? <Pause size={18} color="white" fill="white" /> : <Play size={18} color="white" fill="white" />}
-          onPress={() => void (workout.state === 'running' ? workout.pause() : workout.begin(workout.state === 'paused'))} />}
-      {hasWorkout && !countdown && !workout.retrySave && <Pressable accessibilityRole="button" style={[ui.secondary, styles.end, pending && styles.dim]} disabled={pending}
-        onPress={() => Alert.alert(t('结束本次训练？'), undefined, [
-          { text: t('取消'), style: 'cancel' },
-          { text: t('结束训练'), style: 'destructive', onPress: () => void workout.finish(workout.goal.reached) },
-        ])}><Text style={styles.link}>{t('结束训练')}</Text></Pressable>}
+      {!connected ? <MainAction disabled={connecting || allScanning || pending} onPress={() => void connectDevice(selected)}
+        label={t(connecting ? '连接中…' : '连接')} icon={<Bluetooth size={20} color="#fff" />} />
+        : <MainAction label={t('开始训练')} disabled={pending || !machine} icon={<Play size={18} color="white" fill="white" />}
+          onPress={() => void workout.begin(false)} />}
     </View>
   </View>
 }
 
 const styles = StyleSheet.create({
-  quickOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end', backgroundColor: '#0008' },
-  quickSheet: { backgroundColor: '#fff', borderTopLeftRadius: 14, borderTopRightRadius: 14, padding: 20, paddingBottom: 36, gap: 20 },
+  returning: { flex: 1, backgroundColor: '#f7f8fa' },
+  expired: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 16 },
+  quickSheet: { paddingTop: 10, paddingHorizontal: 20, paddingBottom: 20, gap: 20 },
+  handle: { width: 42, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: '#dfdfdf' },
+  goal: { ...ui.row, justifyContent: 'space-between', paddingTop: 16, borderTopColor: '#eee', borderTopWidth: StyleSheet.hairlineWidth },
+  start: { minHeight: 56, borderRadius: 10 },
   nfc: { ...ui.row, gap: 4, minHeight: 44, paddingHorizontal: 5 },
   caption: { fontSize: 13, fontWeight: '600', color: '#151819' },
   catalog: { backgroundColor: '#fff', borderRadius: 14, paddingHorizontal: 16 },
@@ -381,7 +402,6 @@ const styles = StyleSheet.create({
   stateText: { fontSize: 18, fontWeight: '700', color: '#151819' },
   teal: { color: '#009b92', fontWeight: '600' },
   disconnect: { minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', marginBottom: -14 },
-  countdown: { fontSize: 88, fontWeight: '800', color: '#fb2637', textAlign: 'center' },
   target: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#e8f9f6', alignItems: 'center', justifyContent: 'center' },
   targetValue: { fontSize: 19, color: '#111', fontWeight: '700' },
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -390,8 +410,6 @@ const styles = StyleSheet.create({
   choiceSelected: { backgroundColor: '#fff0f1' },
   choiceText: { fontSize: 14, color: '#47484b', fontWeight: '500' },
   activeText: { color: '#fb2637', fontWeight: '700' },
-  track: { height: 6, backgroundColor: '#f2f3f4', borderRadius: 3, overflow: 'hidden' },
-  progress: { height: '100%', backgroundColor: '#fb2637', borderRadius: 3 },
   metrics: { ...ui.card, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 0, rowGap: 22, paddingVertical: 22 },
   metric: { width: '32%', gap: 4, alignItems: 'center' },
   value: { fontSize: 22, color: '#111', fontWeight: '700', fontVariant: ['tabular-nums'] },
@@ -399,7 +417,6 @@ const styles = StyleSheet.create({
   error: { ...ui.error, paddingHorizontal: 15, paddingVertical: 8 },
   footer: { flexDirection: 'row', gap: 12, paddingHorizontal: 15, paddingTop: 12, paddingBottom: 17, backgroundColor: '#fff' },
   main: { flex: 1, flexDirection: 'row', gap: 7 },
-  end: { flex: 1, backgroundColor: '#fff0f1' },
   pressed: { opacity: .8 },
   dim: { opacity: .45 },
   disabled: { backgroundColor: '#ff9aa3' },

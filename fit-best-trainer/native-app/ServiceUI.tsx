@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
-import { BackHandler, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { BackHandler, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { BottomSheet } from './BottomSheet'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import X from 'lucide-react-native/icons/x'
 import { useTranslation } from 'react-i18next'
@@ -93,14 +93,11 @@ export function ServiceSheet({ title, children, footer, onClose, disabled, refre
   refreshing?: boolean; onRefresh?: () => void
 }) {
   const { t } = useTranslation()
-  const insets = useSafeAreaInsets()
-  return <Modal transparent visible animationType="slide" onRequestClose={() => { if (!disabled) onClose() }}>
-    <View style={s.overlay}>
-      <View style={[s.sheet, { paddingBottom: Math.max(16, insets.bottom) }]} accessibilityViewIsModal>
+  return <BottomSheet onClose={onClose} disabled={disabled} style={s.sheet}>{close => <>
         <View style={s.handle} />
         <View style={s.heading}>
           <Text numberOfLines={2} accessibilityRole="header" style={[d.section, s.center]}>{title}</Text>
-          <Pressable disabled={disabled} onPress={onClose} style={s.close} accessibilityLabel={t('关闭')} accessibilityRole="button">
+          <Pressable disabled={disabled} onPress={() => close()} style={s.close} accessibilityLabel={t('关闭')} accessibilityRole="button">
             <X size={21} color="#555" />
           </Pressable>
         </View>
@@ -109,9 +106,7 @@ export function ServiceSheet({ title, children, footer, onClose, disabled, refre
           {children}
         </ScrollView>
         {footer}
-      </View>
-    </View>
-  </Modal>
+  </>}</BottomSheet>
 }
 
 const s = StyleSheet.create({
@@ -133,8 +128,7 @@ const s = StyleSheet.create({
   brand: { alignItems: 'center', paddingBottom: 14 },
   logo: { width: 135, height: 135, marginVertical: -8 },
   wordmark: { fontSize: 21, fontWeight: '900', color: '#121214', letterSpacing: 1.3, fontStyle: 'italic' },
-  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#0006' },
-  sheet: { maxHeight: '88%', backgroundColor: '#f8f8f8', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 15 },
+  sheet: { maxHeight: '88%', backgroundColor: '#f8f8f8', paddingHorizontal: 15, paddingBottom: 16 },
   sheetContent: { gap: 12, paddingVertical: 12 },
   handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#d9d9dc', alignSelf: 'center', marginTop: 9 },
   heading: { justifyContent: 'center', minHeight: 54, alignItems: 'center', paddingHorizontal: 44 },

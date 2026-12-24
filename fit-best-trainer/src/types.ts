@@ -46,6 +46,10 @@ export interface MachineSession {
   cadence: number // spm / rpm
   power: number // W
   calories: number
+  /** 仅对 0 千卡消歧。true 为器械有读数，false 为缺测，历史或云端记录可能未知。 */
+  caloriesReported?: boolean
+  /** 本次训练器械实报的累计步数。 */
+  steps?: number
   avgHr: number
   target?: number // 目标距离(m) 或 目标时间(s) 或 间歇组数
   completed: boolean

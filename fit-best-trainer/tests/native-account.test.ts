@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { contactError, saveAccountPassword, signInTrainer } from '../native-app/accountAccess'
+import { loginFlow, verificationInput } from '../native-app/loginFlow'
 import { currentUserId, isCloudAuthed, sendSecurityCode } from '../src/utils/auth'
 
 vi.mock('../src/i18n', () => ({ default: { t: (text: string) => text } }))
@@ -43,6 +44,41 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('输入验证码时保留前导零，退格与未满六位均不提交', () => {
+  for (const digits of ['', '0', '01', '0123', '01234', '0123']) {
+    expect(verificationInput(digits)).toEqual({ digits, complete: false })
+  }
+  expect(verificationInput('012345')).toEqual({ digits: '012345', complete: true })
+})
+
+it('粘贴与系统填充都按六位处理，超长数字不自动尝试登录', () => {
+  expect(verificationInput('012 345')).toEqual({ digits: '012345', complete: true })
+  expect(verificationInput('012-34a')).toEqual({ digits: '01234', complete: false })
+  expect(verificationInput('1234567').complete).toBe(false)
+})
+
+it('手机先获取验证码，邮箱直接用密码登录，不展示邮箱验证码登录', async () => {
+  const phoneForm = loginFlow('phone')
+  expect(phoneForm.codeStep).toBe('smsCode')
+  expect(loginFlow('smsCode')).toMatchObject({ mode: 'sms', recovery: false, enteringCode: true, back: 'phone' })
+  const form = loginFlow('email')
+  expect(form).toMatchObject({ mode: 'password', contact: 'email', codeStep: undefined, back: undefined })
+  transport.mockResolvedValueOnce(signedIn())
+  await signInTrainer(form.mode, ' USER@EXAMPLE.TEST ', 'new-pass', form.recovery, device)
+  expectRequest('/auth/password/login', 'POST', { account: email, password: 'new-pass', device })
+})
+
+it('找回密码使用对应通道且逐层返回到原来的密码表单', () => {
+  expect(loginFlow('phonePassword')).toMatchObject({ contact: 'sms', mode: 'password', codeStep: undefined, back: 'phone' })
+  for (const [form, code, origin, method] of [
+    ['recoverPhone', 'recoverPhoneCode', 'phonePassword', 'sms'],
+    ['recoverEmail', 'recoverEmailCode', 'email', 'email'],
+  ] as const) {
+    expect(loginFlow(form)).toMatchObject({ back: origin, recovery: true, enteringCode: false, codeStep: code })
+    expect(loginFlow(code)).toMatchObject({ back: form, recovery: true, enteringCode: true, mode: method })
+  }
+})
 
 it('找回密码只登录已绑定账号，短信和邮箱都传 existingOnly，登录验证码不能直接当作重设请求', async () => {
   transport.mockResolvedValueOnce(response({ message: '账号不存在' }, 404))

@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import DateTimePicker from '@react-native-community/datetimepicker'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import { launchImageLibraryAsync } from 'expo-image-picker'
-import { BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { BottomSheet } from './BottomSheet'
 import Svg, { Circle, G } from 'react-native-svg'
 import Camera from 'lucide-react-native/icons/camera'
+import ArrowLeft from 'lucide-react-native/icons/arrow-left'
 import Check from 'lucide-react-native/icons/check'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import CircleMinus from 'lucide-react-native/icons/circle-minus'
@@ -15,16 +16,23 @@ import Flame from 'lucide-react-native/icons/flame'
 import { DetailHeader, detailStyles as ui } from './DetailUI'
 import UserRound from 'lucide-react-native/icons/user-round'
 import { useTranslation } from 'react-i18next'
-import { fetchAccountProfile, getLocalGuestAccount, getSessionUser, isCloudAuthed, updateAccount, type Account, type ProfilePatch } from '../src/utils/auth'
+import { fetchAccountProfile, getSessionUser, isCloudAuthed, updateAccount, type Account, type ProfilePatch } from '../src/utils/auth'
 import { numberDraft, profileNumbers } from '../src/utils/profileNumbers'
 import { sportOptions } from '../src/utils/sportPreferences'
 import { useCloudQuery } from './useCloudQuery'
 
 type Edit = { name: string; label: string; numeric?: boolean; value: string }
 
-export default function EditProfile({ goals, setup = false, onClose }: { goals: boolean; setup?: boolean; onClose: () => void }) {
+type EditProfileProps = { goals: boolean; setup?: boolean; onClose: () => void }
+
+export default function EditProfile(props: EditProfileProps) {
+  const user = isCloudAuthed() ? getSessionUser() : null
+  return user && <ProfileForm key={user.id} initialUser={user} {...props} />
+}
+
+function ProfileForm({ initialUser, goals, setup = false, onClose }: EditProfileProps & { initialUser: Account }) {
   const { t } = useTranslation()
-  const [user, setUser] = useState(() => getSessionUser() ?? getLocalGuestAccount())
+  const [user, setUser] = useState(initialUser)
   const [values, setValues] = useState(() => form(user))
   const [editing, setEditing] = useState<Edit>()
   const [avatar, setAvatar] = useState(user.avatar ?? '')
@@ -168,8 +176,12 @@ export default function EditProfile({ goals, setup = false, onClose }: { goals: 
   }
   const back = setup ? () => void save(true) : onClose
   return <View style={ui.screen}>
-    <DetailHeader title={goals ? '' : t(setup ? '完善健身资料' : '编辑资料')} onBack={back} disabled={busy} />
-    <ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+    {goals ? <View style={styles.goalHeader}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.back} disabled={busy} onPress={back}>
+        <ArrowLeft color="#141719" size={25} strokeWidth={2.3}/>
+      </Pressable>
+    </View> : <DetailHeader title={t(setup ? '完善健身资料' : '编辑资料')} onBack={back} disabled={busy} />}
+    <ScrollView contentContainerStyle={[ui.content, goals && styles.goalsPage]} keyboardShouldPersistTaps="handled">
       {goals ? <>
         <View style={styles.goalIntro}>
           <Svg width={120} height={120} viewBox="0 0 120 120" accessible={false}>
@@ -192,7 +204,7 @@ export default function EditProfile({ goals, setup = false, onClose }: { goals: 
         ] as const).map(([key, label, max, Icon, color]) => {
           const value = /^\d+$/.test(values[key]) ? Math.min(max, Number(values[key])) : 0
           return <View key={key} style={[ui.card, styles.goal]}>
-            <Icon size={17} color={color} />
+            <Icon size={17} color={color} fill={color} stroke={key === 'goalMinutes' ? '#fff' : color} />
             <Text style={[styles.label, styles.goalName]}>{t(label)}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={'− ' + t(label)} disabled={busy || value <= 0}
               style={styles.step} onPress={() => change(key, String(value - 1))}>
@@ -252,7 +264,7 @@ export default function EditProfile({ goals, setup = false, onClose }: { goals: 
       </>}
     </ScrollView>
     <View style={styles.footer}>
-      {!!error && <Text accessibilityLiveRegion="polite" style={ui.error}>{error}</Text>}
+      {!!error && <Text accessibilityLiveRegion="polite" style={ui.error}>{t(error)}</Text>}
       {saved && <Text accessibilityLiveRegion="polite" style={styles.saved}>{t('资料已保存')}</Text>}
       <Pressable accessibilityRole="button" style={[ui.primary, busy && styles.disabled]} disabled={busy}
         onPress={() => void save()}><Text style={ui.primaryText}>{t(busy ? '正在处理…' : goals ? '保存' : '保存资料')}</Text></Pressable>
@@ -260,45 +272,52 @@ export default function EditProfile({ goals, setup = false, onClose }: { goals: 
         <Text style={ui.secondaryText}>{t('跳过，稍后填写')}</Text>
       </Pressable>}
     </View>
-    {editing && <Modal transparent visible animationType="fade" onRequestClose={() => setEditing(undefined)}>
-      <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} style={StyleSheet.absoluteFill} onPress={() => setEditing(undefined)} />
-        <SafeAreaView edges={['bottom']} style={styles.dialog}>
-          <ScrollView contentContainerStyle={styles.dialogContent} keyboardShouldPersistTaps="handled">
+    {editing && (editing.name === 'birthDate' && Platform.OS === 'android'
+      ? <DateTimePicker mode="date" value={birthdayValue(editing.value)} minimumDate={new Date(1900, 0, 1)}
+        maximumDate={today} onValueChange={(_, date) => { change('birthDate', localBirthday(date)); setEditing(undefined) }}
+        onDismiss={() => setEditing(undefined)} neutralButton={{ label: t('清空') }}
+        onNeutralButtonPress={() => { change('birthDate', ''); setEditing(undefined) }}/>
+      : <BottomSheet onClose={() => setEditing(undefined)} style={styles.dialog}>
+        {close => <ScrollView contentContainerStyle={styles.dialogContent} keyboardShouldPersistTaps="handled">
+            <View style={styles.handle}/>
             <Text accessibilityRole="header" style={styles.title}>{t(editing.label)}</Text>
-            {editing.name === 'birthDate' ? <DateTimePicker mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-              value={editing.value ? new Date(editing.value + 'T12:00:00') : new Date(2000, 0, 1)}
-              minimumDate={new Date(1900, 0, 1)} maximumDate={today} onChange={(event, date) => {
-                if (event.type === 'dismissed') { setEditing(undefined); return }
-                if (date) {
-                  const value = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
-                  if (Platform.OS === 'android') { change('birthDate', value); setEditing(undefined) }
-                  else setEditing({ ...editing, value })
-                }
-              }} />
-              : editing.name === 'gender' ? (Object.keys(genders) as (keyof typeof genders)[]).map(value =>
+            {editing.name === 'birthDate' ? <>
+              <DateTimePicker mode="date" display="spinner" themeVariant="light" value={birthdayValue(editing.value)}
+                minimumDate={new Date(1900, 0, 1)} maximumDate={today}
+                onValueChange={(_, date) => setEditing({ ...editing, value: localBirthday(date) })} />
+              <Pressable accessibilityRole="button" style={ui.secondary} onPress={() => close(() => change('birthDate', ''))}>
+                <Text style={ui.secondaryText}>{t('清空')}</Text>
+              </Pressable>
+            </>
+              : editing.name === 'gender' ? <View style={styles.group}>{(Object.keys(genders) as (keyof typeof genders)[]).map((value, i) =>
                 <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: value === editing.value }}
-                  style={styles.field} onPress={() => setEditing({ ...editing, value })}>
-                  <Text style={styles.label}>{t(genders[value])}</Text>
+                  style={[styles.field, i > 0 && styles.rule]} onPress={() => setEditing({ ...editing, value })}>
+                  <Text style={[styles.label, value === editing.value && styles.selectedText]}>{t(genders[value])}</Text>
                   {value === editing.value && <Check size={20} color="#fb2637" />}
-                </Pressable>)
+                </Pressable>)}</View>
               : <TextInput style={[ui.input, styles.input]} autoFocus selectTextOnFocus accessibilityLabel={t(editing.label)}
                 value={editing.value} selectionColor="#fb2637" keyboardType={goals ? 'number-pad' : editing.numeric ? 'decimal-pad' : 'default'}
                 onChangeText={value => setEditing({ ...editing, value })} />}
             <View style={ui.row}>
-              <Pressable accessibilityRole="button" style={[ui.secondary, styles.action]} onPress={() => setEditing(undefined)}>
+              <Pressable accessibilityRole="button" style={[ui.secondary, styles.action]} onPress={() => close()}>
                 <Text style={ui.secondaryText}>{t('取消')}</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" style={[ui.primary, styles.action]} onPress={() => {
-                change(editing.name, editing.value)
-                setEditing(undefined)
-              }}><Text style={ui.primaryText}>{t('确定')}</Text></Pressable>
+              <Pressable accessibilityRole="button" style={[ui.primary, styles.action]}
+                onPress={() => close(() => change(editing.name, editing.value))}>
+                <Text style={ui.primaryText}>{t('确定')}</Text>
+              </Pressable>
             </View>
-          </ScrollView>
-        </SafeAreaView>
-      </KeyboardAvoidingView>
-    </Modal>}
+          </ScrollView>}
+      </BottomSheet>)}
   </View>
+}
+
+function birthdayValue(value: string) {
+  return value ? new Date(value + 'T12:00:00') : new Date(2000, 0, 1)
+}
+
+function localBirthday(date: Date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
 }
 
 function form(user: Account): Record<string, string> {
@@ -312,14 +331,17 @@ const styles = StyleSheet.create({
   avatar: { width: 88, height: 88, borderRadius: 44, backgroundColor: '#cef6f6', alignItems: 'center', justifyContent: 'center' },
   camera: { position: 'absolute', right: 0, bottom: 0, backgroundColor: '#fb2637', width: 28, height: 28, borderRadius: 14,
     alignItems: 'center', justifyContent: 'center', borderColor: '#fff', borderWidth: 2 },
-  goalIntro: { alignItems: 'center', paddingTop: 16, paddingBottom: 16 },
+  goalHeader: { height: 56, paddingLeft: 5, justifyContent: 'center' },
+  back: { width: 44, height: 48, justifyContent: 'center', alignItems: 'center' },
+  goalsPage: { gap: 12, paddingTop: 8 },
+  goalIntro: { alignItems: 'center', paddingTop: 16, paddingBottom: 20 },
   goalTitle: { marginTop: 30 },
   intro: { marginTop: 8, color: '#151719', fontSize: 14, lineHeight: 21, textAlign: 'center', maxWidth: '72%' },
-  goal: { flexDirection: 'row', minHeight: 72, alignItems: 'center', gap: 4, paddingVertical: 10 },
+  goal: { flexDirection: 'row', minHeight: 72, alignItems: 'center', gap: 3, paddingVertical: 10 },
   goalName: { fontWeight: '700', marginLeft: 9 },
   goalValue: { color: '#111', fontWeight: '800', textAlign: 'center', fontSize: 22 },
   step: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  goalInput: { width: 72, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  goalInput: { width: 76, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   group: { backgroundColor: '#fff', paddingHorizontal: 16, borderRadius: 14 },
   field: { minHeight: 60, alignItems: 'center', flexDirection: 'row', gap: 8 },
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#eaeaea' },
@@ -327,9 +349,9 @@ const styles = StyleSheet.create({
   value: { maxWidth: '50%', fontSize: 14, color: '#939393' },
   measure: { flex: 1, gap: 5, alignItems: 'center' },
   action: { flex: 1 },
-  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#0007' },
-  dialog: { backgroundColor: '#f8f8f8', borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: '90%' },
-  dialogContent: { padding: 20, gap: 16 },
+  dialog: { backgroundColor: '#f8f8f8', maxHeight: '90%' },
+  handle: { width: 50, height: 5, alignSelf: 'center', borderRadius: 3, backgroundColor: '#ddd' },
+  dialogContent: { padding: 16, paddingTop: 10, paddingBottom: 28, gap: 20 },
   input: { backgroundColor: '#fff', minHeight: 62, fontSize: 21, textAlign: 'center' },
   footer: { paddingHorizontal: 15, paddingBottom: 16, paddingTop: 10, gap: 10 },
   saved: { textAlign: 'center', color: '#079678' },

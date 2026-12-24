@@ -277,11 +277,12 @@ export class ThinkFitConsole {
   }
 
   /** 只发不收（用于屏幕测试、马达微调等 ACK 可选的指令） */
-  async send(bytes: Uint8Array<ArrayBuffer>): Promise<void> {
+  async send(bytes: Uint8Array<ArrayBuffer>, canSend?: () => boolean): Promise<void> {
     const run = async () => {
       await this.ready
       const wait = TF_PACKET_GAP_MS - (Date.now() - this.lastWriteAt)
       if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+      if (this.disposed || canSend?.() === false) throw new Error('ThinkFit write cancelled')
       await this.transport.writeWithoutResponse(bytes)
       this.lastWriteAt = Date.now()
     }

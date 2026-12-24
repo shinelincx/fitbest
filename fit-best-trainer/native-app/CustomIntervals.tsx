@@ -4,14 +4,17 @@ import { randomUUID } from 'expo-crypto'
 import { useTranslation } from 'react-i18next'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
 import Plus from 'lucide-react-native/icons/plus'
+import Minus from 'lucide-react-native/icons/minus'
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg'
 import type { MachineType } from '../src/types'
 import { currentUserId } from '../src/utils/auth'
 import { formatTime } from '../src/utils/format'
 import { loadJSON, saveJSON } from '../src/utils/storage'
-import { intervalProgress } from '../src/utils/trainingGoals'
+import { INTERVAL_PRESETS, intervalProgress } from '../src/utils/trainingGoals'
+import { BottomSheet } from './BottomSheet'
 import { draftInterval, intervalSettings, isProgram, programDraft, programKey, type Draft, type Program } from './intervalPrograms'
 import type { TrainingSettings } from './useMachineWorkout'
+import { SportPreview } from './SportPreview'
 
 type Props = { machine: MachineType; onClose: () => void; onStart: (settings: TrainingSettings) => void }
 
@@ -31,7 +34,99 @@ function EmptyIcon() {
   </Svg>
 }
 
-export default function CustomIntervals(props: Props) {
+export default function CustomIntervals({ machine, onClose, onStart }: Props) {
+  const { t } = useTranslation()
+  const [preview, setPreview] = useState(false)
+  const [presets, setPresets] = useState(false)
+  const open = () => setPreview(true)
+  return <View style={styles.page}>
+    <View style={styles.header}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.back} onPress={onClose}>
+        <ArrowLeft size={27} strokeWidth={2.3} color="#141719" />
+      </Pressable>
+      <Text accessibilityRole="header" style={styles.title}>{t('自定义')}</Text>
+      <Pressable style={styles.intervals} accessibilityRole="button" onPress={() => setPresets(true)}>
+        <Text style={styles.error}>{t('间歇训练')}</Text>
+      </Pressable>
+    </View>
+    {presets && <BottomSheet onClose={() => setPresets(false)}>
+      {close => <ScrollView contentContainerStyle={styles.card}>
+        <Text style={styles.name} accessibilityRole="header">{t('间歇方案')}</Text>
+        {INTERVAL_PRESETS.map(interval => <Pressable key={interval.work} style={styles.field} accessibilityRole="button"
+          onPress={() => close(() => onStart(intervalSettings(machine, interval)))}>
+          <Text style={styles.label}>{t('运动')} {formatTime(interval.work)}　{t('休息')} {formatTime(interval.rest)}　× {interval.rounds}</Text>
+          <Text style={styles.subtitle}>{formatTime(intervalProgress(0, interval).total)}</Text>
+        </Pressable>)}
+      </ScrollView>}
+    </BottomSheet>}
+    <View style={styles.empty}>
+      <Pressable accessibilityRole="button" onPress={open} style={styles.emptyAction}>
+        <EmptyIcon /><Text style={styles.hint}>{t('创建你的第一个程序')}</Text>
+      </Pressable>
+    </View>
+    <Pressable onPress={open} style={styles.add} accessibilityRole="button" accessibilityLabel={t('新建程序')}>
+      <Plus size={35} color="#fff" strokeWidth={2.5} />
+    </Pressable>
+    {preview && <ProgramPreview onBack={() => setPreview(false)}/>}
+  </View>
+}
+
+function ProgramPreview({ onBack }: { onBack: () => void }) {
+  const { t } = useTranslation()
+  const [levels, setLevels] = useState<number[]>([])
+  const [level, setLevel] = useState(1)
+  const intensity = ['初级', '中级', '高级']
+  return <SportPreview title={t('新建程序')} onBack={onBack}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        <View style={styles.card}>
+          <View style={styles.field}>
+            <Text style={styles.name}>{t('程序名称')}</Text>
+            <TextInput accessibilityLabel={t('程序名称')} style={styles.input}
+              placeholder={t('请输入程序名称')} placeholderTextColor="#999" returnKeyType="done"/>
+          </View>
+          <View style={styles.field}>
+            <Text style={styles.label}>{t('时长')}</Text>
+            <Text style={styles.hint}>{levels.length} {t('分钟')}</Text>
+          </View>
+        </View>
+        <View style={styles.card}>
+          <Text style={styles.name}>{t('训练分段')}</Text>
+          <View style={styles.chart}>
+            {[1, 2, 3, 4].map(i => <View style={styles.guide} key={i}/>)}
+            <View style={styles.graph}>
+              {levels.map((value, index) => <View key={index} style={[styles.bar,
+                { height: value * 28, backgroundColor: ['#39c5ee', '#1ac8ad', '#ffa636'][value - 1] }]}/>)}
+            </View>
+          </View>
+          <Text style={styles.label}>{t('训练强度')}</Text>
+          <View style={styles.actions}>
+            {intensity.map((label, i) => <Pressable key={label} accessibilityRole="radio"
+              accessibilityState={{ checked: level === i + 1 }} style={[styles.segment, level === i + 1 && styles.highlight]}
+              onPress={() => setLevel(i + 1)}>
+              <Text style={level === i + 1 ? styles.primaryText : styles.label}>{t(label)}</Text>
+            </Pressable>)}
+          </View>
+          <View style={styles.actions}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('时长') + ' −1 ' + t('分钟')}
+              style={styles.segment} disabled={!levels.length} onPress={() => setLevels(items => items.slice(0, -1))}>
+              <Minus size={20} color={levels.length ? '#fc2638' : '#ccc'}/>
+            </Pressable>
+            <Text style={styles.label}>1 {t('分钟')}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('时长') + ' +1 ' + t('分钟')}
+              style={styles.segment} onPress={() => setLevels(items => [...items, level])}>
+              <Plus size={20} color="#fc2638"/>
+            </Pressable>
+          </View>
+        </View>
+        <Pressable accessibilityRole="button" style={styles.primary} disabled>
+          <Text style={styles.primaryText}>{t('保存')}</Text>
+        </Pressable>
+      </ScrollView>
+    </SportPreview>
+}
+
+// FitBest's work/rest intervals are distinct from FitShow's custom programmes.
+export function IntervalEditor(props: Props) {
   const storageKey = programKey(currentUserId() ?? 'guest', props.machine)
   return <ProgramList key={storageKey} storageKey={storageKey} {...props} />
 }
@@ -146,10 +241,17 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f8f8f8' },
   header: { backgroundColor: '#fff', height: 56, justifyContent: 'center', alignItems: 'center' },
   back: { position: 'absolute', left: 5, width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  intervals: { position: 'absolute', right: 14, maxWidth: '35%', minHeight: 44, justifyContent: 'center' },
   title: { color: '#111', fontSize: 18, fontWeight: '500' },
   empty: { flex: 1, alignItems: 'center' },
   emptyAction: { position: 'absolute', top: '25%', gap: 28, alignItems: 'center' },
   hint: { fontSize: 15, color: '#999' },
+  chart: { marginVertical: 12, gap: 28 },
+  guide: { height: StyleSheet.hairlineWidth, backgroundColor: '#dedee2' },
+  graph: { ...StyleSheet.absoluteFill, flexDirection: 'row', alignItems: 'flex-end', overflow: 'hidden' },
+  bar: { flex: 1, maxWidth: 25, borderRightWidth: StyleSheet.hairlineWidth, borderColor: '#fff' },
+  segment: { flex: 1, justifyContent: 'center', alignItems: 'center', minHeight: 46, backgroundColor: '#f5f5f5', borderRadius: 10 },
+  highlight: { backgroundColor: '#fc2638' },
   add: { position: 'absolute', right: 37, bottom: 35, width: 60, height: 60, borderRadius: 30, alignItems: 'center',
     justifyContent: 'center', backgroundColor: '#ff2635', elevation: 9, shadowOffset: { width: 0, height: 5 },
     shadowRadius: 12, shadowColor: '#000', shadowOpacity: 0.15 },

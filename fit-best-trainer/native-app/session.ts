@@ -1,17 +1,25 @@
 import { flushMachineSessions } from '../src/api'
 import { getAccessUserId } from '../src/api/client'
-import { getLocalGuestAccount, getSessionUser, isCloudAuthed, restoreSharedSession } from '../src/utils/auth'
+import { isCloudAuthed, restoreSharedSession } from '../src/utils/auth'
 
-// Expo SecureStore and SQLite may be restored independently by the OS.
-// Do not initialize a guest over a valid token while the matching profile loads.
+// A cached profile (including a legacy guest) is never an authorization signal.
+export function authenticatedOwner() {
+  const id = getAccessUserId()
+  return id && id !== 'guest' && isCloudAuthed() ? id : null
+}
+
 export async function initializeSession() {
-  let user = getSessionUser()
-  if (!user && getAccessUserId()) {
-    await restoreSharedSession()
-    user = getSessionUser()
-    if (!user && getAccessUserId()) throw new Error('登录资料尚未恢复')
+  const id = getAccessUserId()
+  if (!id || id === 'guest') return null
+  // Check /me before mounting business screens. The API client handles refresh.
+  // SecureStore and the profile database may have been restored separately.
+  try {
+    const user = await restoreSharedSession()
+    if (getAccessUserId() !== id || user?.id !== id || authenticatedOwner() !== id) return null
+    void flushMachineSessions().catch(() => undefined)
+    return user
+  } catch (error) {
+    if (getAccessUserId() !== id || (error && typeof error === 'object' && 'code' in error && error.code === 401)) return null
+    throw error
   }
-  if (!user) user = getLocalGuestAccount()
-  if (isCloudAuthed()) void flushMachineSessions().catch(() => undefined)
-  return user
 }

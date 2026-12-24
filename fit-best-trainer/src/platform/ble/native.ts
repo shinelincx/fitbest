@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { BleClient } from '@capacitor-community/bluetooth-le'
 import type { BleService, RequestBleDeviceOptions } from '@capacitor-community/bluetooth-le'
+import { connectWithGattRetry } from './connectWithGattRetry'
 import { toDataView, toUint8Array } from './data'
 import type {
   BleAdapter,
@@ -148,7 +149,7 @@ export class NativeBleAdapter implements BleAdapter {
     return { id: device.deviceId, name: device.name }
   }
 
-  async connect(device: BleDeviceRef, onDisconnect: () => void): Promise<BleConnection> {
+  async connect(device: BleDeviceRef, onDisconnect: () => void, isCancelled?: () => boolean): Promise<BleConnection> {
     await ensureReady()
     const connect = async () => {
       let connected = false
@@ -157,14 +158,7 @@ export class NativeBleAdapter implements BleAdapter {
       })
       connected = true
     }
-    try {
-      await connect()
-    } catch (error) {
-      if (Capacitor.getPlatform() !== 'android' || !/\bstatus 133\b/.test(String(error))) throw error
-      // The Android plugin closes the failed GATT client before rejecting.
-      await new Promise<void>((resolve) => setTimeout(resolve, 750))
-      await connect()
-    }
+    await connectWithGattRetry(Capacitor.getPlatform(), connect, error => /\bstatus 133\b/.test(String(error)), isCancelled)
     try {
       return new NativeBleConnection(device, await BleClient.getServices(device.id))
     } catch (error) {

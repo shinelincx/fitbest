@@ -32,11 +32,12 @@ export function identifyDevice(name: string): IdentifiedKind | null {
   // ThinkFit 车表（FFF0 私有协议控制台）
   if (/^TF-/i.test(name.trim()) || /thinkfit/i.test(name)) return 'treadmill'
   const n = name.toLowerCase()
+  // "spin" contains "pin". Match the bike before the smart-pin fallback.
+  if (n.includes('spin')) return 'spin'
   if (n.includes('pin')) return 'pin'
   if (n.includes('tread')) return 'treadmill'
   if (n.includes('row')) return 'rower'
   if (n.includes('ski')) return 'ski'
-  if (n.includes('spin')) return 'spin'
   if (n.includes('ellip')) return 'elliptical'
   if (n.includes('upright')) return 'upright'
   if (n.includes('stair')) return 'stair'

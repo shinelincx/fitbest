@@ -63,6 +63,65 @@ it('部分页请求失败时，普通历史可显示已读数据，完整备份�
   expect(await api.fetchSessions()).toEqual([])
 })
 
+it.each([[0, true], [125, false]] as const)('同步后保留本机步数 %i 和热量来源 %s，上传仍使用原契约', async (steps, caloriesReported) => {
+  const api = await import('../src/api')
+  const session = { ...workout, machine: 'treadmill', steps, calories: 0, caloriesReported } as const
+  transport.request.mockResolvedValueOnce({ id: 'server-id' })
+  await api.saveSession(session)
+  await api.flushMachineSessions()
+  const body = transport.request.mock.calls[0][1].body
+  expect(body.calories).toBe(0)
+  expect(body).not.toHaveProperty('steps')
+  expect(body).not.toHaveProperty('caloriesReported')
+
+  vi.resetModules()
+  const reloaded = await import('../src/api')
+  const fields = { steps, caloriesReported, calories: 0 }
+  expect(reloaded.readAllSessions()[0]).toMatchObject({ ...fields, cloudSynced: true })
+  const row = { ...body, id: 'server-id', clientId: session.id, power: 150 }
+  transport.request.mockResolvedValueOnce({ items: [row] })
+  const exported = await reloaded.fetchSessions({ requireCloud: true })
+  expect(exported).toHaveLength(1)
+  expect(exported[0]).toMatchObject({ ...fields, id: session.id, power: 150 })
+  expect(reloaded.parseSessionBackup(exported)[0]).toMatchObject(fields)
+  transport.request.mockResolvedValueOnce({ items: [] })
+  expect(await reloaded.fetchSessions()).toEqual([])
+})
+
+it('不把本机附加指标套用到不同账号、机型或训练日期，保留云端热量', async () => {
+  const api = await import('../src/api')
+  const local = { ...workout, machine: 'stair', steps: 96, calories: 0, caloriesReported: false }
+  const row = { id: 'server-id', clientId: local.id, machineType: 'stair', startedAt: local.date, calories: 0 }
+  localStorage.setItem('fitbest:sessions:account-b', JSON.stringify([local]))
+  transport.request.mockResolvedValueOnce({ items: [row] })
+  expect((await api.fetchSessions())[0].steps).toBeUndefined()
+  localStorage.setItem('fitbest:sessions:account-a', JSON.stringify([local]))
+  for (const changed of [{ machineType: 'treadmill' }, { startedAt: '2026-12-01T08:00:00Z' }]) {
+    transport.request.mockResolvedValueOnce({ items: [{ ...row, ...changed }] })
+    const [session] = await api.fetchSessions()
+    expect(session.steps).toBeUndefined()
+    expect(session.caloriesReported).toBeUndefined()
+  }
+  transport.request.mockResolvedValueOnce({ items: [{ ...row, calories: 25 }] })
+  const [actual] = await api.fetchSessions()
+  expect(actual).toMatchObject({ calories: 25, steps: 96 })
+  expect(actual.caloriesReported).toBeUndefined()
+})
+
+it('旧备份或异常附加字段不伪造热量和步数来源', async () => {
+  const api = await import('../src/api')
+  for (const session of [
+    { ...workout, machine: 'stair', calories: 0 },
+    { ...workout, steps: 55, caloriesReported: false },
+    { ...workout, machine: 'treadmill', steps: -1, calories: 0, caloriesReported: 'true' },
+    { ...workout, machine: 'stair', steps: 1.5, calories: NaN, caloriesReported: true },
+  ]) {
+    const [parsed] = api.parseSessionBackup([session])
+    expect(parsed.steps).toBeUndefined()
+    expect(parsed.caloriesReported).toBeUndefined()
+  }
+})
+
 it('云端拒绝删除或清空时保留记录，确认后才清空本机副本', async () => {
   const api = await import('../src/api')
   localStorage.setItem('fitbest:sessions:account-a', JSON.stringify([workout]))

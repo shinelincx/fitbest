@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest'
 import { EXTERNAL_APPS } from '../src/mock/data'
+import { challenges, challengeUrl } from '../native-app/challengeCatalog'
+import { EXERCISES as hyroxExercises, HYROX_MODULES } from '../../hyrox-trainer/src/mock/data'
+import { EXERCISES as btweExercises, BTWE_MODULES } from '../../btwe-trainer/src/mock/data'
 
 it('赛事入口使用当前站点的训练端和对应 HD 页面', () => {
   expect(EXTERNAL_APPS.map(({ href }) => href)).toEqual(['/hyrox/', '/btwe/'])
@@ -7,4 +10,28 @@ it('赛事入口使用当前站点的训练端和对应 HD 页面', () => {
     expect(new URL(href, 'https://cloud.thinkfiter.com/fitbest/').origin).toBe('https://cloud.thinkfiter.com')
     expect(new URL(`${href}HD/`, 'https://cloud.thinkfiter.com/fitbest/').pathname).toBe(`${href}HD/`)
   }
+})
+
+it('原生挑战按 HYROX、BTWE 展示，训练和记录各自进入对应站点', () => {
+  const origin = 'https://cloud.thinkfiter.com'
+  expect(challenges.map(({ name }) => name)).toEqual(['HYROX', 'BTWE'])
+  for (const app of challenges) {
+    const base = origin + '/' + app.name.toLowerCase() + '/'
+    expect(challengeUrl(origin, app, 'home')).toBe(base)
+    expect(challengeUrl(origin, app, 'records')).toBe(base + '#/records')
+  }
+})
+
+it('挑战详情的跑步距离、动作及顺序与两个训练端的标准赛制一致', () => {
+  const [hyrox, btwe] = challenges
+  const course = (app: typeof hyrox) => app.stations.map(items => [app.runMeters, ...items])
+  expect(course(hyrox)).toEqual(HYROX_MODULES.map(group => [
+    group.runDistance,
+    hyroxExercises.find(item => item.id === group.stationExerciseId)?.name.split(' ')[0],
+  ]))
+  expect(course(btwe)).toEqual(BTWE_MODULES.map(group => [
+    group.runDistance,
+    btweExercises.find(item => item.id === group.cardioExerciseId)?.name,
+    btweExercises.find(item => item.id === group.strengthExerciseId)?.name,
+  ]))
 })

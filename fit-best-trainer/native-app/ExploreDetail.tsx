@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Image, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { useTranslation } from 'react-i18next'
@@ -10,13 +10,12 @@ import Timer from 'lucide-react-native/icons/timer'
 import Watch from 'lucide-react-native/icons/watch'
 import ChartNoAxesColumnIncreasing from 'lucide-react-native/icons/chart-no-axes-column-increasing'
 import { useDevices } from '../src/context/DeviceContext'
-import { MACHINE_MAP } from '../src/mock/data'
 import type { MachineType } from '../src/types'
 import { formatDuration } from '../src/utils/stats'
-import { catalogDuration, targetMetrics, type CatalogEntry } from './exploreCatalog'
+import { catalogDuration, levels, targetMetrics, type ExploreVideo } from './exploreCatalog'
 import { detailStyles as ui } from './DetailUI'
 
-const covers = { VOD: require('./art/course.jpg'), SCENIC: require('./art/scenic.jpg'), PROGRAM: require('./art/coach.jpg') }
+const covers = { VOD: require('./art/course.jpg'), SCENIC: require('./art/scenic.jpg') }
 
 function BannerCrop({ source, ratio, focus }: { source: number; ratio: number; focus: number }) {
   const [frame, setFrame] = useState({ width: 0, height: 0 })
@@ -29,28 +28,27 @@ function BannerCrop({ source, ratio, focus }: { source: number; ratio: number; f
   </View>
 }
 
-export function ExploreCover({ entry, expanded }: { entry: CatalogEntry; expanded?: boolean }) {
+export function ExploreCover({ entry, expanded }: { entry: ExploreVideo; expanded?: boolean }) {
   const [failed, setFailed] = useState(false)
   const url = !failed && entry.imageUrl
   const fallback = covers[entry.kind]
-  // The two landscape banners place the athlete at the right edge.
+  // The course artwork places the athlete at the right edge.
   if (expanded && !url && entry.kind !== 'SCENIC') {
     const asset = Image.resolveAssetSource(fallback)
     if (asset?.width && asset.height) return <BannerCrop source={fallback}
-      ratio={asset.width / asset.height} focus={entry.kind === 'PROGRAM' ? 0.74 : 0.83} />
+      ratio={asset.width / asset.height} focus={0.83} />
   }
   return <Image source={url ? { uri: url } : fallback} onError={() => setFailed(true)} resizeMode="cover" style={styles.cover}/>
 }
 
 type Props = {
-  entry: CatalogEntry
+  entry: ExploreVideo
   machine: MachineType
-  saved: boolean
-  favorite: () => void
   onBack: () => void
   onWatch: () => void
-  onStart: () => void
-  onEquipment: () => void
+  onPreview: (title: string) => void
+  marked: boolean
+  onMark: () => void
 }
 
 function Graphic({ entry, machine }: Pick<Props, 'entry' | 'machine'>) {
@@ -85,26 +83,25 @@ function Graphic({ entry, machine }: Pick<Props, 'entry' | 'machine'>) {
   </View>
 }
 
-export default function ExploreDetail({ entry, machine, saved, favorite, onBack, onWatch, onStart, onEquipment }: Props) {
+export default function ExploreDetail({ entry, machine, onBack, onWatch, onPreview, marked, onMark }: Props) {
   const { t } = useTranslation()
   const { width, height } = useWindowDimensions()
   const { top, bottom } = useSafeAreaInsets()
   const { devices: { heartRate } } = useDevices()
-  const [more, setMore] = useState(false)
   const scenic = entry.kind === 'SCENIC'
   const duration = catalogDuration(entry)
-  const info = [t(MACHINE_MAP[machine].name), duration && formatDuration(duration), entry.coach].filter(Boolean).join(' · ')
+  const level = levels.find(label => entry.tags.includes(label))
+  const free = ['spin', 'bike', 'upright'].includes(machine) ? '自由骑' : machine === 'treadmill' ? '自由跑' : '自由运动'
   const actions = <View style={[styles.actions, { top }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} onPress={onBack} style={styles.icon}>
       <ArrowLeft size={26} color="white" strokeWidth={2.5}/>
     </Pressable>
     <View style={styles.grow}/>
-    {!scenic && <Pressable accessibilityRole="button" accessibilityLabel={t('更多')} onPress={() => setMore(true)} style={styles.icon}>
+    {!scenic && <Pressable accessibilityRole="button" accessibilityLabel={t('更多')} onPress={() => onPreview('课程详情')} style={styles.icon}>
       <Ellipsis color="white" size={26} strokeWidth={3}/>
     </Pressable>}
-    <Pressable accessibilityRole="button" style={styles.icon} onPress={favorite} accessibilityState={{ selected: saved }}
-      accessibilityLabel={t(saved ? '取消收藏' : '收藏')}>
-      <Heart color={saved ? '#ff3547' : 'white'} fill={saved ? '#ff3547' : 'none'} size={24} strokeWidth={2.3}/>
+    <Pressable onPress={onMark} accessibilityRole="button" accessibilityState={{ selected: marked }} style={styles.icon} accessibilityLabel={t('收藏')}>
+      <Heart color={marked ? '#fb2637' : 'white'} fill={marked ? '#fb2637' : 'none'} size={24} strokeWidth={2.3}/>
     </Pressable>
   </View>
   return <View style={styles.root}>
@@ -124,28 +121,28 @@ export default function ExploreDetail({ entry, machine, saved, favorite, onBack,
         </View>
         {scenic ? <>
           <View style={styles.sceneInfo}>
-            <Text style={styles.meta}>{info}</Text>
+            {!!duration && <Text style={styles.meta}>{formatDuration(duration)}</Text>}
             <Text accessibilityRole="header" style={styles.sceneTitle}>{entry.title}</Text>
             {!!entry.description && <Text style={styles.copy}>{entry.description}</Text>}
           </View>
           <View style={ui.row}>
-            <Pressable accessibilityRole="button" onPress={onEquipment} style={[styles.button, styles.free]}>
-              <Text style={ui.primaryText}>{t('自由运动')}</Text>
+            <Pressable accessibilityRole="button" onPress={() => onPreview(free)} style={[styles.button, styles.free]}>
+              <Text style={ui.primaryText}>{t(free)}</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" onPress={onStart} style={[styles.button, styles.play]}>
-              <Text style={ui.primaryText}>{t('播放视频')}</Text>
+            <Pressable accessibilityRole="button" onPress={() => onPreview('课程训练')} style={[styles.button, styles.play]}>
+              <Text style={ui.primaryText}>{t('课程训练')}</Text>
             </Pressable>
           </View>
         </> : <>
           <Text accessibilityRole="header" style={styles.name}>{entry.title}</Text>
           <View style={styles.metadata}>
             {!!duration && <View style={styles.pair}><Timer size={15} color="white"/><Text style={styles.meta}>{formatDuration(duration)}</Text></View>}
-            <View style={styles.pair}><ChartNoAxesColumnIncreasing size={16} color="white"/>
-              <Text style={styles.meta}>{entry.tags[0] || t(MACHINE_MAP[machine].name)}</Text>
-            </View>
+            {!!level && <View style={styles.pair}><ChartNoAxesColumnIncreasing size={16} color="white"/>
+              <Text style={styles.meta}>{t(level)}</Text>
+            </View>}
           </View>
-          <Pressable style={styles.button} accessibilityRole="button" onPress={onStart}>
-            <Text style={ui.primaryText}>{t(entry.kind === 'PROGRAM' ? '训练分段' : '播放视频')}</Text>
+          <Pressable style={styles.button} accessibilityRole="button" disabled>
+            <Text style={ui.primaryText}>{t('下载')}</Text>
           </Pressable>
         </>}
       </View>
@@ -156,25 +153,10 @@ export default function ExploreDetail({ entry, machine, saved, favorite, onBack,
           <Text style={styles.caption}>{t('心率设备')}</Text>
           <Text style={styles.gray}>{heartRate.connected ? (heartRate.metrics.heartRate ?? '—') + ' bpm' : t('未绑定')}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" onPress={onEquipment} style={[styles.panel, ui.row]}>
-          <Text style={styles.caption}>{t('连接器械')}</Text><Text style={styles.gray}>{t(MACHINE_MAP[machine].name)}</Text>
-        </Pressable>
         {!!entry.description && <Text style={styles.copy}>{entry.description}</Text>}
       </View>}
     </ScrollView>
     {actions}
-    <Modal visible={more} transparent onRequestClose={() => setMore(false)} animationType="fade" statusBarTranslucent>
-      <View style={styles.modal}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} style={styles.grow} onPress={() => setMore(false)}/>
-        <View style={[ui.card, { paddingBottom: bottom + 22 }]}>
-          <Text style={ui.section}>{entry.title}</Text><Text style={ui.muted}>{[info,...entry.tags].join(' · ')}</Text>
-          <Pressable accessibilityRole="button" style={ui.primary} onPress={() => { setMore(false); onEquipment() }}>
-            <Text style={ui.primaryText}>{t('连接器械')}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" style={ui.secondary} onPress={() => setMore(false)}><Text style={ui.secondaryText}>{t('关闭')}</Text></Pressable>
-        </View>
-      </View>
-    </Modal>
   </View>
 }
 
@@ -205,5 +187,4 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
   legendText: { color: '#bcbcc0', fontSize: 12, flexShrink: 1 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  modal: { flex: 1, backgroundColor: '#0008' },
 })

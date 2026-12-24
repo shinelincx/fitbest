@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { createInstance } from 'i18next'
 import type { MachineSession, StrengthSession } from '../src/types'
-import { initialRecordKey, isRaceRecord, matchesFilter, recordKey, workoutTarget, type RecordItem } from '../native-app/recordDetails'
+import {
+  initialRecordKey, isRaceRecord, matchesFilter, recordDateTime, recordDuration, recordKey, speedComparison, workoutTarget, type RecordItem,
+} from '../native-app/recordDetails'
 import { parseShareLink } from '../native-app/shareLink'
 import { summarizeTraining } from '../src/utils/trainingOverview'
 import { summarizeStrength } from '../src/utils/strength'
@@ -26,6 +28,36 @@ const cardio = buildShareData(machine, {
   machineName: '跑步机', subtitle: '第 1 次 🏃', showHeartRate: false, avatar: 'private-avatar',
 })
 const lift = buildStrengthShareData(strength, { subtitle: '智能插销' })
+
+it('记录卡片固定小时列，详情使用设备本地日期与分钟', () => {
+  expect(recordDuration(0)).toBe('0:00:00')
+  expect(recordDuration(386)).toBe('0:06:26')
+  expect(recordDuration(3600)).toBe('1:00:00')
+  expect(recordDateTime(new Date(2026, 1, 5, 1, 9, 40).toISOString())).toBe('2026.02.05 01:09')
+})
+
+it('速度对比仅使用截至本次训练的同型器械真实均速，排除验收、未来、零值和异常数据', () => {
+  const past = { ...machine, id: 'previous', date: new Date(date.getTime() - 1000).toISOString(), avgSpeed: 7 }
+  const other = { ...past, id: 'other', avgSpeed: 99 }
+  const invalid: MachineSession[] = [
+    { ...other, machine: 'rower' }, { ...other, a1Acceptance: true }, { ...other, avgSpeed: 0 },
+    { ...other, avgSpeed: NaN }, { ...other, date: 'invalid' }, { ...other, date: new Date(date.getTime() + 1).toISOString() },
+  ]
+  expect(speedComparison(machine, [machine, past, ...invalid])).toEqual({ fastest: 7, recent: [past, machine] })
+  expect(speedComparison(machine, [machine, ...invalid])).toBeUndefined()
+  expect(speedComparison({ ...machine, a1Acceptance: true }, [past])).toBeUndefined()
+  expect(speedComparison({ ...machine, avgSpeed: 0 }, [past])).toBeUndefined()
+})
+
+it('对比条按时间呈现最近七次，最快均速取全部可比历史', () => {
+  const sessions = Array.from({ length: 12 }, (_, i) => ({ ...machine, id: String(i),
+    date: new Date(date.getTime() - (i + 1) * 1000).toISOString(), avgSpeed: 5 + i,
+  }))
+  const comparison = speedComparison(machine, sessions)
+  expect(comparison?.fastest).toBe(16)
+  expect(comparison?.recent.map(item => item.id)).toEqual(['5', '4', '3', '2', '1', '0', machine.id])
+  expect(speedComparison({ ...machine, avgSpeed: 20 }, sessions)?.fastest).toBe(20)
+})
 
 it('有氧、力量及两种赛事即使 ID 相同，详情和筛选也能区分训练来源', () => {
   const race = { uid: 'user', date: date.toISOString(), id: machine.id, distanceM: 1, durationSec: 8 }

@@ -4,8 +4,11 @@
 
 import { loadJSON, removeKey, saveJSON } from './storage'
 import i18n from '../i18n'
-import { clearTokens, getAccessUserId, request, setTokens } from '../api/client'
-import { codeLogin, passwordLogin, revokeCloudSession, sendCloudCode, type CodeDelivery, type CodeScene } from '../api/cloudLogin'
+import { clearTokens, getAccessToken, getAccessUserId, request, setTokens, tokenUserId } from '../api/client'
+import {
+  codeLogin, passwordLogin, revokeCloudSession, sendCloudCode, wechatAppLogin, wechatPhoneLogin,
+  type CodeDelivery, type CodeScene,
+} from '../api/cloudLogin'
 import { clearCmReportDraftOnLogout } from './cmReportDraft'
 
 export interface Account {
@@ -130,7 +133,7 @@ export async function restoreSharedSession(): Promise<Account | null> {
   const id = getAccessUserId()
   if (!id) return getSessionUser()
   const profile = await request<CloudProfile>('/me', { userId: id, signal: AbortSignal.timeout?.(8_000) })
-  if (id !== getAccessUserId() || profile.id !== id) return getSessionUser()
+  if (id !== getAccessUserId() || profile.id !== id) return null
   const account = toAccount(profile)
   writeCloudAccount(account)
   return account
@@ -337,6 +340,55 @@ export async function loginWithEmail(email: string, code: string, existingOnly?:
   if (!EMAIL_RE.test(e)) throw new Error('请输入正确的邮箱地址')
   const result = await codeLogin<LoginResult>('email', e, code, device, existingOnly)
   return cloudLogin(result)
+}
+
+// —— 移动应用微信授权。绑定票据只交给当前登录页，补绑成功前不建立会话。——
+
+const invalidWechatResponse = '微信登录返回异常，请重新授权'
+
+function finishWechatLogin(result: LoginResult, previousToken: string | null): Promise<Account> {
+  if (getAccessToken() !== previousToken) throw new Error(i18n.t('登录账号已切换'))
+  const user = result?.user
+  if (!user || typeof user.id !== 'string' || !user.id.trim() || user.id === 'guest'
+    || typeof user.nickname !== 'string' || typeof user.identities?.wechat !== 'string' || !user.identities.wechat.trim()
+    || typeof result.refreshToken !== 'string' || !result.refreshToken.trim()
+    || tokenUserId(result.accessToken) !== user.id || 'bindTicket' in result || 'needBindPhone' in result) {
+    throw new Error(invalidWechatResponse)
+  }
+  return cloudLogin(result)
+}
+
+export async function loginWithWechatCode(code: string, device: string): Promise<{ account: Account } | { bindTicket: string }> {
+  if (!code.trim()) throw new Error('未取得微信授权码，请重新授权')
+  const previousToken = getAccessToken()
+  const result = await wechatAppLogin<LoginResult>(code.trim(), device)
+  if (!result || typeof result !== 'object') throw new Error(invalidWechatResponse)
+  if ('needBindPhone' in result) {
+    if (result.needBindPhone !== true || typeof result.bindTicket !== 'string' || !result.bindTicket.trim()
+      || 'user' in result || 'accessToken' in result || 'refreshToken' in result) {
+      throw new Error(invalidWechatResponse)
+    }
+    if (getAccessToken() !== previousToken) throw new Error(i18n.t('登录账号已切换'))
+    return { bindTicket: result.bindTicket }
+  }
+  return { account: await finishWechatLogin(result, previousToken) }
+}
+
+export async function sendWechatBindCode(phone: string): Promise<CodeDelivery> {
+  if (!PHONE_RE.test(phone.trim())) throw new Error('请输入正确的 11 位手机号')
+  // 此时尚未登录，sendSmsCode 的本地演示分支不适用于微信补绑。
+  const delivery = await sendCloudCode('sms', phone, 'bind')
+  if (delivery?.sent !== true) throw new Error('短信发送失败，请稍后重试')
+  return delivery
+}
+
+export async function submitWechatPhone(bindTicket: string, phone: string, code: string, device: string): Promise<Account> {
+  if (!bindTicket.trim()) throw new Error('绑定已过期，请重新授权微信登录')
+  if (!PHONE_RE.test(phone.trim())) throw new Error('请输入正确的 11 位手机号')
+  if (!/^\d{6}$/.test(code.trim())) throw new Error('验证码应为 6 位数字')
+  const previousToken = getAccessToken()
+  const result = await wechatPhoneLogin<LoginResult>(bindTicket.trim(), phone.trim(), code.trim(), device)
+  return finishWechatLogin(result, previousToken)
 }
 
 // —— 微信（Web 端 OAuth 接入前暂不开放云端微信登录）——

@@ -15,7 +15,7 @@ export interface BleScanOptions {
 export interface BleAdapter {
   isSupported(): boolean
   requestDevice(options: BleScanOptions): Promise<BleDeviceRef>
-  connect(device: BleDeviceRef, onDisconnect: () => void): Promise<BleConnection>
+  connect(device: BleDeviceRef, onDisconnect: () => void, isCancelled?: () => boolean): Promise<BleConnection>
   cancelScan(): Promise<void>
 }
 
@@ -35,7 +35,7 @@ export interface BleCharacteristicInfo {
 
 export interface BleCharacteristic {
   read?(): Promise<Uint8Array>
-  startNotifications(callback: (bytes: Uint8Array) => void): Promise<() => void>
+  startNotifications(callback: (bytes: Uint8Array) => void, onError?: (error: Error) => void): Promise<() => void>
   stopNotifications(): Promise<void>
   writeWithoutResponse(bytes: Uint8Array): Promise<void>
   writeWithResponse?(bytes: Uint8Array): Promise<void>

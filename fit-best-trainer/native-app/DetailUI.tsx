@@ -5,6 +5,7 @@ import ChevronDown from 'lucide-react-native/icons/chevron-down'
 import { useTranslation } from 'react-i18next'
 
 interface HeaderProps {
+  surface?: 'page'
   title: string
   onBack: () => void
   onTitle?: () => void
@@ -12,11 +13,11 @@ interface HeaderProps {
   right?: ReactNode
 }
 
-export function DetailHeader({ title, onBack, disabled, right, onTitle }: HeaderProps) {
+export function DetailHeader({ title, onBack, disabled, right, onTitle, surface }: HeaderProps) {
   const { t } = useTranslation()
   const heading = <Text accessibilityRole={onTitle ? undefined : 'header'} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76}
-    style={bar.title}>{title}</Text>
-  return <View style={bar.header}>
+    style={[bar.title, surface === 'page' && { fontWeight: '600' }]}>{title}</Text>
+  return <View style={[bar.header, surface === 'page' && { backgroundColor: '#f8f8f8' }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} disabled={disabled}
       onPress={onBack} style={({ pressed }) => [bar.back, (disabled || pressed) && bar.dim]}>
       <ArrowLeft size={25} color="#141719" strokeWidth={2.3} />

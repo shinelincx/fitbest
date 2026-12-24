@@ -1,14 +1,18 @@
 import { randomUUID } from 'expo-crypto'
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AppState } from 'react-native'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Alert, AppState } from 'react-native'
+import i18n from '../src/i18n'
 import { startCountdown } from './startCountdown'
 import { calorieProgress } from './goalTarget'
+import { workoutHeartRate } from './workoutHeartRate'
 import { getMachineSessionOwner, saveSession } from '../src/api'
+import { isCloudAuthed } from '../src/utils/auth'
 import type { DeviceMetrics } from '../src/ble/ftms'
 import { applyTreadmillCounterOffsets, resumeTreadmillCounters, type TreadmillCounterOffsets } from '../src/ble/treadmillCounters'
 import { useDevices } from '../src/context/DeviceContext'
 import type { IntervalConfig, MachineSession, MachineType, TrainMode } from '../src/types'
-import { canSaveCardioWorkout, intervalProgress, trainingGoal } from '../src/utils/trainingGoals'
+import { intervalProgress, trainingGoal } from '../src/utils/trainingGoals'
+import { emptySamples, finishCardioWorkout, sampleCardio } from '../src/utils/cardioWorkout'
 
 export interface TrainingSettings {
   mode: TrainMode
@@ -29,20 +33,27 @@ type Session = {
 }
 
 const emptyMetrics: DeviceMetrics = {}
-
-function emptySamples() {
-  return {
-    speed: { sum: 0, count: 0 }, cadence: { sum: 0, count: 0 },
-    power: { sum: 0, count: 0 }, heartRate: { sum: 0, count: 0 },
-  }
+const lostConnection = '器械连接已断开。请检查器械是否停止。'
+const pauseFailed = '未能确认暂停，请在器械面板暂停后确认'
+type Phase = {
+  state: 'idle' | 'running' | 'paused'
+  active?: Session
+  pendingRecord?: MachineSession
 }
 
-export function useMachineWorkout(machine: MachineType | undefined, settings: TrainingSettings) {
+export function useMachineWorkout(machine: MachineType | undefined, settings: TrainingSettings, sessionExpired = false) {
   const { devices, startDevice, stopDevice, setTreadmillTargets } = useDevices()
-  const [state, setState] = useState<'idle' | 'running' | 'paused'>('idle')
-  const [active, setActive] = useState<Session>()
+  const [phase, setPhase] = useState<Phase>({ state: 'idle' })
+  const { state, active, pendingRecord } = phase
+  // Invalidate callbacks from the previous pause immediately, even before React renders.
+  const latestPhase = useRef(phase)
+  const transition = useCallback((next: Phase) => {
+    latestPhase.current = next
+    setPhase(next)
+  }, [])
   const [busy, setBusy] = useState(false)
   const [countdown, setCountdown] = useState(0)
+  const [waitingForStart, setWaitingForStart] = useState(false)
   const [localElapsed, setLocalElapsed] = useState(0)
   const [snapshot, setSnapshot] = useState<DeviceMetrics>({})
   const [offsets, setOffsets] = useState<TreadmillCounterOffsets>({})
@@ -52,11 +63,14 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
   const command = useRef(false)
   const starting = useRef<AbortController | undefined>(undefined)
   const autoFinishAttempted = useRef(false)
-  const [pendingRecord, setPendingRecord] = useState<MachineSession>()
   const samples = useRef(emptySamples())
-  const current = useRef({ machine, devices })
-  useLayoutEffect(() => { current.current = { machine, devices } }, [machine, devices])
   const device = machine ? devices[machine] : undefined
+  const liveHeartRate = workoutHeartRate(devices.heartRate, device)
+  const current = useRef({ machine, devices, liveHeartRate })
+  useLayoutEffect(() => { current.current = { machine, devices, liveHeartRate } }, [machine, devices, liveHeartRate])
+  useLayoutEffect(() => {
+    if (sessionExpired || !device?.connected) starting.current?.abort()
+  }, [sessionExpired, device?.connected])
   const live = device?.metrics ?? emptyMetrics
   const telemetry = useMemo(() => applyTreadmillCounterOffsets(live, offsets), [live, offsets])
   const metrics = state === 'paused' || baseline ? snapshot : telemetry
@@ -76,11 +90,11 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
   }, [])
 
   useEffect(() => {
-    if (state !== 'running' || !machine) return
+    if (state !== 'running' || !machine || phase !== latestPhase.current) return
     if (!device?.connected || device.deviceId !== active?.deviceId) {
       setBaseline(undefined)
-      setState('paused')
-      setError('器械连接已断开。请检查器械是否停止。')
+      transition({ state: 'paused', active })
+      setError(lostConnection)
       return
     }
     if (!baseline) {
@@ -92,15 +106,15 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
     setOffsets(previous => resumeTreadmillCounters(baseline.totals, live, previous))
     setBaseline(undefined)
     const previousSpeed = baseline.totals.speed
-    if (baseline.resumed && machine === 'treadmill' && live.privateTreadmillActive && previousSpeed
+    if (!sessionExpired && baseline.resumed && machine === 'treadmill' && live.privateTreadmillActive && previousSpeed
+      && isCloudAuthed()
       && live.speed !== previousSpeed && live.incline !== undefined && !command.current && AppState.currentState === 'active') {
       command.current = true
       setBusy(true)
-      void setTreadmillTargets(previousSpeed, live.incline).catch(() => {
-        setError('未能恢复暂停前的速度，请使用器械面板调节')
-      }).finally(() => { command.current = false; setBusy(false) })
+      void setTreadmillTargets(previousSpeed, live.incline).catch(() => undefined)
+        .finally(() => { command.current = false; setBusy(false) })
     }
-  }, [state, machine, live, device?.connected, device?.deviceId, active?.deviceId, telemetry, baseline, setTreadmillTargets])
+  }, [phase, state, machine, live, device?.connected, device?.deviceId, active, telemetry, baseline, setTreadmillTargets, sessionExpired, transition])
 
   useEffect(() => {
     if (state !== 'running' || !machine || baseline) return
@@ -112,116 +126,121 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
       const increment = seconds - lastSample
       setLocalElapsed(previous => previous + increment)
       lastSample = seconds
-      const currentMetrics = current.current.devices[machine].metrics
-      const heartRate = current.current.devices.heartRate.metrics.heartRate ?? currentMetrics.heartRate
-      for (const key of ['speed', 'cadence', 'power', 'heartRate'] as const) {
-        const value = key === 'heartRate' ? heartRate : currentMetrics[key]
-        if (value === undefined || !Number.isFinite(value) || value < 0 || (key === 'heartRate' && value === 0)) continue
-        const field = samples.current[key]
-        field.sum += value
-        field.count += 1
+      const source = current.current.devices[machine]
+      if (source.connected && source.deviceId === active?.deviceId) {
+        sampleCardio(samples.current, { ...source.metrics, heartRate: current.current.liveHeartRate })
       }
     }, 250)
     return () => clearInterval(timer)
-  }, [state, machine, baseline])
-
-  useEffect(() => {
-    if (!baseline) return
-    const timer = setTimeout(() => setError('还未收到器械运动数据。请检查器械状态，必要时可结束训练。'), 8000)
-    return () => clearTimeout(timer)
-  }, [baseline])
+  }, [state, machine, baseline, active?.deviceId])
 
   async function begin(resume: boolean) {
-    if (!machine || command.current || !devices[machine].connected || AppState.currentState !== 'active') return
+    if (phase !== latestPhase.current || state !== (resume ? 'paused' : 'idle')) return
+    if (sessionExpired || !isCloudAuthed() || !machine || command.current || !devices[machine].connected || AppState.currentState !== 'active') return
+    const owner = getMachineSessionOwner()
+    if (resume && active?.owner.userId !== owner.userId) return
     const deviceId = devices[machine].deviceId
     if (!deviceId || (resume && (active?.deviceId !== deviceId || pendingRecord))) return
+    const protocol = machine === 'treadmill' ? devices[machine].treadmillProtocol : undefined
     const controller = new AbortController()
     starting.current = controller
     command.current = true
     setBusy(true)
     setError('')
     try {
-      if (!await startCountdown(controller.signal, setCountdown) || controller.signal.aborted || AppState.currentState !== 'active') return
+      // Leave the last countdown frame in place until the START wait takes over.
+      if (protocol === 'ftms' && !await startCountdown(controller.signal, seconds => {
+        if (seconds > 0) setCountdown(seconds)
+      })) return
+      if (controller.signal.aborted || AppState.currentState !== 'active') return
+      // The session may have been cleared before React received the expiry event.
+      if (!isCloudAuthed() || getMachineSessionOwner().userId !== owner.userId) return
       if (current.current.machine !== machine || !current.current.devices[machine].connected
         || current.current.devices[machine].deviceId !== deviceId) throw new Error('器械连接已断开。')
+      const before = current.current.devices[machine].metrics
+      // Only the local FTMS countdown can be cancelled. Once START has been sent,
+      // keep tracking the real machine through backgrounding or session expiry.
+      starting.current = undefined
+      setWaitingForStart(true)
+      setCountdown(0)
+      await startDevice(machine, !resume, setCountdown)
       if (!resume) {
-        setActive({ id: randomUUID(), startedAt: new Date().toISOString(), owner: getMachineSessionOwner(), machine, deviceId, settings })
         setResult(undefined)
         autoFinishAttempted.current = false
         setLocalElapsed(0)
         setSnapshot({})
         setOffsets({})
-        setPendingRecord(undefined)
         samples.current = emptySamples()
       }
-      const before = current.current.devices[machine].metrics
-      await startDevice(machine, !resume)
       setBaseline({ previous: before, totals: resume ? snapshot : {}, resumed: resume })
-      setState('running')
-    } catch (reason) {
-      if (!resume) setActive(undefined)
-      setError(reason instanceof Error ? reason.message : '器械未响应，请重试。')
+      transition({ state: 'running', active: resume ? active
+        : { id: randomUUID(), startedAt: new Date().toISOString(), owner, machine, deviceId, settings } })
+    } catch {
+      // Stay on the start or paused screen when the device did not confirm START.
+      const source = current.current.devices[machine]
+      if (!source.connected || source.deviceId !== deviceId) setError(lostConnection)
     } finally {
       starting.current = undefined
+      setWaitingForStart(false)
+      setCountdown(0)
       command.current = false
       setBusy(false)
     }
+  }
+
+  function confirmPause() {
+    if (!active || state !== 'running' || phase !== latestPhase.current) return
+    const source = current.current.devices[active.machine]
+    if (!source.connected || source.deviceId !== active.deviceId) return
+    setBaseline(undefined)
+    setSnapshot(metrics)
+    setError('')
+    transition({ state: 'paused', active })
   }
 
   async function pause() {
-    if (!machine || !active || command.current || state !== 'running') return
+    if (!machine || !active || command.current || state !== 'running' || phase !== latestPhase.current) return
     command.current = true
     setBusy(true)
     setError('')
     try {
-      await stopDevice(machine, true)
-      setBaseline(undefined)
-      setSnapshot(metrics)
-      setState('paused')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '未能暂停器械，请重试。')
+      await stopDevice(machine, true, active.deviceId)
+      confirmPause()
+    } catch {
+      if (phase === latestPhase.current) setError(pauseFailed)
     } finally {
       command.current = false
       setBusy(false)
     }
   }
 
-  async function finish(completed: boolean) {
-    if (!active || command.current) return
+  async function finish(automatic: boolean) {
+    if (!active || command.current || phase !== latestPhase.current) return
+    if (automatic ? state !== 'running' || !goal.reached : state !== 'paused') return
     command.current = true
     setBusy(true)
     setError('')
     try {
-      if (!pendingRecord && devices[active.machine].connected && devices[active.machine].deviceId === active.deviceId) {
-        await stopDevice(active.machine)
-      }
       setBaseline(undefined)
-      setState('paused')
+      transition({ state: 'paused', active, pendingRecord })
       setSnapshot(metrics)
-      if (!pendingRecord && !canSaveCardioWorkout(active.machine, elapsed, distance, metrics)) {
+      const { record, stopUnconfirmed } = await finishCardioWorkout({
+        workout: active, machine: active.machine, mode: config.mode, elapsed, metrics,
+        samples: samples.current, target: goal.target, rounds: config.interval.rounds,
+        reached: goal.reached, pendingRecord,
+        device: current.current.devices[active.machine], stopDevice,
+      })
+      if (stopUnconfirmed) Alert.alert(i18n.t('未能确认器械停止，请使用器械面板停止'))
+      if (!record) {
         setError('未达到最低记录条件，本次训练未保存')
-        setActive(undefined)
-        setState('idle')
+        transition({ state: 'idle' })
         return
       }
-      const averages = samples.current
-      const avg = (key: keyof typeof averages) => averages[key].count ? averages[key].sum / averages[key].count : 0
-      const record = pendingRecord ?? {
-        id: active.id, date: active.startedAt, endedAt: new Date().toISOString(), machine: active.machine,
-        mode: config.mode, durationSec: Math.round(elapsed), distanceM: Math.round(distance),
-        avgSpeed: elapsed > 0 && distance > 0 ? distance * 3.6 / elapsed : avg('speed'),
-        cadence: Math.round(avg('cadence')), power: Math.round(avg('power')),
-        calories: Math.round(metrics.calories ?? 0), avgHr: Math.round(avg('heartRate')),
-        target: config.mode === 'free' ? undefined : config.mode === 'interval' ? config.interval.rounds : goal.target || undefined,
-        completed: completed || (config.mode === 'free' && !config.calories),
-      }
-      setPendingRecord(record)
+      transition({ state: 'paused', active, pendingRecord: record })
       setResult(await saveSession(record, active.owner))
-      setPendingRecord(undefined)
-      setActive(undefined)
-      setState('idle')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '训练结束失败，请重试。')
+      transition({ state: 'idle' })
+    } catch {
+      setError('保存失败，请重试')
     } finally {
       command.current = false
       setBusy(false)
@@ -230,15 +249,19 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
 
   const finishGoal = useEffectEvent(() => finish(true))
   useEffect(() => {
-    if (active && state === 'running' && !baseline && goal.reached && !command.current && !autoFinishAttempted.current) {
+    if (!sessionExpired && active && state === 'running' && !baseline && goal.reached
+      && !command.current && !autoFinishAttempted.current && isCloudAuthed()) {
       autoFinishAttempted.current = true
       void finishGoal()
     }
-  }, [active, state, goal.reached, baseline, busy])
+  }, [active, state, goal.reached, baseline, busy, sessionExpired])
 
   return {
     active: Boolean(active), deviceId: active?.deviceId, state, busy, preparing: Boolean(baseline),
-    countdown, cancelStart: () => starting.current?.abort(), retrySave: Boolean(pendingRecord),
-    elapsed, metrics, goal, interval, error, result, clearResult: () => setResult(undefined), begin, pause, finish,
+    countdown, waitingForStart, cancelStart: () => starting.current?.abort(), retrySave: Boolean(pendingRecord),
+    elapsed, metrics, liveHeartRate, goal, interval, error, result, clearResult: () => setResult(undefined), begin, pause,
+    confirmPanelPause: state === 'running' && error === pauseFailed && !busy
+      ? () => { if (!command.current) confirmPause() } : undefined,
+    finish: (_manual: false) => finish(false),
   }
 }

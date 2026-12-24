@@ -19,11 +19,12 @@ import {
   TREADMILL_TELEMETRY_REQUEST, type TreadmillLimits, type TreadmillRange,
 } from '../ble/privateTreadmill'
 import { parseFtmsTreadmillRange, sendFtmsControl } from '../ble/ftmsControl'
+import { confirmTreadmillStart, type TreadmillStart } from '../ble/treadmillStart'
 import { bleAdapter, type BleCharacteristic, type BleConnection, type BleDeviceRef } from '../platform/ble'
 import { normalizeUuid } from '../platform/ble/uuid'
+import { advertisesHeartRate, HEART_RATE_SERVICE, heartRateExpiry, subscribeHeartRate } from '../ble/heartRate'
 import { hasFitBestDevicePicker, subscribeDeviceForeground } from '../platform/deviceRuntime'
 import {
-  parseHeartRateData,
   parseClimberData,
   parseCrossTrainerData,
   parseIndoorBikeData,
@@ -57,6 +58,12 @@ export type DeviceType =
 
 export type ConnectStatus = 'idle' | 'scanning' | 'connecting' | 'connected' | 'failed'
 
+function connectionHint(error: unknown) {
+  if (error && typeof error === 'object' && 'androidErrorCode' in error && error.androidErrorCode === 133) {
+    return i18n.t('蓝牙连接未建立（133），请靠近器械，断开其他连接后重试。')
+  }
+}
+
 export interface DeviceState {
   type: DeviceType
   deviceId?: string
@@ -67,6 +74,7 @@ export interface DeviceState {
   treadmillLimits?: TreadmillLimits
   treadmillProtocol?: 'private' | 'ftms'
   resistanceRange?: TreadmillRange
+  resistanceSample?: { value: number; privateCardio: boolean }
   running: boolean // 器械是否已启动（开始训练）
 }
 
@@ -76,6 +84,7 @@ export interface FoundDevice {
 }
 
 interface GattRef {
+  starting?: TreadmillStart
   connection?: BleConnection
   controlPoint?: BleCharacteristic
   unsubscribeData?: () => void
@@ -106,15 +115,15 @@ interface DeviceContextValue {
   allFound: FoundDevice[]
   allScanning: boolean
   allError: string | null
-  scanAllDevices: (acceptAll?: boolean) => Promise<DeviceType | null>
-  connectForQuickStart: (type: DeviceType) => Promise<'connected' | 'cancelled' | 'failed'>
+  scanAllDevices: (acceptAll?: boolean, allowed?: readonly DeviceType[]) => Promise<DeviceType | null>
+  connectForQuickStart: (type: DeviceType) => Promise<'connected' | 'cancelled' | { error: string }>
   connectDevice: (type: DeviceType, deviceId?: string, namePrefix?: string, exactName?: boolean | 'case-sensitive') => Promise<boolean>
   disconnectDevice: (type: DeviceType) => void
-  startDevice: (type: DeviceType, reset?: boolean) => Promise<void>
-  stopDevice: (type: DeviceType, pause?: boolean) => Promise<void>
-  setTreadmillTargets: (speed: number, incline: number) => Promise<void>
-  setFtmsTreadmillTarget: (field: 'speed' | 'incline', value: number) => Promise<void>
-  setResistanceTarget: (type: DeviceType, value: number) => Promise<void>
+  startDevice: (type: DeviceType, reset?: boolean, onCountdown?: (seconds: number) => void, signal?: AbortSignal) => Promise<void>
+  stopDevice: (type: DeviceType, pause?: boolean, expectedDeviceId?: string) => Promise<void>
+  setTreadmillTargets: (speed: number, incline: number, canSend?: () => boolean) => Promise<void>
+  setFtmsTreadmillTarget: (field: 'speed' | 'incline', value: number, canSend?: () => boolean) => Promise<void>
+  setResistanceTarget: (type: DeviceType, value: number, canSend?: () => boolean) => Promise<void>
   resetAllDevices: () => void
   /** ThinkFit 车表（FFF0 协议）状态与操作 */
   consoles: Partial<Record<DeviceType, ConsoleState>>
@@ -138,8 +147,6 @@ const STAIR_CLIMBER_DATA = '2ad0'
 const ROWER_DATA = '2ad1'
 const INDOOR_BIKE_DATA = '2ad2'
 const CONTROL_POINT = '2ad9' // Fitness Machine Control Point
-const HEART_RATE_SERVICE = '180d'
-const HEART_RATE_MEASUREMENT = '2a37'
 
 // FTMS Control Point opcodes
 const CP_REQUEST_CONTROL = 0x00
@@ -175,7 +182,10 @@ function initialDevices(): Record<DeviceType, DeviceState> {
   }, {} as Record<DeviceType, DeviceState>)
 }
 
-export function DeviceProvider({ children }: { children: ReactNode }) {
+export function DeviceProvider({ children, disconnectOnUnmount = false }: {
+  children: ReactNode
+  disconnectOnUnmount?: boolean
+}) {
   const [machineNavigation, setMachineNavigation] = useState(readMachineNavigation)
   const navigationRef = useRef(machineNavigation)
   const refreshNavigation = useCallback(async () => {
@@ -192,12 +202,15 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   useEffect(() => { void refreshNavigation() }, [refreshNavigation])
   const [devices, setDevices] = useState<Record<DeviceType, DeviceState>>(initialDevices)
   const gattRefs = useRef<Record<string, GattRef>>({})
+  const connectingIds = useRef(new Set<string>())
+  const isInUse = useCallback(({ id }: BleDeviceRef) =>
+    connectingIds.current.has(id) || Object.values(gattRefs.current).some(gatt => gatt.connection?.device.id === id), [])
   const disconnecting = useRef<Partial<Record<DeviceType, Promise<void>>>>({})
   const treadmillSteps = useRef<{ time: number; count: number } | null>(null)
 
   const supported = bleAdapter.isSupported()
 
-  const updateMetrics = useCallback((type: DeviceType, patch: Partial<DeviceMetrics>) => {
+  const updateMetrics = useCallback((type: DeviceType, patch: Partial<DeviceMetrics>, privateCardio = false) => {
     if (type === 'treadmill' && patch.elapsedTime !== undefined && patch.strokeCount !== undefined) {
       const next = { time: patch.elapsedTime, count: patch.strokeCount }
       const previous = treadmillSteps.current
@@ -209,16 +222,26 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         patch = { ...patch, cadence: Math.round((next.count - previous.count) * 60 / (next.time - previous.time)) }
       }
     }
+    // Cumulative metrics retain the last resistance even on unrelated packets.
+    // A fresh object distinguishes a new reading, including a repeated level.
+    const sample = patch.resistance !== undefined && Number.isFinite(patch.resistance)
+      ? { value: patch.resistance, privateCardio } : undefined
     setDevices((prev) => ({
       ...prev,
-      [type]: { ...prev[type], metrics: { ...prev[type].metrics, ...patch } },
+      [type]: {
+        ...prev[type], metrics: { ...prev[type].metrics, ...patch },
+        resistanceSample: sample ?? prev[type].resistanceSample,
+      },
     }))
   }, [])
 
   const setStatus = useCallback((type: DeviceType, status: ConnectStatus) => {
     setDevices((prev) => ({
       ...prev,
-      [type]: { ...prev[type], status, connected: status === 'connected' },
+      [type]: {
+        ...prev[type], status, connected: status === 'connected',
+        metrics: type === 'heartRate' && status === 'failed' ? {} : prev[type].metrics,
+      },
     }))
   }, [])
 
@@ -226,6 +249,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     if (type === 'treadmill') treadmillSteps.current = null
     const id = String(type)
     const gatt = gattRefs.current[id]
+    gatt?.starting?.cancel()
     if (gatt?.console) {
       try { gatt.console.dispose() } catch { /* ignore */ }
     }
@@ -247,7 +271,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     })
     setDevices((prev) => ({
       ...prev,
-      [type]: { ...prev[type], deviceId: undefined, status: 'idle', connected: false, metrics: {}, treadmillLimits: undefined, treadmillProtocol: undefined, resistanceRange: undefined, running: false, name: i18n.t(DEFAULT_NAMES[type]) },
+      [type]: { ...prev[type], deviceId: undefined, status: 'idle', connected: false, metrics: {}, treadmillLimits: undefined, treadmillProtocol: undefined, resistanceRange: undefined, resistanceSample: undefined, running: false, name: i18n.t(DEFAULT_NAMES[type]) },
     }))
   }, [])
 
@@ -388,13 +412,30 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   )
 
   const [searchRequest, setSearchRequest] = useState<BluetoothSearchRequest | null>(null)
-  const pendingSearch = useRef(false)
+  const pendingSearch = useRef<BluetoothSearchRequest['finish'] | null>(null)
+  const pendingConnections = useRef(new Set<() => void>())
+  const closed = useRef(false)
+  useEffect(() => {
+    closed.current = false
+    if (!disconnectOnUnmount) return
+    const connecting = pendingConnections.current
+    const connected = gattRefs.current
+    return () => {
+      closed.current = true
+      // The dialog stops its own scan on unmount. Settle the waiting caller too.
+      pendingSearch.current?.(null)
+      for (const cancel of connecting) cancel()
+      for (const type of Object.keys(connected)) disconnectDevice(type as DeviceType)
+    }
+  }, [disconnectOnUnmount, disconnectDevice])
 
   // Web Bluetooth 需要用户手势；原生端用应用内列表展示扫描结果。
   const pickDevice = useCallback(
-    async (type: DeviceType | 'all', { namePrefix, acceptAll = false, exactName = false, quickStart = false }: {
+    async (type: DeviceType | 'all', { namePrefix, acceptAll = false, exactName = false, quickStart = false, allowed }: {
+      allowed?: readonly DeviceType[]
       namePrefix?: string; acceptAll?: boolean; exactName?: boolean | 'case-sensitive'; quickStart?: boolean
     } = {}): Promise<BleDeviceRef | null> => {
+      if (closed.current) return null
       void refreshNavigation()
       if (!supported) {
         if (type !== 'all') setStatus(type, 'failed')
@@ -402,11 +443,20 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       }
       if (hasFitBestDevicePicker) {
         if (pendingSearch.current) return null
-        pendingSearch.current = true
         const identify = (name: string) => matchBleRule(navigationRef.current, name)?.machineType ?? identifyDevice(name)
         return new Promise<BleDeviceRef | null>((resolve, reject) => {
+          const finish: BluetoothSearchRequest['finish'] = (device, error) => {
+            if (pendingSearch.current !== finish) return
+            pendingSearch.current = null
+            if (!closed.current) setSearchRequest(null)
+            if (error) reject(error)
+            else resolve(device)
+          }
+          pendingSearch.current = finish
           setSearchRequest({
             quickStart,
+            heartRate: type === 'heartRate',
+            isInUse: exactName ? undefined : isInUse,
             allowUnfiltered: type === 'treadmill' && !exactName,
             autoSelect: exactName && Boolean(namePrefix),
             deviceTypeLabel: (device) => {
@@ -419,20 +469,15 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
               const name = device.name ?? ''
               if (exactName === 'case-sensitive' && namePrefix) return name === namePrefix || device.localName === namePrefix
               if (exactName && namePrefix) return name.trim().toLowerCase() === namePrefix.toLowerCase()
+              if (type === 'heartRate') return advertisesHeartRate(services)
               const advertised = services.map(normalizeUuid)
-              if (type === 'heartRate') return advertised.includes(normalizeUuid(HEART_RATE_SERVICE))
               const kind = identify(name)
-              if (type === 'all') return kind !== null && kind !== 'pin'
+              if (type === 'all') return kind !== null && kind !== 'pin' && (!allowed || allowed.includes(kind))
               return kind === type || Boolean(namePrefix && name.startsWith(namePrefix)) ||
                 (!kind && (advertised.includes(normalizeUuid(FTMS_SERVICE)) ||
                   advertised.includes(normalizeUuid(TF_SERVICE))))
             },
-            finish: (device, error) => {
-              pendingSearch.current = false
-              setSearchRequest(null)
-              if (error) reject(error)
-              else resolve(device)
-            },
+            finish,
           })
         })
       }
@@ -457,12 +502,16 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         namePrefix,
       })
     },
-    [supported, setStatus, refreshNavigation],
+    [supported, setStatus, refreshNavigation, isInUse],
   )
 
   // 绑定已选中的设备：订阅真实通知、建立连接引用
   const attachDevice = useCallback(
     async (type: DeviceType, device: BleDeviceRef) => {
+      if (closed.current) throw new Error('BLE session closed')
+      if (gattRefs.current[type]?.connection?.device.id === device.id) return
+      if (isInUse(device)) throw new Error('BLE device already in use')
+      connectingIds.current.add(device.id)
       setStatus(type, 'connecting')
       let connection: BleConnection | undefined
       let consoleClient: ThinkFitConsole | undefined
@@ -474,18 +523,66 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       let useWriteResponse = false
       let supportsConsoleConfiguration = true
       let connectionLost = false
+      let privateNotificationsFailed = false
+      let ftmsNotificationsFailed = false
+      function notificationFailed(channel: 'private' | 'ftms') {
+        if (channel === 'private') privateNotificationsFailed = true
+        else ftmsNotificationsFailed = true
+        // A secondary configuration channel can fail while the active data channel still works.
+        if (connectionLost || readsPrivateTelemetry !== (channel === 'private')) return
+        if (connection && gattRefs.current[type]?.connection === connection) {
+          disconnectDevice(type)
+          setStatus(type, 'failed')
+        }
+      }
+      const expiry = heartRateExpiry(() => {
+        if (!connectionLost && (!gattRefs.current[type] || gattRefs.current[type].connection === connection)) {
+          updateMetrics(type, { heartRate: undefined })
+        }
+      })
+      function reportMachine(patch: Partial<DeviceMetrics>, privateCardio = false) {
+        if (connectionLost) return
+        expiry.update(patch.heartRate)
+        updateMetrics(type, patch, privateCardio)
+      }
+      // Native connect and notification setup can finish after the account has left.
+      // Release what is already available, then any late handles in the catch path.
+      let disconnected = false
+      function cancelSetup() {
+        connectionLost = true
+        expiry.stop()
+        try { consoleClient?.dispose() } catch { /* already closed */ }
+        consoleClient = undefined
+        try { unsubscribeData?.() } catch { /* already closed */ }
+        unsubscribeData = undefined
+        if (connection && !disconnected) {
+          disconnected = true
+          void connection.disconnect().catch(() => undefined)
+        }
+      }
+      function ensureOpen() {
+        if (closed.current) throw new Error('BLE session closed')
+      }
+      pendingConnections.current.add(cancelSetup)
       try {
         await disconnecting.current[type]
+        ensureOpen()
         connection = await bleAdapter.connect(device, () => {
           connectionLost = true
           if (connection && gattRefs.current[type]?.connection === connection) disconnectDevice(type)
-        })
+        }, () => closed.current || connectionLost)
+        ensureOpen()
 
         // 心率带走 Heart Rate Service
         if (type === 'heartRate') {
-          const hrChar = await connection.getCharacteristic(HEART_RATE_SERVICE, HEART_RATE_MEASUREMENT)
-          unsubscribeData = await hrChar.startNotifications((bytes) => {
-            updateMetrics('heartRate', parseHeartRateData(bytes))
+          unsubscribeData = await subscribeHeartRate(connection, heartRate => {
+            if (!connectionLost) updateMetrics('heartRate', { heartRate })
+          }, () => {
+            connectionLost = true
+            if (gattRefs.current.heartRate?.connection === connection) {
+              disconnectDevice('heartRate')
+              setStatus('heartRate', 'failed')
+            }
           })
           if (connectionLost) throw new Error('BLE connection ended during setup')
           gattRefs.current[String(type)] = { connection, unsubscribeData }
@@ -506,16 +603,22 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           }
           const notifyChar = await connection.getCharacteristic(TF_SERVICE, pair?.notify.uuid ?? TF_NOTIFY)
           const writeChar = await connection.getCharacteristic(TF_SERVICE, pair?.write.uuid ?? TF_WRITE)
+          ensureOpen()
           useWriteResponse = Boolean(pair?.write.properties.write && !pair.write.properties.writeWithoutResponse)
           consoleClient = new ThinkFitConsole({
             subscribe: (listener) => notifyChar.startNotifications((bytes) => {
               if (readsPrivateTelemetry && type === 'treadmill') {
                 const metrics = parsePrivateTreadmillData(bytes)
-                if (bytes[0] === 0x02 && bytes[1] === 0x51) updateMetrics(type, {
-                  ...metrics,
-                  privateTreadmillActive: Boolean(metrics && bytes[2] === 0x03),
-                  privateTreadmillCountdown: parsePrivateTreadmillCountdown(bytes),
-                })
+                if (bytes[0] === 0x02 && bytes[1] === 0x51) {
+                  const frame = {
+                    ...metrics,
+                    privateTreadmillActive: Boolean(metrics && bytes[2] === 0x03),
+                    privateTreadmillCountdown: parsePrivateTreadmillCountdown(bytes),
+                  }
+                  reportMachine(frame)
+                  const current = gattRefs.current.treadmill
+                  if (!connectionLost && current && current.connection === connection) current.starting?.report(frame)
+                }
                 const limits = parsePrivateTreadmillLimits(bytes)
                 if (limits) {
                   Object.assign(treadmillLimits, limits)
@@ -528,7 +631,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
                 const packet = parsePrivateCardioPacket(bytes)
                 if (packet) {
                   confirmCardioProtocol?.()
-                  if (packet.metrics) updateMetrics(type, packet.metrics)
+                  if (packet.metrics) reportMachine(packet.metrics, bytes[1] === 0x42)
                   if (packet.maxResistance !== undefined && packet.maxResistance > 0) {
                     resistanceRange = { min: 0, max: packet.maxResistance, step: 1 }
                     const active = gattRefs.current[type]
@@ -538,8 +641,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
                 }
               }
               listener(bytes)
-            }),
+            }, () => notificationFailed('private')),
             writeWithoutResponse: async (bytes) => {
+              ensureOpen()
+              if (connectionLost || privateNotificationsFailed) throw new Error('Private channel unavailable')
               if (bytes !== TREADMILL_TELEMETRY_REQUEST || !writeChar.writeWithResponse) {
                 if (readsPrivateTelemetry && useWriteResponse && writeChar.writeWithResponse) {
                   return writeChar.writeWithResponse(bytes)
@@ -561,9 +666,11 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         }
 
         const config = navigationRef.current ?? await refreshNavigation()
+        ensureOpen()
         const preference = matchBleRule(config, device.name ?? '', type)?.preferredProtocol
         const usePrivateFirst = preference === 'PRIVATE'
         const probePrivate = async (client: ThinkFitConsole) => {
+          if (privateNotificationsFailed) throw new Error('Private notifications unavailable')
           readsPrivateTelemetry = true
           let timer: ReturnType<typeof setTimeout> | undefined
           try {
@@ -575,6 +682,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
               })
               await Promise.all([response, client.send(CARDIO_STATUS_REQUEST)])
             }
+            if (privateNotificationsFailed) throw new Error('Private notifications unavailable')
           } catch (error) {
             readsPrivateTelemetry = false
             throw error
@@ -585,6 +693,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         }
         if (usePrivateFirst && consoleClient) {
           try { await probePrivate(consoleClient) } catch (error) { console.warn('首选私有通道不可用，尝试 FTMS：', error) }
+          ensureOpen()
         }
         // 2) 标准 FTMS 实时数据
         let controlPoint: BleCharacteristic | undefined
@@ -605,7 +714,11 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           if (!readsPrivateTelemetry && connection.hasService(FTMS_SERVICE)) {
             const characteristics = await connection.listCharacteristics(FTMS_SERVICE)
             const stepClimber = type === 'stair' && !characteristics.some(({ uuid }) => normalizeUuid(uuid) === normalizeUuid(STAIR_CLIMBER_DATA))
-            const dataChar = await connection.getCharacteristic(FTMS_SERVICE, stepClimber ? '2acf' : charMap[type])
+            const dataUuid = stepClimber ? '2acf' : charMap[type]
+            const data = characteristics.find(({ uuid }) => normalizeUuid(uuid) === normalizeUuid(dataUuid))
+            if (!data?.properties.notify && !data?.properties.indicate) throw new Error('FTMS notifications unavailable')
+            const dataChar = await connection.getCharacteristic(FTMS_SERVICE, dataUuid)
+            ensureOpen()
             unsubscribeData = await dataChar.startNotifications((bytes) => {
               const parsed = type === 'treadmill'
                 ? parseTreadmillData(bytes)
@@ -613,8 +726,9 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
                   ? parseIndoorBikeData(bytes)
                 : type === 'elliptical' ? parseCrossTrainerData(bytes)
                   : type === 'stair' ? parseClimberData(bytes, stepClimber) : parseRowerData(bytes)
-              updateMetrics(type, parsed)
-            })
+              reportMachine(parsed)
+            }, () => notificationFailed('ftms'))
+            ensureOpen()
             try {
               if (characteristics.some(({ uuid, properties }) => normalizeUuid(uuid) === normalizeUuid(CONTROL_POINT) &&
                 properties.write && (properties.indicate || properties.notify))) {
@@ -627,6 +741,12 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         } catch {
           // 没有可订阅的 FTMS 数据特征时，检查私有通道。
         }
+        ensureOpen()
+        if (ftmsNotificationsFailed && unsubscribeData) {
+          unsubscribeData()
+          unsubscribeData = undefined
+          controlPoint = undefined
+        }
         if (!unsubscribeData) {
           // 无 FTMS：ThinkFit 车表仅提供配置能力时也能保持连接
           if (!consoleClient) {
@@ -637,6 +757,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
             if (!readsPrivateTelemetry) {
               if (usePrivateFirst) throw new Error('未找到可用的器械数据通道')
               await probePrivate(client)
+              ensureOpen()
             }
             let pending = false
             let tick = 0
@@ -678,9 +799,16 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
             }
           }
         }
-        if (connectionLost) throw new Error('BLE connection ended during setup')
+        if (connectionLost || (readsPrivateTelemetry ? privateNotificationsFailed : ftmsNotificationsFailed)) {
+          throw new Error('BLE connection ended during setup')
+        }
         gattRefs.current[String(type)] = {
-          connection, controlPoint, unsubscribeData, console: consoleClient,
+          connection, controlPoint, console: consoleClient,
+          unsubscribeData: () => {
+            connectionLost = true
+            expiry.stop()
+            unsubscribeData?.()
+          },
           privateTreadmill: readsPrivateTelemetry && type === 'treadmill' ? consoleClient : undefined,
           privateCardio: readsPrivateTelemetry && type !== 'treadmill' ? consoleClient : undefined,
           resistanceRange,
@@ -698,15 +826,16 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           void refreshConsoleInfo(type)
         }
       } catch (err) {
-        if (consoleClient) consoleClient.dispose()
-        if (unsubscribeData) unsubscribeData()
-        if (connection) void connection.disconnect().catch(() => undefined)
+        cancelSetup()
         console.warn('设备连接失败：', err)
         setStatus(type, 'failed')
         throw err
+      } finally {
+        pendingConnections.current.delete(cancelSetup)
+        connectingIds.current.delete(device.id)
       }
     },
-    [updateMetrics, setStatus, disconnectDevice, refreshConsoleInfo, refreshNavigation],
+    [updateMetrics, setStatus, disconnectDevice, refreshConsoleInfo, refreshNavigation, isInUse],
   )
 
   // 连接设备：弹出系统选择器 → 绑定所选设备
@@ -739,15 +868,15 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   )
 
   const connectForQuickStart = useCallback(async (type: DeviceType) => {
-    if (!supported) return 'failed'
+    if (!supported) return { error: i18n.t('当前浏览器不支持蓝牙') }
     try {
       const device = await pickDevice(type, { quickStart: true })
       if (!device) return 'cancelled'
       await attachDevice(type, device)
       return 'connected'
-    } catch {
+    } catch (error) {
       setStatus(type, 'failed')
-      return 'failed'
+      return { error: connectionHint(error) ?? i18n.t('连接失败，请重试') }
     }
   }, [supported, pickDevice, attachDevice, setStatus])
 
@@ -760,13 +889,13 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   )
 
   // 全局搜索：不预选类型，按广播名自动识别器械类型
-  const scanAllDevices = useCallback(async (acceptAll = false): Promise<DeviceType | null> => {
+  const scanAllDevices = useCallback(async (acceptAll = false, allowed?: readonly DeviceType[]): Promise<DeviceType | null> => {
     setAllScanning(true)
     setAllError(null)
     setAllFound([])
     let device: BleDeviceRef | null = null
     try {
-      device = await pickDevice('all', { acceptAll })
+      device = await pickDevice('all', { acceptAll, quickStart: true, allowed })
     } catch (e) {
       setAllScanning(false)
       if (e instanceof Error && e.name === 'NotFoundError') {
@@ -786,7 +915,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     const name = device.name || ''
     const config = navigationRef.current ?? await refreshNavigation()
     const kind = matchBleRule(config, name)?.machineType ?? identifyDevice(name)
-    if (!kind || kind === 'pin') {
+    if (!kind || kind === 'pin' || (allowed && !allowed.includes(kind))) {
       setAllError(i18n.t('无法识别的设备，请到智能器械页选择类型后连接'))
       setAllScanning(false)
       return null
@@ -797,7 +926,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       return kind
     } catch (e) {
       const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e)
-      setAllError(i18n.t('连接失败：{{msg}}', { msg }))
+      setAllError(connectionHint(e) ?? i18n.t('连接失败：{{msg}}', { msg }))
       console.warn('器械连接失败：', e)
       return null
     } finally {
@@ -807,12 +936,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
 
   // 启动器械（reset=true 归零后启动；reset=false 暂停恢复）。心率带无需启停，连接后持续推送
   const startDevice = useCallback(
-    async (type: DeviceType, reset = false) => {
+    async (type: DeviceType, reset = false, onCountdown?: (seconds: number) => void, signal?: AbortSignal) => {
       if (type === 'heartRate') return
       const gatt = gattRefs.current[String(type)]
+      if (!gatt?.connection || signal?.aborted) throw new Error('Device disconnected')
       if (type === 'treadmill') {
-        if (gatt?.privateTreadmill) {
-          await gatt.privateTreadmill.send(privateTreadmillControl(reset ? 'start' : 'resume'))
+        const treadmill = gatt.privateTreadmill
+        if (treadmill) {
+          await confirmTreadmillStart(gatt, () => treadmill.send(privateTreadmillControl(reset ? 'start' : 'resume')), onCountdown, signal)
         } else if (gatt?.controlPoint) {
           await sendFtmsControl(gatt.controlPoint, [[CP_REQUEST_CONTROL], [CP_START]])
         } else {
@@ -823,12 +954,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       } else if (gatt?.controlPoint) {
         await sendFtmsControl(gatt.controlPoint, [[CP_REQUEST_CONTROL], [CP_START]])
       }
+      if (gattRefs.current[type] !== gatt) throw new Error('Device disconnected')
       setDevices((prev) => ({
         ...prev,
         [type]: {
           ...prev[type],
           running: true,
-          metrics: reset ? { privateTreadmillCountdown: prev[type].metrics.privateTreadmillCountdown } : prev[type].metrics,
+          metrics: reset && !gatt.privateTreadmill ? {} : prev[type].metrics,
+          resistanceSample: reset ? undefined : prev[type].resistanceSample,
         },
       }))
     },
@@ -836,7 +969,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   )
 
   // 停止器械
-  const setTreadmillTargets = useCallback(async (speed: number, incline: number) => {
+  const setTreadmillTargets = useCallback(async (speed: number, incline: number, canSend?: () => boolean) => {
     const gatt = gattRefs.current.treadmill
     const speedRange = gatt?.treadmillLimits?.speed
     const inclineRange = gatt?.treadmillLimits?.incline
@@ -845,37 +978,45 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       incline < inclineRange.min || incline > inclineRange.max) {
       throw new Error('Treadmill targets unavailable or outside device limits')
     }
-    await gatt.privateTreadmill.send(privateTreadmillSetTargets(speed, incline))
+    await gatt.privateTreadmill.send(privateTreadmillSetTargets(speed, incline),
+      () => !closed.current && gattRefs.current.treadmill === gatt && canSend?.() !== false)
   }, [])
 
-  const setFtmsTreadmillTarget = useCallback(async (field: 'speed' | 'incline', value: number) => {
+  const setFtmsTreadmillTarget = useCallback(async (field: 'speed' | 'incline', value: number, canSend?: () => boolean) => {
     const gatt = gattRefs.current.treadmill
     const range = gatt?.treadmillLimits?.[field]
     if (!gatt?.controlPoint || !range || !Number.isFinite(value) || value < range.min - 1e-6 || value > range.max + 1e-6) {
       throw new Error('FTMS target unavailable or outside device limits')
     }
     const target = Math.round(value * (field === 'speed' ? 100 : 10))
-    await sendFtmsControl(gatt.controlPoint, [[field === 'speed' ? 0x02 : 0x03, target & 0xff, (target >> 8) & 0xff]])
+    await sendFtmsControl(gatt.controlPoint, [[field === 'speed' ? 0x02 : 0x03, target & 0xff, (target >> 8) & 0xff]],
+      () => !closed.current && gattRefs.current.treadmill === gatt && canSend?.() !== false)
   }, [])
 
-  const setResistanceTarget = useCallback(async (type: DeviceType, value: number) => {
+  const setResistanceTarget = useCallback(async (type: DeviceType, value: number, canSend?: () => boolean) => {
     const gatt = gattRefs.current[type]
-    const range = gatt?.resistanceRange
-    if (!range || !Number.isFinite(value) || value < range.min - 1e-6 || value > range.max + 1e-6 ||
-      isResistanceDisabled(navigationRef.current, gatt?.connection?.device.name ?? '')) {
-      throw new Error('Resistance control unavailable or outside device limits')
+    if (!gatt?.connection) throw new Error('Device disconnected')
+    const allowed = () => {
+      const range = gatt.resistanceRange
+      return !closed.current && gattRefs.current[type] === gatt && !!range && Number.isFinite(value) &&
+        value >= range.min - 1e-6 && value <= range.max + 1e-6 &&
+        !isResistanceDisabled(navigationRef.current, gatt.connection?.device.name ?? '') && canSend?.() !== false
     }
-    if (gatt?.privateCardio) await gatt.privateCardio.send(privateCardioResistance(Math.round(value)))
-    else if (gatt?.controlPoint) {
+    if (!allowed()) throw new Error('Resistance control unavailable or outside device limits')
+    if (gatt.privateCardio) await gatt.privateCardio.send(privateCardioResistance(Math.round(value)), allowed)
+    else if (gatt.controlPoint) {
       const target = Math.round(value * 10)
-      await sendFtmsControl(gatt.controlPoint, [[0x04, target & 0xff, (target >> 8) & 0xff]])
-    }
+      await sendFtmsControl(gatt.controlPoint, [[0x04, target & 0xff, (target >> 8) & 0xff]], allowed)
+    } else throw new Error('Resistance control unavailable')
+    if (gattRefs.current[type] !== gatt) throw new Error('Device disconnected')
   }, [])
 
   const stopDevice = useCallback(
-    async (type: DeviceType, pause = false) => {
+    async (type: DeviceType, pause = false, expectedDeviceId?: string) => {
       if (type === 'heartRate') return
       const gatt = gattRefs.current[String(type)]
+      if (expectedDeviceId && gatt?.connection?.device.id !== expectedDeviceId) throw new Error('Device disconnected')
+      gatt?.starting?.cancel()
       if (type === 'treadmill') {
         if (gatt?.privateTreadmill) {
           await gatt.privateTreadmill.send(privateTreadmillControl(pause ? 'pause' : 'stop'))
@@ -889,7 +1030,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       } else if (gatt?.controlPoint) {
         await sendFtmsControl(gatt.controlPoint, [[CP_STOP, pause ? 0x02 : 0x01]])
       }
-      setDevices((prev) => ({ ...prev, [type]: { ...prev[type], running: false } }))
+      if (gattRefs.current[type] === gatt) setDevices((prev) => ({ ...prev, [type]: { ...prev[type], running: false } }))
     },
     [],
   )
@@ -907,7 +1048,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     setDevices((prev) => {
       const next = { ...prev }
       allTypes.forEach((type) => {
-        next[type] = { ...next[type], metrics: {}, running: false }
+        next[type] = { ...next[type], metrics: {}, resistanceSample: undefined, running: false }
       })
       return next
     })

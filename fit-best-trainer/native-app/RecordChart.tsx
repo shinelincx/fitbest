@@ -1,34 +1,31 @@
 import { useState, type ReactNode } from 'react'
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import Check from 'lucide-react-native/icons/check'
 import ChevronDown from 'lucide-react-native/icons/chevron-down'
 import { startOfWeek } from '../src/utils/stats'
-import type { RecordItem } from './recordDetails'
+import { recordDate, recordDuration, type RecordItem } from './recordDetails'
 import { detailStyles as ui } from './DetailUI'
+import { BottomSheet } from './BottomSheet'
 
-export function RecordSheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function RecordSheet({ title, onClose, children }: {
+  title: string; onClose: () => void; children: (close: (after?: () => void) => void) => ReactNode
+}) {
   const { t } = useTranslation()
-  return <Modal visible transparent animationType="fade" onRequestClose={close}>
-    <View style={styles.overlay}>
-      <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} onPress={close} style={StyleSheet.absoluteFill} />
-      <SafeAreaView edges={['bottom']} style={styles.sheet}>
-        <Text accessibilityRole="header" style={[ui.section, styles.sheetTitle]}>{title}</Text>
-        <ScrollView>{children}</ScrollView>
-        <Pressable accessibilityRole="button" style={ui.secondary} onPress={close}>
-          <Text style={ui.secondaryText}>{t('取消')}</Text>
-        </Pressable>
-      </SafeAreaView>
-    </View>
-  </Modal>
+  return <BottomSheet onClose={onClose}>{close => <View style={styles.sheet}>
+    <Text accessibilityRole="header" style={[ui.section, styles.sheetTitle]}>{title}</Text>
+    <ScrollView>{children(close)}</ScrollView>
+    <Pressable accessibilityRole="button" style={ui.secondary} onPress={() => close()}>
+      <Text style={ui.secondaryText}>{t('取消')}</Text>
+    </Pressable>
+  </View>}</BottomSheet>
 }
 
 export function SheetOption({ label, checked, icon, onPress }: {
-  label: string; checked?: boolean; icon?: ReactNode; onPress: () => void
+  label: string; checked?: boolean; icon?: ReactNode; onPress?: () => void
 }) {
   return <Pressable accessibilityRole={checked === undefined ? 'button' : 'radio'}
-    accessibilityState={checked === undefined ? undefined : { checked }} style={styles.option} onPress={onPress}>
+    disabled={!onPress} accessibilityState={{ checked, disabled: !onPress }} style={styles.option} onPress={onPress}>
     {icon}<Text style={styles.optionText}>{label}</Text>
     {checked && <Check color="#fb2637" size={21} />}
   </Pressable>
@@ -48,8 +45,6 @@ function periodKey(date: Date, period: Period) {
   return new Date(date.getFullYear(), 0, 1).getTime()
 }
 
-const two = (n: number) => String(n).padStart(2, '0')
-const recordDate = (date: Date) => `${date.getFullYear()}.${two(date.getMonth() + 1)}.${two(date.getDate())}`
 export function RecordStamp({ date }: { date: string }) {
   return <Text style={styles.stamp}>{recordDate(new Date(date))}</Text>
 }
@@ -63,8 +58,8 @@ function periodLabel(timestamp: number, period: Period) {
 }
 
 // 统计只纳入有效训练。列表单独展示历史记录，便于从本周概览回看往期详情。
-export default function RecordChart({ records, strength, now, loading }: {
-  records: RecordItem[]; strength: boolean; now: Date; loading: boolean
+export default function RecordChart({ records, now, loading, report = false }: {
+  records: Extract<RecordItem, { app: 'cardio' }>[]; now: Date; loading: boolean; report?: boolean
 }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState<typeof periods[number]>(periods[0])
@@ -77,22 +72,26 @@ export default function RecordChart({ records, strength, now, loading }: {
     const date = new Date(item.date)
     const key = periodKey(date, period)
     dates.add(key)
-    return { date, key, value: strength && item.app === 'strength' ? item.volumeKg : item.distanceM / 1000 }
+    return { date, key, value: item.distanceM / 1000, item }
   })
   const sorted = [...dates].sort((a, b) => b - a)
   const selected = choice !== undefined && dates.has(choice) ? choice : current
   const length = period === 'week' ? 7 : period === 'year' ? 12 : period === 'total' ? sorted.length
     : new Date(new Date(selected).getFullYear(), new Date(selected).getMonth() + 1, 0).getDate()
   const buckets = Array<number>(length).fill(0)
-  for (const { date, key, value } of entries) {
+  let workouts = 0, duration = 0, calories = 0
+  for (const { date, key, value, item } of entries) {
     if (period !== 'total' && key !== selected) continue
+    workouts++
+    duration += item.durationSec
+    calories += item.calories
     const index = period === 'week' ? (date.getDay() + 6) % 7 : period === 'month' ? date.getDate() - 1
       : period === 'year' ? date.getMonth() : length - 1 - sorted.indexOf(key)
     if (Number.isFinite(value) && value > 0) buckets[index] += value
   }
   const total = buckets.reduce((a, b) => a + b, 0)
   const peak = Math.max(...buckets)
-  const unit = strength ? 'kg' : t('公里')
+  const unit = t('公里')
   function tick(i: number) {
     if (period === 'week') return t(['一', '二', '三', '四', '五', '六', '日'][i])
     if (period === 'total') return new Date(sorted[length - i - 1]).getFullYear()
@@ -113,6 +112,16 @@ export default function RecordChart({ records, strength, now, loading }: {
       <Text style={styles.tabLabel}>{selected === current ? t(tab.current) : periodLabel(selected, period)}</Text>
       {period !== 'total' && <ChevronDown size={16} color="#949494" />}
     </Pressable>
+    {report && <View style={styles.summary}>
+      {[
+        ['运动次数', String(workouts)],
+        ['时间', Number.isFinite(duration) ? recordDuration(duration) : '—'],
+        ['热量', Number.isFinite(calories) ? Math.round(calories) + ' ' + t('千卡') : '—'],
+      ].map(([label, value]) => <View style={styles.metric} key={label}>
+        <Text style={styles.reading} numberOfLines={1} adjustsFontSizeToFit>{loading ? '—' : value}</Text>
+        <Text style={styles.tabLabel}>{t(label)}</Text>
+      </View>)}
+    </View>}
     <View style={styles.chart}>
       {peak > 0 && <>
         {[1, 0.5].map(scale => <View style={[styles.grid, { bottom: `${scale * 92}%` }]} key={scale}>
@@ -125,16 +134,19 @@ export default function RecordChart({ records, strength, now, loading }: {
         </View>)}
       </>}
     </View>
-    {open && <RecordSheet title={t(tab.label)} close={() => setOpen(false)}>
-      {sorted.map(key => <SheetOption key={key} label={key === current ? t(tab.current) : periodLabel(key, period)}
-        checked={key === selected} onPress={() => { setChoice(key === current ? undefined : key); setOpen(false) }} />)}
+    {open && <RecordSheet title={t(tab.label)} onClose={() => setOpen(false)}>
+      {close => sorted.map(key => <SheetOption key={key} label={key === current ? t(tab.current) : periodLabel(key, period)}
+        checked={key === selected} onPress={() => close(() => setChoice(key === current ? undefined : key))} />)}
     </RecordSheet>}
   </View>
 }
 
 const styles = StyleSheet.create({
+  summary: { flexDirection: 'row', backgroundColor: '#fff', borderRadius: 12, paddingVertical: 22, marginBottom: 22 },
+  metric: { alignItems: 'center', flex: 1, gap: 8, paddingHorizontal: 4 },
+  reading: { fontVariant: ['tabular-nums'], fontWeight: '700', fontSize: 19, color: '#151719' },
   stamp: { color: '#919191', fontSize: 11 },
-  tabs: { flexDirection: 'row', backgroundColor: '#ebebeb', borderRadius: 11, padding: 3, marginHorizontal: 8, marginTop: 31 },
+  tabs: { flexDirection: 'row', backgroundColor: '#ebebeb', borderRadius: 11, padding: 3, marginHorizontal: 8, marginTop: 25 },
   tab: { flex: 1, alignItems: 'center', minHeight: 29, justifyContent: 'center' },
   active: { backgroundColor: '#fff', borderRadius: 9 },
   tabLabel: { fontSize: 14, color: '#969696' },
@@ -149,8 +161,7 @@ const styles = StyleSheet.create({
   bucket: { flex: 1, alignItems: 'center', justifyContent: 'flex-end' },
   bar: { backgroundColor: '#00ccae', width: '61%', maxWidth: 28, minHeight: 3, borderTopLeftRadius: 5, borderTopRightRadius: 5 },
   tick: { position: 'absolute', width: 40, textAlign: 'center', fontSize: 10, color: '#999', bottom: -22 },
-  overlay: { flex: 1, backgroundColor: '#0006', justifyContent: 'flex-end' },
-  sheet: { maxHeight: '82%', paddingHorizontal: 18, paddingBottom: 8, backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  sheet: { flexShrink: 1, paddingHorizontal: 18, paddingBottom: 8 },
   sheetTitle: { textAlign: 'center', paddingVertical: 20 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 55, borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#eee' },
   optionText: { flex: 1, fontSize: 16, color: '#141719' },

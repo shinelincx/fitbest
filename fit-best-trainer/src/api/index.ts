@@ -173,6 +173,17 @@ function sortSessions(sessions: MachineSession[]) {
   return sessions.sort((a, b) => b.date.localeCompare(a.date))
 }
 
+// /sessions 仅保存整数热量。同步后的同一条记录和备份可从本机补回这两个字段。
+function localMeasurements(s: Partial<MachineSession>, calories: number) {
+  const extra: Pick<MachineSession, 'steps' | 'caloriesReported'> = {}
+  if ((s.machine === 'treadmill' || s.machine === 'stair')
+    && s.steps !== undefined && Number.isSafeInteger(s.steps) && s.steps >= 0) extra.steps = s.steps
+  if (calories === 0 && s.calories === 0 && typeof s.caloriesReported === 'boolean') {
+    extra.caloriesReported = s.caloriesReported
+  }
+  return extra
+}
+
 export async function fetchSessions({ requireCloud = false, onCloudError }: {
   requireCloud?: boolean
   onCloudError?: () => void
@@ -209,7 +220,15 @@ export async function fetchSessions({ requireCloud = false, onCloudError }: {
     throw new Error('请登录并联网后导出云端训练记录')
   }
   if (requireCloud && currentUserId() !== userId) throw new Error('登录账号已切换')
-  const local = readSessions(userId).filter((s) => !remote.has(s.id) && (!complete || !s.cloudSynced))
+  const local: MachineSession[] = []
+  for (const saved of readSessions(userId)) {
+    const synced = remote.get(saved.id)
+    if (!synced) {
+      if (!complete || !saved.cloudSynced) local.push(saved)
+    } else if (synced.machine === saved.machine && Date.parse(synced.date) === Date.parse(saved.date)) {
+      Object.assign(synced, localMeasurements(saved, synced.calories))
+    }
+  }
   return sortSessions([...remote.values(), ...local])
 }
 
@@ -296,13 +315,15 @@ export function parseSessionBackup(list: unknown[]): MachineSession[] {
       throw new Error('备份包含无效的器械训练记录')
     }
     const number = (value: number | undefined) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+    const calories = Math.round(number(s.calories))
     byId.set(s.id, {
       id: s.id, date: new Date(s.date).toISOString(), machine: s.machine,
       endedAt: typeof s.endedAt === 'string' && Number.isFinite(Date.parse(s.endedAt))
         ? new Date(s.endedAt).toISOString() : undefined,
       mode: s.mode && Object.hasOwn(MODE_LABELS, s.mode) ? s.mode : 'free',
       durationSec: Math.round(number(s.durationSec)), distanceM: Math.round(number(s.distanceM)),
-      calories: Math.round(number(s.calories)), avgHr: number(s.avgHr), avgSpeed: number(s.avgSpeed),
+      calories, ...localMeasurements(s, calories),
+      avgHr: number(s.avgHr), avgSpeed: number(s.avgSpeed),
       cadence: number(s.cadence), power: number(s.power),
       completed: s.completed !== false,
       target: Number.isFinite(s.target) ? Math.round(number(s.target)) : undefined,

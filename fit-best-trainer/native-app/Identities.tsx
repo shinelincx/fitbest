@@ -55,7 +55,7 @@ export default function Identities({ onClose, onLogin }: { onClose: () => void; 
         <View style={styles.group}>
           <ServiceRow label={t('手机号')} value={maskPhone(user.phone) || t('去绑定')} onPress={() => open('phone')} />
           <ServiceRow border label={t('邮箱')} value={maskEmail(user.email) || t('去绑定')} onPress={() => open('email')} />
-          <ServiceRow border label={t('微信')} value={t(user.wechatOpenid ? '已绑定' : '暂未开放')} />
+          <ServiceRow border label={t('微信')} value={t(user.wechatOpenid ? '已绑定' : '未绑定')} />
         </View>
         {!!user.email && !!user.phone && <ServiceButton label={t('解绑邮箱')} kind="destructive" onPress={() => open('unbind-email')} />}
       </> : <>

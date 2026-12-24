@@ -8,6 +8,7 @@ import { subscribeOverview } from '../platform/trainingOverviewEvents'
 
 type Snapshot = {
   owner: string | null
+  scope: 'all' | ((session: MachineSession) => boolean)
   retry: number
   sessions: MachineSession[]
   strength: StrengthSession[]
@@ -15,7 +16,24 @@ type Snapshot = {
   failed: boolean
 }
 
-export function useTrainingOverview(owner: string | null, sessionExpired = false, enabled = true) {
+// 原生运动页可以只读取对应器械。Web 等原有调用保留全部来源。
+export async function loadTrainingRecords(owner: string | null, signal: AbortSignal, scope: Snapshot['scope'] = 'all') {
+  let failed = false
+  const [cardio, weights, race] = await Promise.allSettled([
+    fetchSessions({ onCloudError: () => { failed = true } }),
+    scope === 'all' ? fetchStrengthSessions(owner) : [],
+    scope === 'all' ? fetchActivity(owner ?? 'guest', isCloudAccount(), signal) : { items: [], failed: false },
+  ])
+  const sessions = cardio.status === 'fulfilled' ? cardio.value : []
+  return {
+    sessions: scope === 'all' ? sessions : sessions.filter(scope),
+    strength: weights.status === 'fulfilled' ? weights.value : [],
+    activity: race.status === 'fulfilled' ? race.value.items : [],
+    failed: failed || cardio.status === 'rejected' || weights.status === 'rejected' || race.status === 'rejected' || race.value.failed,
+  }
+}
+
+export function useTrainingOverview(owner: string | null, sessionExpired = false, enabled = true, scope: Snapshot['scope'] = 'all') {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [time, setTime] = useState(() => new Date())
   const [online, setOnline] = useState(() => globalThis.navigator?.onLine !== false)
@@ -32,25 +50,14 @@ export function useTrainingOverview(owner: string | null, sessionExpired = false
       controller = new AbortController()
       setTime(new Date())
       setOnline(globalThis.navigator?.onLine !== false)
-      let failed = false
-      const [cardio, weights, race] = await Promise.allSettled([
-        fetchSessions({ onCloudError: () => { failed = true } }),
-        fetchStrengthSessions(owner),
-        fetchActivity(owner ?? 'guest', isCloudAccount(), controller.signal),
-      ])
+      const records = await loadTrainingRecords(owner, controller.signal, scope)
       if (!active || request !== generation) return
-      setSnapshot({
-        owner,
-        retry,
-        sessions: cardio.status === 'fulfilled' ? cardio.value : [],
-        strength: weights.status === 'fulfilled' ? weights.value : [],
-        activity: race.status === 'fulfilled' ? race.value.items : [],
-        failed: failed || cardio.status === 'rejected' || weights.status === 'rejected' || race.status === 'rejected' || race.value.failed,
-      })
+      setSnapshot({ owner, scope, retry, ...records })
       setTime(new Date())
     }
 
     const onStorage = (event: StorageEvent) => {
+      if (scope !== 'all' && event.key !== null && !event.key.startsWith('fitbest:sessions:')) return
       if (event.key === null || event.key === ACTIVITY_KEY || /^(fitbest:(sessions|strength)|(hyrox|btwe):(sessions|record-outbox|record-deletions)):/.test(event.key)) void refresh()
     }
     const unsubscribe = subscribeToMachineSessions(() => void refresh())
@@ -64,9 +71,9 @@ export function useTrainingOverview(owner: string | null, sessionExpired = false
       unsubscribeOverview()
       clearInterval(timer)
     }
-  }, [owner, retry, sessionExpired, enabled])
+  }, [owner, retry, sessionExpired, enabled, scope])
 
-  const current = snapshot?.owner === owner ? snapshot : undefined
+  const current = snapshot?.owner === owner && snapshot.scope === scope ? snapshot : undefined
   const sessions = current?.sessions ?? []
   const strength = current?.strength ?? []
   return {

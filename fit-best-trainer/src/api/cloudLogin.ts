@@ -14,7 +14,7 @@ function codeTarget(channel: CodeChannel, entry: string) {
 }
 
 export function sendCloudCode(channel: CodeChannel, entry: string, scene: CodeScene) {
-  return request<CodeDelivery>(`/auth/${channel}/send`, {
+  return request<CodeDelivery & { sent: boolean }>(`/auth/${channel}/send`, {
     method: 'POST',
     body: { ...codeTarget(channel, entry), scene },
     noRefresh: true,
@@ -35,6 +35,22 @@ export function passwordLogin<T extends LoginTokens>(account: string, password: 
   return request<T>('/auth/password/login', {
     method: 'POST',
     body: { account: account.trim(), password, device },
+    noRefresh: true,
+  })
+}
+
+export function wechatAppLogin<T extends LoginTokens>(code: string, device: string) {
+  return request<T | { needBindPhone: true; bindTicket: string }>('/auth/wechat/login', {
+    method: 'POST',
+    body: { code, client: 'app', device },
+    noRefresh: true,
+  })
+}
+
+export function wechatPhoneLogin<T extends LoginTokens>(bindTicket: string, phone: string, code: string, device: string) {
+  return request<T>('/auth/wechat/phone', {
+    method: 'POST',
+    body: { bindTicket, phone, code, device },
     noRefresh: true,
   })
 }

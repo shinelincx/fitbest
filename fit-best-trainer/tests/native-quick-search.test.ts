@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { advertisesHeartRate } from '../src/ble/heartRate'
+import { identifyDevice } from '../src/ble/identify'
 import { startSearchRound } from '../src/platform/ble/searchRound'
 import type { BluetoothSearchRequest } from '../src/platform/ble/searchRequest'
 import type { BleDeviceRef } from '../src/platform/ble/types'
@@ -6,7 +8,8 @@ import type { BleDeviceRef } from '../src/platform/ble/types'
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
-function search(options: Partial<BluetoothSearchRequest> = {}, previous = Promise.resolve(), onClosing?: () => Promise<void>) {
+function search(options: Partial<BluetoothSearchRequest> = {}, previous = Promise.resolve(), onClosing?: () => Promise<void>, showAll = false,
+  isForeground?: () => boolean) {
   let receive: (device: BleDeviceRef, services: string[]) => void
   let fail: (error: Error) => void
   const startScan = vi.fn(async (_services: string[], onDevice: typeof receive, onError: typeof fail) => {
@@ -19,32 +22,112 @@ function search(options: Partial<BluetoothSearchRequest> = {}, previous = Promis
   const onTimeout = vi.fn()
   const round = startSearchRound({
     request: { quickStart: true, matches: device => device.name === 'bike', finish, ...options },
-    transport: { startScan, stopScan }, previous, showAll: false,
-    interacting: () => false, onDevices, onTimeout, onClosing,
+    transport: { startScan, stopScan }, previous, showAll,
+    interacting: () => false, onDevices, onTimeout, onClosing, isForeground,
   })
   return { round, startScan, stopScan, finish, onDevices, onTimeout,
-    report: (device: BleDeviceRef) => receive(device, []), fail: () => fail(new Error('scan failed')) }
+    report: (device: BleDeviceRef, services: string[] = []) => receive(device, services), fail: () => fail(new Error('scan failed')) }
 }
 
 const bike = { id: 'bike-1', name: 'bike' }
+const sensors = {
+  quickStart: false, heartRate: true,
+  matches: (_: BleDeviceRef, services: string[]) => advertisesHeartRate(services),
+}
 
-it('stops an empty quick scan after 8s and ignores late advertisements and errors', async () => {
+it('shows unnamed HRS advertisements without selecting or connecting a nearby sensor', async () => {
+  const scan = search(sensors)
+  await vi.advanceTimersByTimeAsync(1)
+  scan.report(bike, ['1826'])
+  scan.report({ id: 'wrist' }, ['180D'])
+  await vi.advanceTimersByTimeAsync(8000)
+  expect(scan.onDevices).toHaveBeenCalledExactlyOnceWith([{ id: 'wrist' }])
+  expect(scan.finish).not.toHaveBeenCalled()
+  await scan.round.finish(null)
+  expect(scan.finish).toHaveBeenCalledExactlyOnceWith(null, undefined)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('stops an empty HRS search at 8s and permits explicit discovery without advertised services', async () => {
+  const first = search(sensors)
+  await vi.advanceTimersByTimeAsync(1)
+  first.report({ id: 'wrist' })
+  await vi.advanceTimersByTimeAsync(7999)
+  expect(first.onTimeout).toHaveBeenCalledOnce()
+  expect(first.onDevices).not.toHaveBeenCalled()
+  expect(first.stopScan).toHaveBeenCalledOnce()
+  const fallback = search({ ...sensors, isInUse: device => device.id === bike.id }, first.round.dispose(), undefined, true)
+  await vi.advanceTimersByTimeAsync(1)
+  fallback.report(bike, ['180D'])
+  expect(fallback.onDevices).not.toHaveBeenCalled()
+  fallback.report({ id: 'wrist' })
+  expect(fallback.onDevices).toHaveBeenCalledExactlyOnceWith([{ id: 'wrist' }])
+  expect(fallback.finish).not.toHaveBeenCalled()
+  await fallback.round.finish(null)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('shows the 8s retry hint but keeps the machine scan open for late advertisements', async () => {
   const s = search()
   await vi.advanceTimersByTimeAsync(7999)
   s.report({ id: 'other' })
   expect(s.onTimeout).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(1)
   expect(s.onTimeout).toHaveBeenCalledOnce()
-  expect(s.stopScan).toHaveBeenCalledOnce()
+  expect(s.stopScan).not.toHaveBeenCalled()
   s.report(bike)
-  s.fail()
-  expect(s.onDevices).not.toHaveBeenCalled()
+  expect(s.onDevices).toHaveBeenCalledWith([bike])
   expect(s.finish).not.toHaveBeenCalled()
   s.round.finish(null)
   await s.round.dispose()
   expect(s.finish).toHaveBeenCalledExactlyOnceWith(null, undefined)
   expect(s.stopScan).toHaveBeenCalledOnce()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each([true, false])('distinguishes a permission prompt from leaving the app (returned: %s)', async returned => {
+  let active = true
+  let grant!: () => void
+  const s = search({}, Promise.resolve(), undefined, false, () => active)
+  const start = s.startScan.getMockImplementation()!
+  s.startScan.mockImplementation(async (...args) => {
+    await new Promise<void>(resolve => { grant = resolve })
+    await start(...args)
+  })
+  await vi.advanceTimersByTimeAsync(1)
+  active = false
+  s.round.background()
+  active = returned
+  grant()
+  await vi.advanceTimersByTimeAsync(1)
+  s.report(bike)
+  if (returned) {
+    expect(s.onDevices).toHaveBeenCalledWith([bike])
+    expect(s.finish).not.toHaveBeenCalled()
+    active = false
+    s.round.background()
+  } else expect(s.onDevices).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(s.finish).toHaveBeenCalledExactlyOnceWith(null, undefined)
+  expect(s.stopScan).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('preserves name and RSSI from different advertisements of the same machine', async () => {
+  const s = search({ matches: device => device.name === 'YJ01-S7Pro-000007' })
+  await vi.advanceTimersByTimeAsync(1)
+  s.report({ id: 'a', localName: 'YJ01-S7Pro-000007', rssi: -80 })
+  s.report({ id: 'a', rssi: -63 })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(s.onDevices).toHaveBeenLastCalledWith([{ id: 'a', name: 'YJ01-S7Pro-000007', localName: 'YJ01-S7Pro-000007', rssi: -63 }])
+  await s.round.dispose()
+})
+
+it('does not hide a spin bike as a smart pin when no server rule matches', () => {
+  expect(identifyDevice('Spin Bike')).toBe('spin')
+  expect(identifyDevice('SPIN-01')).toBe('spin')
+  expect(identifyDevice('SmartPin')).toBe('pin')
+  expect(identifyDevice('FB-PN-spin')).toBe('pin')
 })
 
 it('keeps matching devices selectable and never chooses a bike automatically', async () => {

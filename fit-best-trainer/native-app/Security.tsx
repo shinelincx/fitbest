@@ -14,11 +14,19 @@ import { useCodeCooldown } from './useCodeCooldown'
 type Props = {
   onClose: () => void
   onLogin: () => void
+} & ({
+  recovery: true
+  deletion?: never
+  onLogout?: never
+  onIdentities?: never
+  onData?: never
+} | {
+  recovery?: false
+  deletion?: boolean
   onLogout: () => void
   onIdentities: () => void
   onData: () => void
-  recovery?: boolean
-}
+})
 type Page = 'menu' | 'password' | 'recover' | 'delete'
 
 export default function Security(props: Props) {
@@ -30,9 +38,9 @@ export default function Security(props: Props) {
   return <SecurityForm key={user.id} user={user} {...props} />
 }
 
-function SecurityForm({ user, recovery, onClose, onLogin, onLogout, onIdentities, onData }: Props & { user: Account }) {
+function SecurityForm({ user, recovery, deletion, onClose, onLogin, onLogout, onIdentities, onData }: Props & { user: Account }) {
   const { t } = useTranslation()
-  const [view, setView] = useState<Page>(recovery ? 'recover' : 'menu')
+  const [view, setView] = useState<Page>(recovery ? 'recover' : deletion ? 'delete' : 'menu')
   const [old, setOld] = useState('')
   const [next, setNext] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -60,7 +68,7 @@ function SecurityForm({ user, recovery, onClose, onLogin, onLogout, onIdentities
     setNotice('')
   }
 
-  const leaveScreen = view === 'menu' || (recovery && view === 'recover')
+  const leaveScreen = view === 'menu' || (recovery && view === 'recover') || (deletion && view === 'delete')
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       if (inFlight.current) return true
@@ -103,6 +111,8 @@ function SecurityForm({ user, recovery, onClose, onLogin, onLogout, onIdentities
     if (result === 'reauth') {
       Alert.alert(t('密码已重设，请重新登录'))
       onLogin()
+    } else if (recovery) {
+      onClose()
     } else {
       open('menu')
       setNotice(t(user.passwordHash ? '密码已更新' : '密码已设置'))
@@ -110,6 +120,7 @@ function SecurityForm({ user, recovery, onClose, onLogin, onLogout, onIdentities
   }
 
   function confirmDelete() {
+    if (recovery) return
     Alert.alert(t('确认注销账号？'), t('注销后不可恢复'), [
       { text: t('取消'), style: 'cancel' },
       { text: t('确认注销'), style: 'destructive', onPress: () => void perform(async () => {
@@ -128,7 +139,7 @@ function SecurityForm({ user, recovery, onClose, onLogin, onLogout, onIdentities
 
   return <ServicePage key={view} title={t(view === 'menu' ? '账号与安全' : view === 'delete' ? '注销账号' : passwordTitle)}
     disabled={busy} onBack={leaveScreen ? onClose : () => open('menu')}>
-    {view === 'menu' ? <>
+    {!recovery && view === 'menu' ? <>
       <View style={styles.group}>
         <View style={styles.identity}>
           <ShieldCheck size={23} color="#20bf84" />
@@ -185,7 +196,7 @@ function SecurityForm({ user, recovery, onClose, onLogin, onLogout, onIdentities
       disabled={busy || (user.passwordHash ? !old : !contact || !/^\d{6}$/.test(code))} onPress={confirmDelete} />
       : view !== 'menu' && <>
         <ServiceButton disabled={busy} label={t(recovering ? '确认重设密码' : '保存密码')} onPress={() => void perform(save)} />
-        {!!user.passwordHash && <ServiceButton disabled={busy} kind="link" onPress={() => open(recovering ? 'password' : 'recover')}
+        {!recovery && !!user.passwordHash && <ServiceButton disabled={busy} kind="link" onPress={() => open(recovering ? 'password' : 'recover')}
           label={t(recovering ? '返回修改密码' : '忘记原密码')} />}
       </>}
   </ServicePage>

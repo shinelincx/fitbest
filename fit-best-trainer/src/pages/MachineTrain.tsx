@@ -39,6 +39,7 @@ import { applyTreadmillCounterOffsets, formatTreadmillPace, resumeTreadmillCount
 import type { DeviceMetrics } from '../ble/ftms'
 import { isResistanceDisabled } from '../api/machineNavigation'
 import { canSaveCardioWorkout, INTERVAL_PRESETS, intervalProgress, trainingGoal } from '../utils/trainingGoals'
+import { emptySamples, finishCardioWorkout, sampleCardio } from '../utils/cardioWorkout'
 
 const MACHINE_ICON = {
   treadmill: TreadmillIcon,
@@ -96,9 +97,9 @@ export default function MachineTrain() {
   const [startBaselinePending, setStartBaselinePending] = useState(false)
   const [localElapsed, setLocalElapsed] = useState(0)
   const [localCountdown, setLocalCountdown] = useState<{ seconds: number; resume: boolean } | null>(null)
-  const [privateStarting, setPrivateStarting] = useState<{ resume: boolean; previous: DeviceMetrics } | null>(null)
+  const [privateStarting, setPrivateStarting] = useState<{ resume: boolean } | null>(null)
   const [privateCount, setPrivateCount] = useState<number | undefined>()
-  const privateConfirmation = useRef<((confirmed: boolean) => void) | null>(null)
+  const privateStartAbort = useRef<AbortController | null>(null)
   const countdownAbort = useRef<AbortController | null>(null)
   const [finished, setFinished] = useState<MachineSession | null>(null)
   const [saving, setSaving] = useState(false)
@@ -108,16 +109,17 @@ export default function MachineTrain() {
 
   useKeepAwake(running && !paused && !finished)
   useNativeBack(true, () => {
+    if (privateStartAbort.current) return
     if (countdownAbort.current) countdownAbort.current.abort()
     else if (confirmOpen) setConfirmOpen(false)
     else if (running || paused) setConfirmOpen(true)
     else navigate(-1)
   })
 
-  const accRef = useRef({ speed: 0, speedN: 0, cadence: 0, cadenceN: 0, power: 0, powerN: 0, hr: 0, hrN: 0 })
-  const sampleRef = useRef<Pick<DeviceMetrics, 'speed' | 'cadence' | 'power'> & { hr: number }>({ hr: 0 })
+  const accRef = useRef(emptySamples())
+  const sampleRef = useRef<DeviceMetrics>({})
   const autoRef = useRef(false)
-  const workoutRef = useRef<{ id: string; startedAt: string; owner: ReturnType<typeof getMachineSessionOwner> } | null>(null)
+  const workoutRef = useRef<{ id: string; deviceId: string; startedAt: string; owner: ReturnType<typeof getMachineSessionOwner> } | null>(null)
   const resultRef = useRef<MachineSession | null>(null)
   const finishingRef = useRef(false)
   const phaseRef = useRef<'work' | 'rest'>('work')
@@ -133,26 +135,7 @@ export default function MachineTrain() {
   const countdown = localCountdown?.seconds ?? (privateStarting ? privateCount : undefined)
   const showingCountdown = localCountdown !== null || privateStarting !== null
 
-  useEffect(() => {
-    if (!privateStarting) return
-    if (!device?.connected) privateConfirmation.current?.(false)
-    else if (device.metrics !== privateStarting.previous) {
-      if (device.metrics.privateTreadmillActive) privateConfirmation.current?.(true)
-      const next = device.metrics.privateTreadmillCountdown
-      if (next !== undefined) setPrivateCount((value) => value === undefined ? next : Math.min(value, next))
-      else setPrivateCount((value) => value === 1 ? 0 : value)
-    }
-  }, [device, privateStarting])
-
-  useEffect(() => {
-    if (!privateStarting) return
-    const timeout = window.setTimeout(() => {
-      privateConfirmation.current?.(false)
-    }, 15_000)
-    return () => window.clearTimeout(timeout)
-  }, [privateStarting])
-
-  useEffect(() => () => privateConfirmation.current?.(false), [])
+  useEffect(() => () => privateStartAbort.current?.abort(), [])
 
   useEffect(() => {
     if (!pendingTarget) return
@@ -205,28 +188,14 @@ export default function MachineTrain() {
       return true
     }
     setPrivateCount(undefined)
-    setPrivateStarting({ resume, previous: device.metrics })
-    const confirmed = new Promise<void>((resolve, reject) => {
-      let activeReported = false
-      let commandSent = false
-      privateConfirmation.current = (active) => {
-        if (!active) {
-          reject(new Error('Treadmill start unconfirmed'))
-          return
-        }
-        activeReported = true
-        if (commandSent) resolve()
-      }
-      void startDevice(machineType, !resume).then(() => {
-        commandSent = true
-        if (activeReported) resolve()
-      }, reject)
-    })
+    setPrivateStarting({ resume })
+    const controller = new AbortController()
+    privateStartAbort.current = controller
     try {
-      await confirmed
+      await startDevice(machineType, !resume, setPrivateCount, controller.signal)
       return true
     } finally {
-      privateConfirmation.current = null
+      privateStartAbort.current = null
       setPrivateStarting(null)
     }
   }, [device, machineType, startDevice, waitForFtmsCountdown])
@@ -240,7 +209,6 @@ export default function MachineTrain() {
   const distance = running || paused ? metrics.distance ?? 0 : 0
   const canSaveWorkout = Boolean(resultRef.current) || canSaveCardioWorkout(machineType, elapsed, distance, metrics)
   const speed = metrics.speed ?? 0
-  const calories = metrics.calories ?? 0
   type Readout = [label: string, value: string | number | undefined, unit?: string]
   const isStrokeMachine = machineType === 'rower' || machineType === 'ski'
   const isStair = machineType === 'stair'
@@ -328,22 +296,13 @@ export default function MachineTrain() {
   const { target: targetValue, progress, reached } = trainingGoal(mode, elapsed, distance, timeTarget, distanceTarget, interval.total)
 
   useEffect(() => {
-    sampleRef.current = { speed: metrics.speed, cadence: metrics.cadence, power: metrics.power, hr }
+    sampleRef.current = { speed: metrics.speed, cadence: metrics.cadence, power: metrics.power, heartRate: hr }
   }, [metrics.speed, metrics.cadence, metrics.power, hr])
 
   // 等间隔采样，持续不变的读数和实际收到的零值也参与平均。
   useEffect(() => {
     if (!device?.connected || !running || paused || pausedTreadmill || startBaselinePending || showingCountdown) return
-    const timer = window.setInterval(() => {
-      const sample = sampleRef.current
-      const totals = accRef.current
-      for (const key of ['speed', 'cadence', 'power', 'hr'] as const) {
-        const value = sample[key]
-        if (value === undefined || !Number.isFinite(value) || value < 0 || (key === 'hr' && value === 0)) continue
-        totals[key] += value
-        totals[`${key}N`] += 1
-      }
-    }, 1000)
+    const timer = window.setInterval(() => sampleCardio(accRef.current, sampleRef.current), 1000)
     return () => window.clearInterval(timer)
   }, [device?.connected, running, paused, pausedTreadmill, startBaselinePending, showingCountdown])
 
@@ -366,7 +325,7 @@ export default function MachineTrain() {
     }
   }
   const start = useCallback(async () => {
-    if (controlPending.current) return
+    if (controlPending.current || !device?.connected || !device.deviceId) return
     controlPending.current = true
     try {
       if (!(await requestWorkoutStart(false))) return
@@ -378,9 +337,9 @@ export default function MachineTrain() {
       controlPending.current = false
       setLocalCountdown(null)
     }
-    workoutRef.current = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), owner: getMachineSessionOwner() }
+    workoutRef.current = { id: crypto.randomUUID(), deviceId: device.deviceId, startedAt: new Date().toISOString(), owner: getMachineSessionOwner() }
     resultRef.current = null
-    accRef.current = { speed: 0, speedN: 0, cadence: 0, cadenceN: 0, power: 0, powerN: 0, hr: 0, hrN: 0 }
+    accRef.current = emptySamples()
     autoRef.current = false
     phaseRef.current = 'work'
     setFinished(null)
@@ -391,7 +350,7 @@ export default function MachineTrain() {
     setStartBaselinePending(true)
     setPaused(false)
     setRunning(true)
-  }, [requestWorkoutStart, t, toast])
+  }, [requestWorkoutStart, device, t, toast])
 
   const togglePause = useCallback(async () => {
     if (controlPending.current || finishingRef.current) return
@@ -404,7 +363,7 @@ export default function MachineTrain() {
         setPrivateStarting(null)
         setResumeFrom(null)
         setPausedTreadmill(pausedTreadmill ?? { metrics, heartRate: liveHeartRate })
-        await stopDevice(machineType, true)
+        await stopDevice(machineType, true, workoutRef.current?.deviceId)
       }
       setPaused(!paused)
     } catch {
@@ -423,49 +382,25 @@ export default function MachineTrain() {
       finishingRef.current = true
       setSaving(true)
       const workout = workoutRef.current
-      const a = accRef.current
       setRunning(false)
       setPaused(false)
       setPausedTreadmill(null)
       setResumeFrom(null)
       setStartBaselinePending(false)
       setPrivateStarting(null)
-      try {
-        await stopDevice(machineType)
-      } catch {
-        toast(t('未能确认器械停止，请使用器械面板停止'))
-      }
-      if (!canSaveWorkout) {
+      const { record, stopUnconfirmed } = await finishCardioWorkout({
+        workout, machine: machineType, mode, elapsed, metrics, samples: accRef.current, target: targetValue,
+        rounds: intervalCfg.rounds, reached: auto || reached, pendingRecord: resultRef.current,
+        device, stopDevice,
+      })
+      if (stopUnconfirmed) toast(t('未能确认器械停止，请使用器械面板停止'))
+      if (!record) {
         workoutRef.current = null
         setConfirmOpen(false)
         finishingRef.current = false
         setSaving(false)
         toast(t('未达到最低记录条件，本次训练未保存'))
         return
-      }
-      const avg = (sum: number, n: number) => (n > 0 ? Math.round((sum / n) * 10) / 10 : 0)
-      const record: MachineSession = resultRef.current ?? {
-        id: workout.id,
-        date: workout.startedAt,
-        endedAt: new Date().toISOString(),
-        machine: machineType,
-        mode,
-        durationSec: elapsed,
-        distanceM: Math.round(distance),
-        avgSpeed: distance > 0 && elapsed > 0 ? avg(distance * 3.6, elapsed) : avg(a.speed, a.speedN),
-        cadence: Math.round(avg(a.cadence, a.cadenceN)),
-        power: Math.round(avg(a.power, a.powerN)),
-        calories: Math.round(calories),
-        avgHr: Math.round(avg(a.hr, a.hrN)),
-        target:
-          mode === 'distance'
-            ? distanceTarget
-            : mode === 'time'
-              ? timeTarget
-              : mode === 'interval'
-                ? intervalCfg.rounds
-                : undefined,
-        completed: auto || mode === 'free' || reached,
       }
       resultRef.current = record
       try {
@@ -486,7 +421,7 @@ export default function MachineTrain() {
         setSaving(false)
       }
     },
-    [machineType, stopDevice, elapsed, distance, mode, distanceTarget, timeTarget, intervalCfg.rounds, calories, reached, canSaveWorkout, t, toast],
+    [machineType, device, stopDevice, elapsed, metrics, mode, targetValue, intervalCfg.rounds, reached, t, toast],
   )
 
   // 目标达成自动结束
