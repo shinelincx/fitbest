@@ -44,9 +44,13 @@ jobs:
           npm pkg set --prefix native-app dependencies.expo-font="$(node -p "require('./node_modules/expo-font/package.json').version")"
       - name: Generate iOS workspace
         run: |
+          # Scope iOS native linking to the Expo app dependency graph.
+          npm pkg set --prefix native-app --json 'expo.autolinking.ios.searchPaths=[]'
           npm run prebuild:native:ios
           cd native-app/ios
           pod install || pod install --repo-update
+          if grep -q 'CapacitorCordova' Podfile.lock; then exit 1; fi
+          grep -E '  - (ExpoFont|ExpoCamera|react-native-ble-plx|react-native-nfc-manager) \(' Podfile.lock
       - name: Compile unsigned native components for iPhone
         run: |
           cd native-app/ios
