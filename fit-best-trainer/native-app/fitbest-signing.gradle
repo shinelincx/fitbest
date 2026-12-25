@@ -1,0 +1,54 @@
+// The store and Metro builds coexist on QA phones. Never sign a debuggable
+// build with the store key or install it over a user's store app.
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    if (variant.buildType in ['debug', 'debugOptimized']) {
+        variant.applicationId.set('com.ifitbest.app')
+    }
+}
+def devKey = new File(System.getProperty('user.home'), '.android/debug.keystore')
+if (devKey.isFile()) android.signingConfigs.debug.storeFile = devKey
+
+// Override Expo's default release -> debug mapping even on machines without
+// credentials. AGP must fail release signing if the store is unavailable.
+def releaseKey = android.signingConfigs.create('fitbestRelease')
+android.buildTypes.release.signingConfig = releaseKey
+// Explicit opt-in for a signed WeChat integration build. Metro and normal
+// releases never inherit this setting from the JS bundle cache.
+if (providers.gradleProperty('fitbestWechatTest').orNull == 'true') {
+    android.buildTypes.release.versionNameSuffix = '-wechat'
+}
+def location = new File(rootDir.parentFile, '.android-signing-dir')
+def folder = providers.environmentVariable('FITBEST_ANDROID_SIGNING_DIR').orNull ?:
+    (location.isFile() ? location.getText('UTF-8').trim() : null)
+if (folder) {
+    def dir = new File(folder)
+    def stores = dir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.keystore') }
+    if (stores?.size() != 1) throw new GradleException('Expected one FitBest Android keystore')
+    // The existing distribution directory contains a GBK certificate note.
+    // Read it in memory. No secrets in generated sources or process arguments.
+    def fields = [:]
+    new File(dir, '新建文本文档.txt').eachLine('GB18030') { line ->
+        def pair = line.split(/[:：]/, 2)
+        if (pair.length == 2) fields[pair[0].trim()] = pair[1].trim()
+    }
+    def aliasName = fields['证书别名']
+    def password = fields['证书密码']
+    if (fields['包名'] != android.defaultConfig.applicationId || !aliasName || !password) {
+        throw new GradleException('Check FitBest signing details and Android application ID')
+    }
+    // Pin the distribution certificate from the installed FitBest 2.2.5.
+    def keyStore = java.security.KeyStore.getInstance(stores.first(), password.toCharArray())
+    def certificate = keyStore.getCertificate(aliasName)
+    def expected = '190630596ba268415b75c90c4211bfc30fa138efd8e73146bff25e886cb71e4c'
+    if (!certificate || java.security.MessageDigest.getInstance('SHA-256').digest(certificate.encoded).encodeHex().toString() != expected) {
+        throw new GradleException('The signing certificate does not match the FitBest store app')
+    }
+    releaseKey.storeFile = stores.first()
+    releaseKey.keyAlias = aliasName
+    releaseKey.storePassword = password
+    releaseKey.keyPassword = password
+} else {
+    tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+        doFirst { throw new GradleException('Set FITBEST_ANDROID_SIGNING_DIR or native-app/.android-signing-dir') }
+    }
+}

@@ -12,7 +12,7 @@ import GoalSetup from './GoalSetup'
 import CustomIntervals from './CustomIntervals'
 import Explore from './Explore'
 import type { ExploreKind } from './exploreCatalog'
-import type { MachineType } from '../src/types'
+import type { MachineSession, MachineType } from '../src/types'
 import type { TrainingSettings } from './useMachineWorkout'
 import { useTranslation } from 'react-i18next'
 import Account from './Account'
@@ -20,8 +20,11 @@ import Equipment from './Equipment'
 import Home from './Home'
 import CyclingPlans from './CyclingPlans'
 import Profile from './Profile'
+import ProfileScanner from './ProfileScanner'
 import DailyGoals from './DailyGoals'
 import Records from './Records'
+import MachineResult from './MachineResult'
+import WorkoutFontProvider from './WorkoutFontProvider'
 import Security from './Security'
 import Settings from './Settings'
 import { AutomaticUpdate } from './UpdatePrompt'
@@ -39,19 +42,21 @@ const tabs = [
 
 type Tab = typeof tabs[number]['key']
 // Keep the native route list explicit. A visual placeholder must never lead to a different service.
-type Screen = Tab | 'profile' | 'settings' | 'goals' | 'records'
-  | 'devices' | 'heart' | 'target' | 'custom' | 'explore' | 'myPlans'
+type Screen = Tab | 'profile' | 'scan' | 'settings' | 'goals' | 'records'
+  | 'devices' | 'heart' | 'target' | 'custom' | 'explore' | 'myPlans' | 'report'
 
 function MemberApp({ launching, expired, onLogout }: {
   launching: boolean; expired: boolean; onLogout: () => void
 }) {
   const { t } = useTranslation()
   const [stack, setStack] = useState<Screen[]>(['home'])
+  const [home, setHome] = useState<{ visit: number; machine?: MachineType }>({ visit: 0 })
   const [watch, setWatch] = useState(false)
   const [inlineWorkout, setInlineWorkout] = useState<{ machine: MachineType; settings?: TrainingSettings }>()
   const [workoutMachine, setWorkoutMachine] = useState<MachineType>('spin')
   const [explore, setExplore] = useState<{ machine: MachineType; kind: ExploreKind }>()
   const [recordId, setRecordId] = useState<string>()
+  const [report, setReport] = useState<{ session: MachineSession; settings?: TrainingSettings }>()
   const profileScroll = useRef(0)
   const screen = stack.at(-1) ?? 'home'
   const handleBack = useRef<() => boolean>(() => false)
@@ -62,6 +67,7 @@ function MemberApp({ launching, expired, onLogout }: {
   }
 
   function back() {
+    if (screen === 'report') setReport(undefined)
     setStack(current => current.length > 1 ? current.slice(0, -1) : ['home'])
   }
 
@@ -95,7 +101,8 @@ function MemberApp({ launching, expired, onLogout }: {
 
   const content = (() => {
     switch (screen) {
-      case 'home': return <Home navigate={navigate} onMode={chooseMode}
+      case 'home': return <Home key={home.visit} navigate={navigate} onMode={chooseMode}
+        activeMachine={home.machine} onMachine={machine => setHome(previous => ({ ...previous, machine }))}
         onExplore={(machine, kind) => { setExplore({ machine, kind }); navigate('explore') }} onWatch={() => setWatch(true)} />
       case 'explore': return explore && <Explore {...explore} onClose={back} onWatch={() => setWatch(true)} />
       case 'heart': return <DeviceHub heartOnly onClose={back} />
@@ -110,16 +117,22 @@ function MemberApp({ launching, expired, onLogout }: {
       case 'health': return <Health navigate={navigate} />
       case 'profile': return <Profile onClose={back} navigate={navigate} readScrollTop={() => profileScroll.current}
         onScrollTop={offset => { profileScroll.current = offset }} />
+      case 'scan': return <ProfileScanner onClose={back} onLogin={onLogout} onConnected={machine => {
+        back()
+        setInlineWorkout({ machine })
+      }} />
       case 'settings': return <Settings onClose={back} onLogout={onLogout} />
       case 'goals': return <DailyGoals onClose={back} />
       case 'plan': return <CyclingPlans onProfile={() => navigate('profile')} />
       case 'myPlans': return <CyclingPlans onProfile={back} onClose={back} />
       case 'records': return <Records initialId={recordId} onClose={back} />
+      case 'report': return report && <MachineResult {...report} onBack={back}
+        onRecords={id => navigate('records', id)} />
     }
   })()
 
   const whiteTop = !['plan', 'home', 'health', 'challenge', 'profile', 'devices', 'records', 'goals'].includes(screen)
-  return <SafeAreaView edges={screen === 'explore' ? ['left', 'right'] : undefined}
+  return <SafeAreaView edges={screen === 'explore' || screen === 'scan' ? ['left', 'right'] : undefined}
     style={[styles.app, whiteTop && styles.white]} accessibilityElementsHidden={launching}
     importantForAccessibility={launching ? 'no-hide-descendants' : 'auto'} pointerEvents={launching ? 'none' : 'auto'}>
     <StatusBar barStyle="dark-content" />
@@ -139,7 +152,16 @@ function MemberApp({ launching, expired, onLogout }: {
       })}
     </View>}
     {inlineWorkout && <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
-      <Equipment quickStart preset={inlineWorkout} sessionExpired={expired} onClose={() => setInlineWorkout(undefined)} />
+      <Equipment quickStart preset={inlineWorkout} sessionExpired={expired} onClose={() => setInlineWorkout(undefined)}
+        onFinished={saved => {
+          // A quick start leaves Home mounted behind the console. Reopen at the mode buttons.
+          setHome(previous => ({ visit: previous.visit + 1, machine: inlineWorkout.machine }))
+          setWatch(false)
+          setInlineWorkout(undefined)
+          // A saved session is already available offline, even before the history request completes.
+          setReport(saved ? { session: saved, settings: inlineWorkout.settings } : undefined)
+          setStack(saved ? ['home', 'report'] : ['home'])
+        }}/>
     </View>}
     {!expired && watch && <SafeAreaView style={[StyleSheet.absoluteFill, styles.white]} accessibilityViewIsModal>
       <StatusBar barStyle="dark-content" />
@@ -194,7 +216,9 @@ export function Root() {
 
   return <SafeAreaProvider>
     {typeof route === 'object' ? <DeviceProvider key={route.owner} disconnectOnUnmount>
-      <MemberApp launching={launching} expired={route.expired} onLogout={showLogin}/>
+      <WorkoutFontProvider>
+        <MemberApp launching={launching} expired={route.expired} onLogout={showLogin}/>
+      </WorkoutFontProvider>
     </DeviceProvider> : !launching && (route === 'login' || route === 'recover' ?
       <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {route === 'recover' ? <SafeAreaView style={[styles.body, styles.white]}>

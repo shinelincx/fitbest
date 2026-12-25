@@ -32,7 +32,8 @@ function number(value?: number, decimals = 0) {
 type Readings = { elapsed: number; metrics: DeviceMetrics; liveHeartRate?: number }
 export type Reading = { key: string; label: string; unit: string; value: string }
 
-export function workoutReadings(machine: MachineType, { elapsed, metrics, liveHeartRate }: Readings, imperial: boolean) {
+export function workoutReadings(machine: MachineType, { elapsed, metrics, liveHeartRate }: Readings, imperial: boolean,
+  pinned: readonly string[] = []) {
   const rowing = machine === 'rower' || machine === 'ski'
   const treadmill = machine === 'treadmill'
   const factor = imperial ? milesPerKm : 1
@@ -48,7 +49,10 @@ export function workoutReadings(machine: MachineType, { elapsed, metrics, liveHe
     readings.push({ key, label, value, unit })
   }
 
-  add('distance', '距离', number(distance, 2), treadmill ? unit : imperial ? '英里' : '公里')
+  // Keep the first few metres visible without rounding a short workout up to 0.01 km.
+  const distanceLabel = distance > 0 && distance < .01
+    ? number(Math.floor(distance * 1000) / 1000, 3) : number(distance, 2)
+  add('distance', '距离', distanceLabel, treadmill ? unit : imperial ? '英里' : '公里')
   add('time', '时长', valid(elapsed) ? formatTime(elapsed) : missing)
   add('calories', '热量', number(metrics.calories, 1), treadmill ? 'kcal' : '千卡')
   add('speed', '速度', number(speed, 2), unit + '/h')
@@ -75,7 +79,8 @@ export function workoutReadings(machine: MachineType, { elapsed, metrics, liveHe
   }
   if (machine === 'stair') add('floors', '楼层', number(metrics.floors))
   if (machine === 'elliptical') add('strides', '累计步幅', number(metrics.strideCount))
-  if (!treadmill && !rowing || valid(metrics.power)) add('power', '功率', number(metrics.power), 'W')
+  // Keep a selected optional reading in its slot while the machine isn't reporting it.
+  if (!treadmill && !rowing || valid(metrics.power) || pinned.includes('power')) add('power', '功率', number(metrics.power), 'W')
   add('heart', '心率', liveHeartRate ? number(liveHeartRate) : missing, 'bpm')
   return readings
 }

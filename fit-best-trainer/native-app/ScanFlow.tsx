@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Nfc from 'lucide-react-native/icons/nfc'
-import ScanLine from 'lucide-react-native/icons/scan-line'
 import MonitorSmartphone from 'lucide-react-native/icons/monitor-smartphone'
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert'
 import { detailStyles as ui } from './DetailUI'
-import { ActivityIndicator, Alert, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, AppState, BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { getAccessUserId } from '../src/api/client'
 import { parseCmReportQr, parseCmReportViewQr } from '../src/api/cmReportImport'
 import { readCmReportPreview } from '../src/api/cmReportPreview'
@@ -13,15 +12,15 @@ import { formatDeviceLoginName, parseDeviceLoginQr, submitDeviceLogin } from '..
 import { parseEquipmentLabel, parseNfcEquipmentLabel } from '../src/ble/equipmentLabel'
 import { useDevices } from '../src/context/DeviceContext'
 import { readTextOnce } from '../src/platform/nfc'
+import type { MachineType } from '../src/types'
 import { isCloudAuthed } from '../src/utils/auth'
 import { stageCmReportDraft } from '../src/utils/cmReportDraft'
 import NativeCamera from './NativeCamera'
 import { parseShareLink, type ShareLink } from './shareLink'
 
-export interface ScanResult {
-  kind: 'equipment' | 'report-import' | 'report-view' | 'device-login'
-  value: string
-}
+export type ScanResult =
+  | { kind: 'equipment'; value: MachineType }
+  | { kind: 'report-import' | 'report-view' | 'device-login'; value: string }
 
 type Props = { mode: 'scan' | 'nfc'; onClose: () => void; onRoute: (result: ScanResult) => void; onShare: (link: ShareLink) => void }
 
@@ -67,7 +66,7 @@ export default function ScanFlow({ mode, onClose, onRoute, onShare }: Props) {
         }
       }
       const label = mode === 'scan' ? parseEquipmentLabel(value, machineNavigation) : parseNfcEquipmentLabel(value, machineNavigation)
-      if (!label) throw new Error('无法识别的器械标签')
+      if (!label) throw new Error(mode === 'scan' ? '二维码无法识别' : '无法识别的器械标签')
       const connected = devices[label.type].connected && (!label.name || devices[label.type].name.toLowerCase() === label.name.toLowerCase())
       if (!connected && !(await connectDevice(label.type, undefined, label.name || undefined, mode === 'nfc' ? 'case-sensitive' : Boolean(label.name)))) {
         throw new Error('未能连接器械，请重新扫描。')
@@ -103,30 +102,43 @@ export default function ScanFlow({ mode, onClose, onRoute, onShare }: Props) {
     }
   }, [mode, attempt])
 
-  if (mode === 'scan' && !processing && !error) {
+  useEffect(() => {
+    if (!processing) return
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => true)
+    return () => listener.remove()
+  }, [processing])
+
+  // The Bluetooth picker owns its own native modal while a connection is pending.
+  if (processing) return <View style={styles.processing}>
+    <ActivityIndicator size="large" color="#fb2637" />
+    <Text style={styles.progressText} accessibilityLiveRegion="polite">
+      {t(mode === 'nfc' ? '正在连接指定器械，请稍候…' : '正在处理，请稍候…')}
+    </Text>
+  </View>
+  if (mode === 'scan' && !error) {
     return <NativeCamera mode="scan" onClose={onClose} onScan={value => void process(value)} />
   }
 
-  const Icon = error ? TriangleAlert : mode === 'nfc' ? Nfc : ScanLine
-  return <Modal transparent visible animationType="slide" onRequestClose={processing ? () => undefined : onClose} statusBarTranslucent>
+  const Icon = error ? TriangleAlert : Nfc
+  return <Modal transparent visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
     <View style={styles.overlay}>
       <View style={styles.sheet} accessibilityViewIsModal>
         <View style={styles.handle} />
         <ScrollView contentContainerStyle={styles.content}>
-          <Text accessibilityRole="header" style={styles.title}>{t(mode === 'nfc' ? '扫描 NFC' : '扫码连接')}</Text>
+          <Text accessibilityRole="header" style={styles.title}>{t(mode === 'nfc' ? '扫描 NFC' : '扫码')}</Text>
           <Text accessibilityLiveRegion="polite" style={error ? styles.error : styles.message}>
-            {error || t(processing ? mode === 'nfc' ? '正在连接指定器械，请稍候…' : '正在处理，请稍候…' : '请将手机靠近器械 NFC 标签')}
+            {t(error || '请将手机靠近器械 NFC 标签')}
           </Text>
           <View style={[styles.signal, !!error && styles.problem]}>
-            {processing ? <ActivityIndicator size="large" color="#fff" /> : <Icon size={37} color={error ? '#fb2637' : '#fff'} />}
+            <Icon size={37} color={error ? '#fb2637' : '#fff'} />
           </View>
         </ScrollView>
-        {!processing && <View style={styles.actions}>
+        <View style={styles.actions}>
           {!!error && <Pressable accessibilityRole="button" style={ui.primary} onPress={() => { setError(''); setAttempt(value => value + 1) }}>
             <Text style={ui.primaryText}>{t('重新扫描')}</Text>
           </Pressable>}
           <Pressable accessibilityRole="button" style={styles.cancel} onPress={onClose}><Text style={ui.secondaryText}>{t('返回')}</Text></Pressable>
-        </View>}
+        </View>
       </View>
     </View>
   </Modal>
@@ -137,39 +149,36 @@ export function DeviceLogin({ scanId, onClose, onLogin }: { scanId: string; onCl
   const userId = isCloudAuthed() ? getAccessUserId() : null
   const [preview, setPreview] = useState<string>()
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(!!userId)
   const active = useRef<AbortController | undefined>(undefined)
   const close = useRef(onClose)
   useLayoutEffect(() => { close.current = onClose }, [onClose])
 
-  const submit = useCallback(async (operation: 'inspect' | 'confirm') => {
+  const submit = useCallback((operation: 'inspect' | 'confirm') => {
     if (!userId || active.current) return
     const controller = new AbortController()
     active.current = controller
     const timeout = setTimeout(() => controller.abort(), 10000)
-    setBusy(true)
-    setError('')
-    try {
-      const result = await submitDeviceLogin(operation, scanId, userId, controller.signal)
+    void submitDeviceLogin(operation, scanId, userId, controller.signal).then(result => {
       if (active.current !== controller) return
-      if (operation === 'inspect') setPreview(formatDeviceLoginName(result.deviceName) || '设备端应用')
+      if (operation === 'inspect') setPreview(formatDeviceLoginName(result.deviceName) || t('设备端应用'))
       else {
         close.current()
-        Alert.alert('设备登录成功')
+        Alert.alert(t('设备登录成功'))
       }
-    } catch (reason) {
+    }).catch(reason => {
       if (active.current === controller) setError(reason instanceof Error ? reason.message : '设备登录未成功，请重试。')
-    } finally {
+    }).finally(() => {
       clearTimeout(timeout)
       if (active.current === controller) {
         active.current = undefined
         setBusy(false)
       }
-    }
-  }, [scanId, userId])
+    })
+  }, [scanId, userId, t])
 
   useEffect(() => {
-    void submit('inspect')
+    submit('inspect')
     return () => {
       active.current?.abort()
       active.current = undefined
@@ -186,14 +195,18 @@ export function DeviceLogin({ scanId, onClose, onLogin }: { scanId: string; onCl
             {busy ? <ActivityIndicator size="large" color="#00b8b0" /> : <MonitorSmartphone size={46} color="#00b8b0" />}
           </View>
           {!!userId && !!preview && <Text style={styles.device}>{preview}</Text>}
-          {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text>
+          {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{t(error)}</Text>
             : (!userId || !preview) && <Text style={styles.message} accessibilityLiveRegion="polite">
               {t(userId ? '正在核对设备…' : '请先登录 FitBest，再确认设备登录。')}
             </Text>}
         </ScrollView>
         <View style={styles.actions}>
           <Pressable accessibilityRole="button" style={[ui.primary, busy && styles.disabled]} disabled={busy}
-            onPress={userId ? () => void submit(preview ? 'confirm' : 'inspect') : onLogin}>
+            onPress={userId ? () => {
+              setBusy(true)
+              setError('')
+              submit(preview ? 'confirm' : 'inspect')
+            } : onLogin}>
             <Text style={ui.primaryText}>{t(busy ? '正在处理，请稍候…' : userId ? preview ? '确认登录设备' : '重试' : '登录')}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" style={ui.secondary} onPress={onClose}>
@@ -206,6 +219,8 @@ export function DeviceLogin({ scanId, onClose, onLogin }: { scanId: string; onCl
 }
 
 const styles = StyleSheet.create({
+  processing: { flex: 1, backgroundColor: '#15161a', alignItems: 'center', justifyContent: 'center', gap: 16 },
+  progressText: { color: 'white', textAlign: 'center', fontSize: 16 },
   overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'flex-end' },
   sheet: { maxHeight: '90%', backgroundColor: '#fff', borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 10 },
   handle: { backgroundColor: '#dedede', borderRadius: 3, height: 5, width: 50, alignSelf: 'center' },

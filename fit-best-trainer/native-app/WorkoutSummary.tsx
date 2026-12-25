@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
+import Bluetooth from 'lucide-react-native/icons/bluetooth'
 import Ellipsis from 'lucide-react-native/icons/ellipsis'
 import UserRound from 'lucide-react-native/icons/user-round'
 import type { SessionMetric } from '../src/components/sessionMetric'
@@ -32,10 +33,11 @@ export function WorkoutDetail({ onBack, onMore, title, children }: {
   </View>
 }
 
-export function WorkoutSummary({ session, user, showMissing = false }: {
-  session: MachineSession; user: Pick<Account, 'avatar' | 'nickname'> | null; showMissing?: boolean
+export function WorkoutSummary({ session, user, showMissing = false, deviceAtTop = false }: {
+  session: MachineSession; user: Pick<Account, 'avatar' | 'nickname'> | null; showMissing?: boolean; deviceAtTop?: boolean
 }) {
   const { t } = useTranslation()
+  const deviceName = session.bluetoothName?.trim()
   // 完成页与记录详情都将距离放在卡片顶部，其他指标始终包含用时。
   const stats = machineSessionMetrics(session, t)
     .filter(stat => stat.label !== t('距离') && (showMissing || stat.value !== '—'))
@@ -55,12 +57,21 @@ export function WorkoutSummary({ session, user, showMissing = false }: {
     return stat
   })
   return <View style={[ui.card, styles.summary]}>
+    {deviceAtTop && !!deviceName && <View style={styles.deviceRow}>
+      <View style={styles.bluetooth}>
+        <Bluetooth size={17} color="#2778ed" strokeWidth={2.4}/>
+      </View>
+      <Text selectable style={styles.deviceName}>{deviceName}</Text>
+    </View>}
     <View style={styles.detailHead}>
       <View style={styles.grow}>
         <Text numberOfLines={1} adjustsFontSizeToFit style={styles.hero}>
           {Number.isFinite(session.distanceM) ? (session.distanceM / 1000).toFixed(2) : '—'}<Text style={styles.unit}> {t('公里')}</Text>
         </Text>
         <Text style={styles.secondary}>{recordDateTime(session.date)}</Text>
+        {!deviceAtTop && !!deviceName && <Text selectable style={styles.device}>
+          {t('蓝牙名称')}  {deviceName}
+        </Text>}
       </View>
       <View style={styles.owner}>
         {user?.avatar ? <Image source={{ uri: user.avatar }} style={styles.avatar} />
@@ -88,9 +99,14 @@ const styles = StyleSheet.create({
   title: { flex: 1, paddingHorizontal: 10, color: '#101113', fontSize: 18, fontWeight: '600', textAlign: 'center' },
   details: { paddingTop: 23, gap: 13 },
   summary: { paddingBottom: 18 },
+  deviceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 10 },
+  bluetooth: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#eaf3ff',
+    alignItems: 'center', justifyContent: 'center' },
+  deviceName: { flexShrink: 1, fontSize: 18, fontWeight: '600', lineHeight: 24, color: '#17191b' },
   detailHead: { flexDirection: 'row', gap: 8, paddingHorizontal: 10, alignItems: 'center', paddingTop: 6, paddingBottom: 19 },
   grow: { flex: 1, gap: 3 },
   secondary: { color: '#858585', fontSize: 13 },
+  device: { marginTop: 3, color: '#5c626b', fontSize: 13, lineHeight: 19 },
   owner: { alignItems: 'center', gap: 10, minWidth: 68, maxWidth: '34%' },
   ownerName: { fontSize: 21, color: '#111', fontWeight: '800' },
   avatar: { backgroundColor: '#cef6f6', borderRadius: 28, width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },

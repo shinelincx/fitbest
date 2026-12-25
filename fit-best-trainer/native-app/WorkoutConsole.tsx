@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, BackHandler, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { ActivityIndicator, BackHandler, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import ChevronLeft from 'lucide-react-native/icons/chevron-left'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
-import WorkoutControlPanel, { EndWorkoutDialog } from './WorkoutControlPanel'
+import WorkoutControlPanel, { EndWorkoutDialog, ScreenLock, ShortWorkoutDialog } from './WorkoutControlPanel'
 import type { MachineType } from '../src/types'
 import { formatTime } from '../src/utils/format'
-import { canSaveCardioWorkout } from '../src/utils/trainingGoals'
+import { canSaveCardioWorkout, nativeCardioMinimum } from '../src/utils/trainingGoals'
 import { useEquipmentAdjustment } from './useEquipmentAdjustment'
 import EquipmentControls from './EquipmentControls'
 import { useHasEquipmentControls } from './equipmentRanges'
@@ -18,9 +18,14 @@ import WorkoutTrackView from './WorkoutTrackView'
 import WorkoutReadings, { ReadingPicker } from './WorkoutReadings'
 import WorkoutSettings from './WorkoutSettings'
 import WorkoutMusic from './WorkoutMusic'
+import { workoutColors } from './workoutColors'
+import WorkoutNumber from './WorkoutNumber'
+import { readReadingSelection, saveReadingSelection } from './readingSelection'
+import { readCompact, readImperial } from './workoutPreferences'
+import WorkoutTheme from './WorkoutTheme'
+import { shortWorkoutMessage, workoutPanel, type WorkoutPanel } from './workoutPanel'
 
 type Workout = ReturnType<typeof useMachineWorkout>
-type Panel = 'settings' | 'controlSettings' | 'controls' | 'confirm' | number
 type Props = {
   machine: MachineType
   name: string
@@ -46,7 +51,7 @@ function LivePanel({ machine, workout, name }: Pick<Props, 'machine' | 'workout'
       <View style={styles.railHeader}>
         <Text style={styles.railTitle} numberOfLines={1} adjustsFontSizeToFit>{t('正在运动')}</Text>
         {!expanded && <>
-          <Text style={styles.railNumber} numberOfLines={1} adjustsFontSizeToFit>{metrics.calories ?? '—'}</Text>
+          <WorkoutNumber style={styles.railNumber} numberOfLines={1} adjustsFontSizeToFit>{metrics.calories ?? '—'}</WorkoutNumber>
           <Text style={styles.unit}>{t('千卡')}</Text>
         </>}
         {expanded && <Text numberOfLines={1} style={styles.unit}>{name}</Text>}
@@ -62,6 +67,9 @@ function LivePanel({ machine, workout, name }: Pick<Props, 'machine' | 'workout'
   </View>
 }
 
+// Keep the Android system bar entry stable during high-frequency telemetry updates.
+const workoutStatusBar = <StatusBar hidden barStyle="light-content"/>
+
 export default function WorkoutConsole(props: Props) {
   const { t } = useTranslation()
   const { machine, workout, connected, connecting, reconnect, settings, target } = props
@@ -70,138 +78,156 @@ export default function WorkoutConsole(props: Props) {
   const short = Math.min(width, height)
   const paused = state === 'paused' || !connected || retrySave
   const starting = countdown > 0 || waitingForStart
-  const phase = starting ? 'starting' : retrySave ? 'retry' : paused ? 'paused' : 'running'
+  const phase = starting ? 'starting' : workout.ending ?? (retrySave ? 'retry' : !connected ? 'offline' : paused ? 'paused' : 'running')
   const [previousPhase, setPreviousPhase] = useState(phase)
-  const [panel, setPanel] = useState<Panel | undefined>(paused ? 'controls' : undefined)
-  const [locked, setLocked] = useState(false)
+  const [panel, setPanel] = useState<WorkoutPanel>(paused && !workout.ending ? 'controls' : undefined)
   const [music, setMusic] = useState(false)
-  const [imperial, setImperial] = useState(false)
-  const [selection, setSelection] = useState<string[]>([])
+  const [imperial, setImperial] = useState(readImperial)
+  const [compact, setCompact] = useState(readCompact)
+  const [selection, setSelection] = useState(() => readReadingSelection(machine))
   const [awake, setAwake] = useState(trainingAwakeEnabled)
   const hasControls = useHasEquipmentControls(machine) && connected
-  const canAdjust = hasControls && state === 'running' && !workout.preparing && !busy && !locked && !paused
+  const canAdjust = hasControls && state === 'running' && !workout.preparing && !busy && !paused && panel === 'controls'
   const adjustment = useEquipmentAdjustment(machine, !canAdjust, panel === 'controls')
-  useTrainingAwake((active || waitingForStart) && awake)
-  const shown = starting ? undefined : panel
-  const confirming = shown === 'confirm' && state === 'paused' && !retrySave
-  const settingsOpen = shown === 'settings' || shown === 'controlSettings'
-  const controlPanel = shown === 'controls' || confirming
-  const close = () => setPanel(shown === 'controlSettings' || confirming ? 'controls' : undefined)
+  useTrainingAwake((active || starting) && awake)
+  const send = useCallback((action: Parameters<typeof workoutPanel>[1]) =>
+    setPanel(current => workoutPanel(current, action)), [])
+  const openReadings = useCallback(() => send('readings'), [send])
+  const openControls = useCallback(() => send('controls'), [send])
+  const close = () => send('close')
+  const locked = panel === 'locked'
+  const confirming = panel === 'confirm' && state === 'paused' && !retrySave
+  const settingsOpen = panel === 'settings' || panel === 'controlSettings'
+  const controlPanel = panel === 'controls' || confirming || panel === 'controlSettings'
+  const blocked = !!panel || !!workout.ending || starting
+  const hidden = { pointerEvents: blocked ? 'none' as const : 'auto' as const,
+    importantForAccessibility: blocked ? 'no-hide-descendants' as const : 'auto' as const, accessibilityElementsHidden: blocked }
 
-  // A disconnect or save failure also opens the controls, without replacing the workout.
+  // Only a real phase change (including a disconnect) can override a locked screen.
   if (phase !== previousPhase) {
     setPreviousPhase(phase)
     setMusic(false)
-    setLocked(false)
-    setPanel(!starting && (paused || previousPhase === 'paused') ? 'controls' : undefined)
+    setPanel(!starting && !workout.ending && paused ? 'controls' : undefined)
   }
 
   const swipe = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponderCapture: (_, { dx, dy }) => Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx),
     onPanResponderRelease: (_, { dy }) => {
-      if (dy > 36) setPanel('settings')
-      if (dy < -36) setPanel('controls')
+      if (dy > 36) send('settings')
+      if (dy < -36) send('controls')
     },
-  }), [])
+  }), [send])
 
-  useEffect(() => {
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (countdown && !waitingForStart) workout.cancelStart()
-      else if (music) setMusic(false)
-      else if (shown !== undefined) close()
-      else if (!busy) setPanel('controls')
-      return true
-    })
-    return () => listener.remove()
+  const handleBack = useEffectEvent(() => {
+    if (countdown && !waitingForStart) workout.cancelStart()
+    else if (workout.ending === 'short') workout.acknowledgeShort()
+    else if (music) setMusic(false)
+    else if (!busy && !starting && !workout.ending) send('back')
+    return true
   })
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => handleBack())
+    return () => listener.remove()
+  }, [])
 
   function end() {
-    if (!confirming || busy || connecting) return
-    setPanel('controls')
-    void workout.finish(false)
+    if (confirming && !busy && !connecting) void workout.finish(false)
   }
 
-  const readings = { machine, workout, target, imperial }
-  return <View style={[styles.screen, controlPanel && styles.backdrop]} accessibilityViewIsModal>
-    <StatusBar hidden barStyle="light-content"/>
-    {countdown > 0 || waitingForStart ? <View style={styles.centered}>
-      {countdown > 0 ? <Text accessibilityLiveRegion="polite" numberOfLines={1} adjustsFontSizeToFit
-        style={[styles.countdown, { fontSize: Math.min(216, short * .49) }]}>{countdown}</Text>
-        : <ActivityIndicator size="large" color="#ff4241"/>}
+  const readings = { machine, workout, target, imperial, selection }
+  return <View style={styles.screen} accessibilityViewIsModal>
+    {workoutStatusBar}
+    {active && <View style={styles.fill}>
+      <SafeAreaView style={styles.fill} {...hidden}>
+        {compact ? <WorkoutTheme {...readings} settings={settings} onControl={openControls} onPick={openReadings}/> : <>
+          <View style={[styles.top, { height: Math.max(66, Math.min(112, short * .27)) }]}>
+            <WorkoutReadings {...readings} onPick={openReadings}/>
+          </View>
+          <View style={styles.fill}>
+            <View style={styles.fill} {...swipe.panHandlers}>
+              <Pressable style={styles.fill} accessibilityRole="button" disabled={busy}
+                accessibilityLabel={t(hasControls ? '器械调节' : paused ? '已暂停' : '暂停')} onPress={openControls}>
+                <WorkoutTrackView {...readings} settings={settings}/>
+              </Pressable>
+            </View>
+            {!target && !workout.preparing && width > height && <LivePanel {...props}/>}
+          </View>
+        </>}
+      </SafeAreaView>
+      {controlPanel && <View style={styles.veil} pointerEvents={confirming || settingsOpen ? 'none' : 'auto'}
+        importantForAccessibility={confirming || settingsOpen ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={confirming || settingsOpen}>
+        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close}/>
+        <WorkoutControlPanel paused={paused} busy={busy} connected={connected} connecting={connecting}
+          retrySave={retrySave} onClose={close} onLock={() => { adjustment.cancelPending(); send('lock') }}
+          onSettings={() => send('settings')}
+          onPause={() => { adjustment.cancelPending(); void workout.pause() }}
+          onResume={() => connected ? void workout.begin(true) : reconnect()}
+          onEnd={() => { if (state === 'paused' && !busy && !connecting) send('confirm') }}
+          onRetry={() => void workout.finish(false)}>
+          {hasControls && !retrySave ? <EquipmentControls machine={machine} adjustment={adjustment}
+            pausedMetrics={paused ? workout.metrics : undefined} imperial={imperial}/> :
+            <View style={styles.centered}>
+              <Text style={styles.status}>{t(retrySave ? '重新保存本次训练'
+                : !connected ? connecting ? '连接中…' : '重新连接原器械'
+                  : paused ? '已暂停' : '正在运动')}</Text>
+              <WorkoutNumber style={styles.elapsed}>{formatTime(workout.elapsed)}</WorkoutNumber>
+            </View>}
+        </WorkoutControlPanel>
+      </View>}
+      {settingsOpen && <View style={styles.veil}>
+        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close}/>
+        <WorkoutSettings awake={awake} onAwake={setAwake} imperial={imperial} compact={compact} onCompact={setCompact}
+          onUnits={setImperial} onMusic={() => setMusic(true)} onClose={close}/>
+      </View>}
+      {panel === 'readings' && <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+        <ReadingPicker {...readings} onClose={close} onChoose={keys => {
+          setSelection(keys)
+          saveReadingSelection(machine, keys)
+          close()
+        }}/>
+      </View>}
+      {music && <WorkoutMusic visible onClose={() => setMusic(false)}/>}
+    </View>}
+    {starting && <View style={[StyleSheet.absoluteFill, styles.centered, active && styles.resuming]} accessibilityViewIsModal>
+      {countdown > 0 ? <WorkoutNumber accessibilityLiveRegion="polite" numberOfLines={1} adjustsFontSizeToFit
+        style={[styles.countdown, { fontSize: Math.min(265, short * .45) }]}>{countdown}</WorkoutNumber>
+        : <ActivityIndicator size="large" color={workoutColors.accent}/>}
       {!waitingForStart && <Pressable accessibilityRole="button" style={styles.cancel} onPress={workout.cancelStart}>
         <Text style={styles.actionLabel}>{t('取消开始')}</Text>
       </Pressable>}
-    </View> : state === 'idle' ? <View style={styles.centered}>
-      <ActivityIndicator color="#ff4241"/>
-    </View> : typeof shown === 'number' ? <ReadingPicker {...readings} onClose={close} onChoose={key => {
-      setSelection(previous => {
-        const copy = [...previous]
-        copy[shown] = key
-        return copy
-      })
-      close()
-    }}/> : <>
-      <SafeAreaView style={styles.fill} importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={!!shown}>
-        <View style={[styles.top, { height: Math.max(66, Math.min(112, short * .27)) }]}>
-          <WorkoutReadings {...readings} selection={selection} onPick={setPanel}/>
-        </View>
-        <View style={[styles.fill, controlPanel && styles.covered]}>
-          <View style={styles.fill} {...swipe.panHandlers}>
-            <Pressable style={styles.fill} accessibilityRole="button" disabled={busy}
-              accessibilityLabel={t(hasControls ? '器械调节' : paused ? '已暂停' : '暂停')} onPress={() => setPanel('controls')}>
-              <WorkoutTrackView {...readings} settings={settings}/>
-            </Pressable>
-          </View>
-          {!target && !workout.preparing && width > height && <LivePanel {...props}/>}
-        </View>
-      </SafeAreaView>
-      {shown && <View style={styles.veil} pointerEvents={confirming ? 'none' : 'auto'}
-        importantForAccessibility={confirming ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={confirming}>
-        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close}/>
-        {settingsOpen ? <WorkoutSettings awake={awake} onAwake={setAwake} imperial={imperial}
-          onUnits={setImperial} onMusic={() => setMusic(true)} onClose={close}/>
-          : <WorkoutControlPanel paused={paused} busy={busy} connected={connected} connecting={connecting}
-              locked={locked} retrySave={retrySave} onClose={close}
-              onLock={() => { adjustment.cancelPending(); setLocked(!locked) }}
-              onSettings={() => setPanel('controlSettings')}
-              onPause={() => { adjustment.cancelPending(); void workout.pause() }}
-              onResume={() => connected ? void workout.begin(true) : reconnect()}
-              onEnd={() => { if (state === 'paused' && !busy && !connecting) setPanel('confirm') }}
-              onRetry={() => void workout.finish(false)}>
-              {hasControls && !retrySave ? <EquipmentControls machine={machine} adjustment={adjustment}
-                pausedMetrics={paused ? workout.metrics : undefined} imperial={imperial}/> :
-                <View style={styles.centered}>
-                  <Text style={styles.status}>{t(retrySave ? '重新保存本次训练'
-                    : !connected ? connecting ? '连接中…' : '重新连接原器械'
-                      : paused ? '已暂停' : '正在运动')}</Text>
-                  <Text style={styles.elapsed}>{formatTime(workout.elapsed)}</Text>
-                </View>}
-            </WorkoutControlPanel>}
-      </View>}
-      {music && <WorkoutMusic visible onClose={() => setMusic(false)}/>}
-    </>}
-    {busy && !countdown && !waitingForStart && state !== 'idle' && <ActivityIndicator style={styles.spinner} color="#fff" pointerEvents="none"/>}
-    {!!error && !countdown && !confirming && <View style={styles.notice}>
+    </View>}
+    {busy && !starting && !workout.ending && <ActivityIndicator style={styles.spinner} color="#fff" pointerEvents="none"/>}
+    {!!error && !starting && !confirming && !locked && <View style={styles.notice}>
       <Text style={styles.error} accessibilityLiveRegion="polite">{t(error)}</Text>
       {workout.confirmPanelPause && <Pressable accessibilityRole="button" disabled={busy}
         style={styles.confirmPause} onPress={workout.confirmPanelPause}>
         <Text style={styles.actionLabel}>{t('已在器械面板暂停')}</Text>
       </Pressable>}
     </View>}
+    {locked && <ScreenLock onUnlock={() => send('unlock')}/>}
     {confirming && <EndWorkoutDialog onCancel={close} onEnd={end} disabled={busy || connecting}
-      canSave={canSaveCardioWorkout(machine, workout.elapsed, workout.metrics.distance ?? 0, workout.metrics)}/>}
+      canSave={canSaveCardioWorkout(machine, workout.elapsed, workout.metrics.distance ?? 0, workout.metrics, nativeCardioMinimum)}/>}
+    {workout.ending === 'stopping' && <View style={[StyleSheet.absoluteFill, styles.centered]} accessibilityViewIsModal>
+      <View style={styles.stopping}>
+        <ActivityIndicator color="#fff" size="large"/>
+        <Text style={styles.actionLabel}>{t('停止中')}</Text>
+      </View>
+    </View>}
+    {workout.ending === 'short' && <ShortWorkoutDialog onClose={workout.acknowledgeShort}
+      message={shortWorkoutMessage(machine, workout.metrics.distance ?? 0)}/>}
   </View>
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#1a1a1a' },
-  backdrop: { backgroundColor: '#485461' },
-  covered: { opacity: 0 },
+  screen: { flex: 1, backgroundColor: workoutColors.screen },
+  resuming: { backgroundColor: 'rgba(0,0,0,.5)' },
+  stopping: { alignItems: 'center', gap: 10, padding: 22, borderRadius: 10, backgroundColor: 'rgba(66,66,66,.95)' },
   fill: { flex: 1 },
   top: { flexDirection: 'row', alignItems: 'stretch', paddingTop: 6, paddingHorizontal: 8 },
   centered: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 14 },
-  countdown: { color: '#ff403c', fontFamily: Platform.OS === 'android' ? 'sans-serif-condensed' : undefined,
-    fontWeight: '900', transform: [{ scaleX: .78 }], includeFontPadding: false, fontVariant: ['tabular-nums'] },
+  countdown: { color: '#fff',
+    fontWeight: '900', includeFontPadding: false, fontVariant: ['tabular-nums'] },
   cancel: { position: 'absolute', bottom: 5, minHeight: 44, justifyContent: 'center', paddingHorizontal: 24 },
   spinner: { position: 'absolute', top: 12, left: 12 },
   status: { fontSize: 18, color: '#d9dadd', fontWeight: '500', textAlign: 'center' },
@@ -213,14 +239,14 @@ const styles = StyleSheet.create({
   rail: { position: 'absolute', top: '5%', right: 0, width: '12%', maxWidth: 105, minWidth: 76, maxHeight: '72%', alignItems: 'stretch' },
   wideRail: { width: '25%', minWidth: 142, maxWidth: 230 },
   railToggle: { flexDirection: 'row', alignItems: 'center' },
-  handle: { width: 16, height: 26, backgroundColor: '#30353c', borderTopLeftRadius: 5, borderBottomLeftRadius: 5,
+  handle: { width: 16, height: 26, backgroundColor: workoutColors.card, borderTopLeftRadius: 5, borderBottomLeftRadius: 5,
     alignItems: 'center', justifyContent: 'center' },
-  railHeader: { backgroundColor: '#30353c', flex: 1, borderTopLeftRadius: 10, borderBottomLeftRadius: 10,
+  railHeader: { backgroundColor: workoutColors.card, flex: 1, borderTopLeftRadius: 10, borderBottomLeftRadius: 10,
     paddingVertical: 8, paddingHorizontal: 5, alignItems: 'center', gap: 2, minHeight: 44 },
   railTitle: { color: '#fff', fontSize: 12, maxWidth: '100%' },
-  railNumber: { fontSize: 29, color: '#fff', fontWeight: '700', fontFamily: Platform.OS === 'android' ? 'sans-serif-condensed' : undefined },
+  railNumber: { fontSize: 29, color: '#fff', fontWeight: '700' },
   unit: { fontSize: 11, color: '#c1c6cc', maxWidth: '100%' },
-  details: { borderBottomLeftRadius: 10, backgroundColor: '#30353c', marginLeft: 16, paddingHorizontal: 10 },
+  details: { borderBottomLeftRadius: 10, backgroundColor: workoutColors.card, marginLeft: 16, paddingHorizontal: 10 },
   detail: { minHeight: 31, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   detailLabel: { fontSize: 12, color: '#c1c6cc', flexShrink: 1 },
   detailValue: { fontSize: 14, fontWeight: '600', color: '#fff', maxWidth: '65%' },

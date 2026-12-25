@@ -5,7 +5,7 @@ import { machineSteps } from '../src/utils/cardioWorkout'
 
 export function lapMeters(machine: MachineType) {
   if (machine === 'spin' || machine === 'bike' || machine === 'upright') return 1000
-  if (machine === 'rower' || machine === 'ski') return 500
+  if (machine === 'rower' || machine === 'ski' || machine === 'elliptical' || machine === 'stair') return 500
   return 400
 }
 
@@ -17,6 +17,16 @@ export function lapProgress(distance?: number, machine: MachineType = 'treadmill
 }
 
 export const trackPath = 'M89 7H294A57 57 0 0 1 294 121H64A57 57 0 0 1 64 7Z'
+
+// Ignore transient empty measurements during rotation. Sub-pixel layout noise
+// must not change the size of the native SVG bitmap on every layout pass.
+export function trackSize(previous: { width: number; height: number }, width: number, height: number) {
+  width = Math.round(width)
+  height = Math.round(height)
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return previous
+  if (previous.width === width && previous.height === height) return previous
+  return { width, height }
+}
 
 // The chequered line is 90 units before the middle of the top straight.
 export function trackPoint(fraction: number) {
@@ -32,6 +42,23 @@ export function trackPoint(fraction: number) {
   const x = offset < half ? offset : offset < half + arc ? half + Math.sin(angle) * radius : length / 2 - offset
   const y = offset < half ? -radius : offset < half + arc ? -Math.cos(angle) * radius : radius
   return { x: 179 + x * side, y: 64 + y * side, length, position }
+}
+
+// Animate the cumulative lap count. Wrapping only the display coordinate keeps
+// a crossing such as 0.99 -> 1.01 moving forward through the start line.
+export function animateLap(from: number, to: number, running: boolean) {
+  return running && to > from && to - from < .1
+}
+
+// Sample the oval once. Linear interpolation between adjacent samples stays
+// within 0.1 viewBox units of the circular end caps.
+export const lapRange = Array.from({ length: 129 }, (_, i) => i / 128)
+const points = lapRange.map(trackPoint)
+export function lapCoordinates(scale: number) {
+  return {
+    x: points.map(point => point.x * scale),
+    y: points.map(point => point.y * scale),
+  }
 }
 
 export function dialPoint(fraction: number, radius = 88) {

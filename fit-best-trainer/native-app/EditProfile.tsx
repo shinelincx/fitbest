@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import DateTimePicker from '@react-native-community/datetimepicker'
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
-import { launchImageLibraryAsync } from 'expo-image-picker'
+import { pickProfileAvatar } from './profileAvatar'
+import { birthdayValue, localBirthday } from './profileFields'
 import { BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { BottomSheet } from './BottomSheet'
 import Svg, { Circle, G } from 'react-native-svg'
@@ -134,18 +134,9 @@ function ProfileForm({ initialUser, goals, setup = false, onClose }: EditProfile
     setError('')
     setBusy(true)
     try {
-      const result = await launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1] })
-      if (result.canceled) return
-      const image = result.assets[0]
-      if ((image.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('图片不能超过 5MB')
-      const context = ImageManipulator.manipulate(image.uri)
-      const side = Math.min(image.width, image.height)
-      context.crop({ originX: Math.floor((image.width - side) / 2), originY: Math.floor((image.height - side) / 2), width: side, height: side })
-      context.resize({ width: 128, height: 128 })
-      const rendered = await context.renderAsync()
-      const file = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.82, base64: true })
-      if (!file.base64) throw new Error('图片处理失败')
-      setAvatar('data:image/jpeg;base64,' + file.base64)
+      const photo = await pickProfileAvatar('library')
+      if (!photo) return
+      setAvatar(photo)
       setSaved(false)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '图片处理失败')
@@ -310,14 +301,6 @@ function ProfileForm({ initialUser, goals, setup = false, onClose }: EditProfile
           </ScrollView>}
       </BottomSheet>)}
   </View>
-}
-
-function birthdayValue(value: string) {
-  return value ? new Date(value + 'T12:00:00') : new Date(2000, 0, 1)
-}
-
-function localBirthday(date: Date) {
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
 }
 
 function form(user: Account): Record<string, string> {

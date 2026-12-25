@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { emptySamples, finishCardioWorkout, machineSteps, sampleCardio } from '../src/utils/cardioWorkout'
 import { calorieProgress } from '../native-app/goalTarget'
+import { nativeCardioMinimum } from '../src/utils/trainingGoals'
 
 function workout() {
   return {
@@ -12,6 +13,13 @@ function workout() {
 }
 
 describe('shared FitBest workout records', () => {
+  it.each(['rower', 'ski', 'stair'] as const)('原生 %s 仅在没有距离时采用计次，仍要求满 20 秒', async machine => {
+    const data = { ...workout(), machine, minimum: nativeCardioMinimum, metrics: { strokeCount: 10 } }
+    expect((await finishCardioWorkout({ ...data, elapsed: 19 })).record).toBeUndefined()
+    expect((await finishCardioWorkout({ ...data, elapsed: 20 })).record).toMatchObject({ durationSec: 20 })
+    expect((await finishCardioWorkout({ ...data, metrics: { strokeCount: 10, distance: 9 } })).record).toBeUndefined()
+  })
+
   it('仅保留跑步机和楼梯机的实际步数，不把划次、踏频或步幅当成步数', async () => {
     const { record } = await finishCardioWorkout({
       ...workout(), machine: 'stair', metrics: { strideCount: 360 },

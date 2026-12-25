@@ -15,15 +15,19 @@ import { RecordSheet, SheetOption } from './RecordChart'
 import { workoutTarget } from './recordDetails'
 import { sportName } from './showMachines'
 import { useSportMachines } from './useSportMachines'
+import { workoutColors } from './workoutColors'
+import type { TrainingSettings } from './useMachineWorkout'
 
-export default function MachineResult({ session, onBack, onRecords, onRestart }: {
-  session: MachineSession; onBack: () => void; onRecords: (id: string) => void; onRestart: () => void
+export default function MachineResult({ session, settings, onBack, onRecords }: {
+  settings?: TrainingSettings
+  session: MachineSession; onBack: () => void; onRecords: (id: string) => void
 }) {
   const { t } = useTranslation()
   const [history, setHistory] = useState<MachineSession[]>([])
   const [more, setMore] = useState(false)
   useEffect(() => {
-    if (!session.completed || session.mode === 'free') return
+    // Elapsed times are comparable only for the same distance goal.
+    if (!session.completed || session.mode !== 'distance') return
     let current = true
     void fetchSessions().then(records => {
       if (current) setHistory(comparableWorkouts(records.filter(record => !record.a1Acceptance), session))
@@ -32,21 +36,25 @@ export default function MachineResult({ session, onBack, onRecords, onRestart }:
   }, [session])
   const catalog = useSportMachines()
   const machine = t(sportName(catalog, session.machine))
-  const mode = t(MODE_LABELS[session.mode])
+  // Calorie goals are stored as free sessions. Keep the local goal and program name for this report.
+  const mode = settings?.program?.name
+    ?? t(settings?.calories ? '热量' : session.mode === 'free' ? '快速开始' : MODE_LABELS[session.mode])
+  const target = settings?.calories ? t('目标') + ' ' + settings.calories + ' ' + t('千卡')
+    : session.mode === 'free' ? '' : workoutTarget(session, t)
   const delta = history.length ? history[0].durationSec - session.durationSec : 0
   const best = history.reduce((min, entry) => Math.min(min, entry.durationSec), Infinity)
 
-  return <WorkoutDetail title={t('训练完成')} onBack={onBack} onMore={() => setMore(true)}>
+  return <WorkoutDetail title={t('运动报告')} onBack={onBack} onMore={() => setMore(true)}>
     {more && <RecordSheet title={t('更多')} onClose={() => setMore(false)}>
       {close => <SheetOption label={t('查看记录')} onPress={() => close(() => onRecords(session.id))}/>}
     </RecordSheet>}
-    <WorkoutSummary session={session} user={getSessionUser()} showMissing />
+    <WorkoutSummary session={session} user={getSessionUser()} deviceAtTop />
     <View style={[ui.card, ui.row]}>
       <View style={styles.badge}><MachineIcon machine={session.machine} color="#fff" /></View>
       <View style={styles.info}>
         <Text style={styles.heading}>{machine} · {mode}</Text>
-        {session.mode !== 'free' && <Text style={ui.muted}>
-          {workoutTarget(session, t)}{t(session.completed ? ' · 目标达成' : ' · 提前结束')}
+        {!!target && <Text style={ui.muted}>
+          {target}{t(session.completed ? ' · 目标达成' : ' · 提前结束')}
         </Text>}
       </View>
     </View>
@@ -61,15 +69,9 @@ export default function MachineResult({ session, onBack, onRecords, onRestart }:
           : t(' · 距个人最佳差 {{time}}', { time: formatTime(session.durationSec - best) })}</Text>
       </View>
     </View>}
-    <Text style={[ui.muted, styles.saved]}>{t(session.syncState ? '训练已保存到本机，联网后自动同步' : '训练已保存')}</Text>
-    <View style={ui.row}>
-      <Pressable accessibilityRole="button" style={[ui.secondary, styles.info]} onPress={onRestart}>
-        <Text style={ui.secondaryText}>{t('再来一次')}</Text>
-      </Pressable>
-      <Pressable accessibilityRole="button" style={[ui.secondary, styles.info]} onPress={() => onRecords(session.id)}>
-        <Text style={ui.secondaryText}>{t('查看记录')}</Text>
-      </Pressable>
-    </View>
+    <Pressable accessibilityRole="button" style={[ui.primary, styles.done]} onPress={onBack}>
+      <Text style={ui.primaryText}>{t('完成')}</Text>
+    </Pressable>
   </WorkoutDetail>
 }
 
@@ -78,5 +80,5 @@ const styles = StyleSheet.create({
   medal: { backgroundColor: '#46a6ff' },
   heading: { color: '#151719', fontWeight: '500', fontSize: 14 },
   info: { flex: 1, gap: 4 },
-  saved: { textAlign: 'center' },
+  done: { borderRadius: 26, backgroundColor: workoutColors.accent, marginHorizontal: 12, marginTop: 10 },
 })

@@ -5,6 +5,7 @@ import {
   initialRecordKey, isRaceRecord, matchesFilter, recordDateTime, recordDuration, recordKey, speedComparison, workoutTarget, type RecordItem,
 } from '../native-app/recordDetails'
 import { parseShareLink } from '../native-app/shareLink'
+import { recordBluetoothName } from '../src/utils/recordBluetoothName'
 import { summarizeTraining } from '../src/utils/trainingOverview'
 import { summarizeStrength } from '../src/utils/strength'
 import {
@@ -147,4 +148,12 @@ it('缺失、损坏和嵌套字段异常的成绩卡不能触发渲染', () => {
   }
   expect(decodeShare(null)).toBeNull()
   expect(decodeShare(encodeShare(cardio) + '!')).toBeNull()
+})
+
+it('蓝牙名称不回退到地址、设备编号或空白值', () => {
+  expect(recordBluetoothName('  FitBest\n Bike   02 ')).toBe('FitBest Bike 02')
+  expect(recordBluetoothName('ble-device-1', 'ble-device-1')).toBeUndefined()
+  for (const value of [null, undefined, '', '  ', 123, '01:A2:03:04:05:AA', '56210adb-ace0-43e0-8cf0-6c83bfb7377b']) {
+    expect(recordBluetoothName(value)).toBeUndefined()
+  }
 })

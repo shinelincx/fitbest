@@ -4,7 +4,8 @@ import CircleHelp from 'lucide-react-native/icons/circle-question-mark'
 import Eye from 'lucide-react-native/icons/eye'
 import EyeOff from 'lucide-react-native/icons/eye-off'
 import { DetailHeader, detailStyles as d } from './DetailUI'
-import { ServiceButton, ServiceSheet } from './ServiceUI'
+import { ServiceSheet } from './ServiceUI'
+import { applicationId, nativeApplicationVersion } from 'expo-application'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -14,7 +15,7 @@ import { loginWithWechatCode, normalizeEmail, sendEmailCode, sendSmsCode, sendWe
 import { legalSections } from '../src/utils/legalSections'
 import { checkAccount, contactError, signInTrainer } from './accountAccess'
 import { authorizeWechat } from './wechatAuth'
-import { loginFlow, type LoginStep } from './loginFlow'
+import { isWechatTestBuild, loginFlow, type LoginStep } from './loginFlow'
 import LoginFeedback from './LoginFeedback'
 import LoginWelcome, { WechatMark, type AccountEntry } from './LoginWelcome'
 import VerificationEntry from './VerificationEntry'
@@ -23,6 +24,7 @@ import { useCodeCooldown } from './useCodeCooldown'
 type ErrorField = 'account' | 'password' | 'code' | 'agreement'
 type WechatBinding = { ticket: string; expiresAt: number; origin: 'phone' | 'email' }
 const device = `trainer-${Platform.OS}`
+const wechatTest = Platform.OS === 'android' && isWechatTestBuild(applicationId, nativeApplicationVersion)
 const expired = '绑定已过期，请重新授权微信登录'
 
 export default function Account({ onSignedIn, onRecover }: {
@@ -35,11 +37,10 @@ export default function Account({ onSignedIn, onRecover }: {
   const [code, setCode] = useState('')
   const [entry, setEntry] = useState<AccountEntry>()
   const registering = entry === 'register'
-  const [methods, setMethods] = useState(false)
   const [step, setStep] = useState<LoginStep>('phone')
   const [bindingInfo, setBindingInfo] = useState<WechatBinding>()
   const [authorization, setAuthorization] = useState<AbortController>()
-  const { recovery, binding, enteringCode, password: usesPassword, contact, mode, codeStep, back, showOtherMethods } = loginFlow(step)
+  const { recovery, binding, enteringCode, password: usesPassword, contact, mode, codeStep, back, showOtherMethods } = loginFlow(step, wechatTest)
   const phone = contact === 'sms'
   const emailRegistration = registering && !phone
   const [reveal, setReveal] = useState(false)
@@ -284,10 +285,6 @@ export default function Account({ onSignedIn, onRecover }: {
               placeholder={accountLabel} placeholderTextColor="#999a9e" keyboardType={phone ? 'phone-pad' : 'email-address'}
               maxLength={phone ? 11 : 254} autoComplete={phone ? 'tel' : 'email'} value={account} editable={!pending}
               onChangeText={value => { setAccount(phone ? value.replace(/\D/g, '') : value); setCode(''); setError(undefined) }}/>
-            {step === 'phone' && !registering && !!account && <Pressable accessibilityRole="button"
-              style={styles.send} disabled={pending} onPress={() => go('phonePassword')}>
-              <Text style={styles.link}>{t('密码登录')}</Text>
-            </Pressable>}
           </View>
           {fieldError('account')}
           {usesPassword && <>
@@ -320,11 +317,8 @@ export default function Account({ onSignedIn, onRecover }: {
         </View>
         <View style={[styles.footer, { paddingBottom: Math.max(16, 59 - insets.bottom) }]}>
           {agreement}
-          {showOtherMethods && <>
-            <Pressable style={styles.alternatives} accessibilityRole="button" disabled={pending}
-              onPress={() => { Keyboard.dismiss(); setMethods(true) }}>
-              <Text style={styles.other}>{t('其他登录方式')}</Text>
-            </Pressable>
+          {showOtherMethods && !registering && <>
+            <Text style={styles.other}>{t('其他登录方式')}</Text>
             <View style={styles.methods}>
               <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '微信授权登录')} style={styles.method}
                 disabled={pending && !authorization} onPress={() => authorization ? authorization.abort() : void startWechat()}>
@@ -335,13 +329,6 @@ export default function Account({ onSignedIn, onRecover }: {
         </View>
       </>}
     </ScrollView>
-    {showOtherMethods && methods && <ServiceSheet title={t('其他登录方式')} onClose={() => setMethods(false)}>
-      <ServiceButton label={t('使用手机密码登录')} onPress={() => {
-        setMethods(false)
-        setEntry('login')
-        go('phonePassword')
-      }}/>
-    </ServiceSheet>}
     {feedback && <LoginFeedback onClose={() => setFeedback(false)}/>}
     {region && <ServiceSheet title={t('选择区号')} onClose={() => setRegion(false)}>
       <Pressable accessibilityRole="radio" accessibilityState={{ checked: true }}
@@ -393,7 +380,6 @@ const styles = StyleSheet.create({
   prefix: { minHeight: 46, minWidth: 40, justifyContent: 'center' },
   number: { color: '#18181a', fontSize: 17, fontWeight: '500' },
   eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
-  send: { maxWidth: '52%', minHeight: 44, justifyContent: 'center', paddingLeft: 6 },
   primary: { marginTop: 30, minHeight: 56, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center',
     backgroundColor: '#f62839', borderRadius: 11 },
   registerButton: { marginTop: 24 },
@@ -413,9 +399,8 @@ const styles = StyleSheet.create({
   caption: { fontSize: 14, color: '#68696e', lineHeight: 20 },
   legal: { justifyContent: 'center', minHeight: 36 },
   link: { fontSize: 14, color: '#ed2335', lineHeight: 20, fontWeight: '500' },
-  alternatives: { minHeight: 44, alignSelf: 'center', justifyContent: 'center' },
-  other: { fontSize: 15, lineHeight: 21, color: '#8f9094', textAlign: 'center' },
-  methods: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingRight: 28, marginTop: 23 },
+  other: { marginTop: 18, fontSize: 15, lineHeight: 21, color: '#8f9094', textAlign: 'center' },
+  methods: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 16 },
   method: { width: 45, height: 45, borderRadius: 23, backgroundColor: '#f5f5f6', justifyContent: 'center', alignItems: 'center' },
   paragraph: { color: '#484a50', fontSize: 14, lineHeight: 23 },
   grow: { flex: 1 },

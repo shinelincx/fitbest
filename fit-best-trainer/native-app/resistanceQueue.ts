@@ -37,10 +37,12 @@ export function createResistanceQueue(update: (value?: number) => void) {
     const canSend = () => latest === target && Date.now() < target.expires && target.hold?.active() !== false
     if (!canSend()) return cancel()
     writing = target
+    const resume = target.hold?.waitForDevice()
     try {
       await target.write(target.value, canSend)
       // One private status poll is normally 500 ms. Ignore buffered old frames.
       target.checkAfter = Date.now() + 450
+      if ((!latest || latest === target) && Date.now() < target.expires) resume?.()
     } catch {
       target.hold?.stop()
       if (latest === target) cancel()

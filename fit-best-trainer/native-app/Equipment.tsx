@@ -1,9 +1,9 @@
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { useDevices, type DeviceType } from '../src/context/DeviceContext'
 import { MACHINES, MODE_LABELS } from '../src/mock/data'
-import type { MachineInfo, MachineType, TrainMode } from '../src/types'
+import type { MachineInfo, MachineSession, MachineType, TrainMode } from '../src/types'
 import Bluetooth from 'lucide-react-native/icons/bluetooth'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import HeartPulse from 'lucide-react-native/icons/heart-pulse'
@@ -29,6 +29,7 @@ import { cadenceDisplay } from '../src/utils/cadence'
 type Props = {
   sessionExpired?: boolean
   onClose: () => void
+  onFinished?: (result?: MachineSession) => void
   connectedType?: DeviceType
 } & (
   | { quickStart: true; preset: { machine: MachineType; settings?: TrainingSettings }; autoSearch?: never; onNfc?: never }
@@ -85,11 +86,12 @@ function TrainingModes({ machine, settings, change, pending }: {
   </View>
 }
 
-export default function Equipment({ autoSearch, quickStart, onClose, onNfc, connectedType, preset, sessionExpired = false }: Props) {
+export default function Equipment({ autoSearch, quickStart, onClose, onFinished, onNfc, connectedType, preset, sessionExpired = false }: Props) {
   const { t } = useTranslation()
   const { devices, connectDevice, connectForQuickStart, disconnectDevice, scanAllDevices, allError, allScanning } = useDevices()
   const catalog = useSportMachines()
-  const overview = useTrainingOverview(currentUserId(), isCloudAccount() && !isCloudAuthed(), !quickStart && !sessionExpired)
+  const overview = useTrainingOverview(quickStart ? null : currentUserId(),
+    !quickStart && isCloudAccount() && !isCloudAuthed(), !quickStart && !sessionExpired)
   const [selected, setSelected] = useState(connectedType ?? preset?.machine)
   const [settings, setSettings] = useState(() => preset?.settings ?? defaults(selected))
   const alive = useRef(true)
@@ -156,7 +158,7 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, conn
 
   function back() {
     if (workout.countdown) { workout.cancelStart(); return }
-    if (pending || hasWorkout || allScanning) return
+    if (pending || hasWorkout || allScanning || workout.ending) return
     workout.clearResult()
     if (selected && !preset) setSelected(undefined)
     else onClose()
@@ -174,23 +176,27 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, conn
   // Keep the original workout mounted until STOP and the owner-scoped local write have completed.
   const leaveWorkout = useEffectEvent(() => {
     if (sessionExpired && workout.error) Alert.alert(t(workout.error))
-    onClose()
+    if (!sessionExpired && onFinished) onFinished(workout.result)
+    else onClose()
   })
-  const saved = !!workout.result && !hasWorkout && !pending
-  useEffect(() => {
-    if (sessionExpired ? !hasWorkout && !pending : saved && !returningToPortrait) leaveWorkout()
-  }, [sessionExpired, hasWorkout, pending, saved, returningToPortrait])
+  const ended = workout.ending === 'done' && !hasWorkout && !pending
+  useLayoutEffect(() => {
+    if (sessionExpired ? !hasWorkout && !pending : ended && !returningToPortrait) leaveWorkout()
+  }, [sessionExpired, hasWorkout, pending, ended, returningToPortrait])
 
   if (sessionExpired) return <SafeAreaView style={ui.screen} accessibilityViewIsModal>
     {hasWorkout && <ScrollView contentContainerStyle={styles.expired}>
       <Text accessibilityRole="header" style={ui.section}>{t('登录已过期')}</Text>
-      <Text style={ui.muted}>{t('登录已过期，重新登录后继续同步训练记录')}</Text>
+      <Text style={ui.muted}>{t(workout.ending === 'short'
+        ? '未达到最低记录条件，本次训练未保存' : '登录已过期，重新登录后继续同步训练记录')}</Text>
       {!!workout.error && <Text accessibilityLiveRegion="polite" style={ui.error}>{t(workout.error)}</Text>}
       {workout.confirmPanelPause && <Pressable accessibilityRole="button" style={styles.connect} onPress={workout.confirmPanelPause}>
         <Text style={styles.link}>{t('已在器械面板暂停')}</Text>
       </Pressable>}
       <View style={ui.row}>
-        {workout.state === 'running'
+        {workout.ending === 'short'
+          ? <MainAction disabled={pending} label={t('好的')} onPress={workout.acknowledgeShort}/>
+          : workout.state === 'running'
           ? <MainAction disabled={pending} label={t('暂停')} onPress={() => void workout.pause()} />
           : <MainAction disabled={pending} label={t(workout.retrySave ? '重新保存本次训练' : '结束训练')}
             onPress={() => void workout.finish(false)} />}
@@ -199,7 +205,7 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, conn
     </ScrollView>}
   </SafeAreaView>
 
-  if (saved || (returningToPortrait && !hasWorkout && !pending)) return <View style={styles.returning} />
+  if (ended || (returningToPortrait && !hasWorkout && !pending)) return <View style={styles.returning} />
 
   const title = selected === 'heartRate' ? t('心率带')
     : selected ? t(catalog.find(item => item.type === selected)?.name ?? machine?.name ?? device?.name ?? '智能器械') : t('智能器械')
@@ -269,7 +275,8 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, conn
   </View>
 
   const stateText = connected ? t('已连接') : t(connecting ? '连接中…' : device?.status === 'failed' ? '连接失败，请重试' : '未连接')
-  const modeLabel = t(settings.calories ? '热量' : settings.mode === 'free' ? '快速开始' : MODE_LABELS[settings.mode])
+  const modeLabel = settings.program?.name
+    ?? t(settings.calories ? '热量' : settings.mode === 'free' ? '快速开始' : MODE_LABELS[settings.mode])
   const canDisconnect = connected && !hasWorkout && !pending && !allScanning
   const showGoal = settings.mode !== 'free' || !!settings.calories
   if (machine && showConsole) {
@@ -303,9 +310,10 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, conn
           </Pressable>}
         </View>
         {showGoal && <View style={styles.goal}>
-          <Text style={ui.muted}>{modeLabel}</Text>
+          <Text style={[ui.muted, styles.grow]} numberOfLines={2}>{modeLabel}</Text>
           <Text style={styles.targetValue}>{target}</Text>
         </View>}
+        {settings.program && <Text style={ui.muted}>{t('分段目标需手动调节。')}</Text>}
         {!!settings.calories && <Text style={ui.muted}>{t('热量以器械上报为准')}</Text>}
         {!!workout.error && <Text accessibilityLiveRegion="polite" style={styles.link}>{t(workout.error)}</Text>}
         <Pressable disabled={locked || !machine} accessibilityRole="button" accessibilityState={{ disabled: locked || !machine }}
@@ -374,7 +382,7 @@ export default function Equipment({ autoSearch, quickStart, onClose, onNfc, conn
 }
 
 const styles = StyleSheet.create({
-  returning: { flex: 1, backgroundColor: '#f7f8fa' },
+  returning: { flex: 1, backgroundColor: '#1a1a1a' },
   expired: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 16 },
   quickSheet: { paddingTop: 10, paddingHorizontal: 20, paddingBottom: 20, gap: 20 },
   handle: { width: 42, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: '#dfdfdf' },

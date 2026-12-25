@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { expo } from '../native-app/app.json'
 import { authorizeWechat } from '../native-app/wechatAuth'
-import { loginFlow } from '../native-app/loginFlow'
+import { isWechatTestBuild, loginFlow } from '../native-app/loginFlow'
 
 const { nativeModule, uuid } = vi.hoisted(() => ({ nativeModule: vi.fn(), uuid: vi.fn() }))
 vi.mock('expo', () => ({ requireOptionalNativeModule: nativeModule }))
@@ -103,6 +103,19 @@ it('微信未启用时手机和邮箱表单都隐藏其他登录方式，保留�
   expect(loginFlow('email')).toMatchObject({ showOtherMethods: false, password: true })
   expect(loginFlow('phonePassword')).toMatchObject({ password: true, back: 'phone' })
   expect(loginFlow('recoverEmail').codeStep).toBe('recoverEmailCode')
+})
+
+it('仅指定 Android 联调包在登录表单显示微信，普通包和验证码等步骤保持隐藏', () => {
+  const version = expo.version + '-wechat'
+  expect(isWechatTestBuild('com.ifitbest.app', version)).toBe(false)
+  expect(isWechatTestBuild('com.fitbest.www', expo.version)).toBe(false)
+  expect(isWechatTestBuild(null, null)).toBe(false)
+  const testBuild = isWechatTestBuild('com.fitbest.www', version)
+  expect(testBuild).toBe(true)
+  for (const step of ['phone', 'email'] as const) expect(loginFlow(step, testBuild).showOtherMethods).toBe(true)
+  for (const step of ['smsCode', 'recoverEmail', 'wechatPhone', 'wechatCode'] as const) {
+    expect(loginFlow(step, testBuild).showOtherMethods).toBe(false)
+  }
 })
 
 it('微信补绑不会进入普通手机验证码登录或密码找回', () => {

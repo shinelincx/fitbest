@@ -23,7 +23,7 @@ import { SportPreview } from './SportPreview'
 type Props = { onClose: () => void; initialId?: string }
 type Overview = ReturnType<typeof useSportOverview>
 
-function Entry({ record, onSelect }: { record: MachineSession; onSelect: () => void }) {
+function Entry({ record, machineName, onSelect }: { record: MachineSession; machineName: string; onSelect: () => void }) {
   const { t } = useTranslation()
   const calories = activityValue(record, 'calories')
   const metrics = [
@@ -34,7 +34,14 @@ function Entry({ record, onSelect }: { record: MachineSession; onSelect: () => v
   return <Pressable accessibilityRole="button" style={styles.entry} onPress={onSelect}>
     <View style={styles.entryHead}>
       <View style={styles.glyph}><MachineIcon machine={record.machine} color="#fff" /></View>
-      <Text style={[styles.entryName, styles.grow]}>{t(record.mode === 'free' ? '快速开始' : MODE_LABELS[record.mode])}</Text>
+      <View style={styles.grow}>
+        <Text style={styles.entryName} numberOfLines={2}>
+          {machineName} · {t(record.mode === 'free' ? '快速开始' : MODE_LABELS[record.mode])}
+        </Text>
+        {!!record.bluetoothName && <Text numberOfLines={1} ellipsizeMode="middle" style={styles.device}>
+          {t('蓝牙名称')}  {record.bluetoothName}
+        </Text>}
+      </View>
       <RecordStamp date={record.date} />
     </View>
     <View style={styles.entryStats}>
@@ -111,7 +118,8 @@ function RecordList({ onClose, initialId, owner }: Props & { owner: string | nul
           <Text accessibilityRole="header" style={styles.title}>{t('运动记录')}</Text>
         </View>
       </View>}
-      renderItem={({ item }) => <Entry record={item} onSelect={() => setSelected(recordKey(item))} />}
+      renderItem={({ item }) => <Entry record={item} machineName={t(sportName(catalog, item.machine))}
+        onSelect={() => setSelected(recordKey(item))} />}
       ListEmptyComponent={<View style={styles.empty}>
         <ClipboardList size={45} strokeWidth={1.5} color="#cecece" />
         <Text style={ui.muted}>{t(overview.refreshing || overview.loading ? '正在加载…' : '还没有这类训练记录')}</Text>
@@ -178,6 +186,7 @@ export function RecordDetail({ selected, overview, notice, onClose, inline }: {
     if (!session || currentUserId() !== owner) return
     Alert.alert(t('训练数据'), [
       t(sportName(catalog, session.machine)) + ' · ' + t(MODE_LABELS[session.mode]),
+      session.bluetoothName && t('蓝牙名称') + ' · ' + session.bluetoothName,
       session.mode !== 'free' && workoutTarget(session, t),
       recordDateTime(session.date),
       session.endedAt && Number.isFinite(Date.parse(session.endedAt)) && t('结束时间') + ' · ' + recordDateTime(session.endedAt),
@@ -185,7 +194,7 @@ export function RecordDetail({ selected, overview, notice, onClose, inline }: {
     ].filter(Boolean).join('\n'))
   }
 
-  const detail = <WorkoutDetail onBack={onClose} onMore={more}>
+  const detail = <WorkoutDetail title={session && t(sportName(catalog, session.machine))} onBack={onClose} onMore={more}>
     {notice}
     {session ? <>
       <WorkoutSummary session={session} user={user} />
@@ -214,6 +223,7 @@ const styles = StyleSheet.create({
   entryHead: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 63, paddingVertical: 13,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#eaeaea' },
   entryName: { color: '#151719', fontWeight: '500', fontSize: 14 },
+  device: { color: '#6b6d74', fontSize: 12 },
   glyph: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fb2637', borderRadius: 15 },
   date: { color: '#919191', fontSize: 11 },
   entryStats: { flexDirection: 'row', paddingTop: 30, paddingBottom: 23, alignItems: 'center' },

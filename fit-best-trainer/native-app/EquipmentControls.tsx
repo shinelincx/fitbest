@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef } from 'react'
-import { AppState, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import Minus from 'lucide-react-native/icons/minus'
 import Plus from 'lucide-react-native/icons/plus'
 import { useDevices } from '../src/context/DeviceContext'
 import { controlRanges } from './equipmentRanges'
+import { workoutColors as colors } from './workoutColors'
+import WorkoutNumber from './WorkoutNumber'
 import { resistancePresets, speedLabel } from './equipmentDisplay'
 import type { useEquipmentAdjustment } from './useEquipmentAdjustment'
 import type { TreadmillRange } from '../src/ble/privateTreadmill'
@@ -91,19 +93,19 @@ function Control({ label, current, range, defaultStep, adjustment, field, disabl
     Number((range.min + (Math.round(((value ?? range.min) - range.min) / step) + direction) * step).toFixed(2))
   const blocked = disabled || adjustment.disabled || current === undefined || !Number.isFinite(current)
     || (adjustment.pending !== undefined && adjustment.pending.field !== field)
-  // The treadmill scale is for reference only. Speed and incline still change by the device's step.
   const presets = field === 'resistance' ? resistancePresets(range) : [1, 4, 7, 10].filter(value =>
     value >= range.min && value <= range.max && Math.abs((value - range.min) / step - Math.round((value - range.min) / step)) < 1e-6)
-  const numberStyle = { fontSize: 27 * scale }
-  return <View style={styles.column}>
-    <Text style={[styles.label, { fontSize: 26 * scale }]} numberOfLines={1} adjustsFontSizeToFit>
-      {t(label)} <Text style={styles.unit}>{field === 'speed' ? '(' + unit + ')' : unit}</Text>
+  const numberStyle = { fontSize: 22 * scale }
+  const valueSize = (field === 'resistance' ? 43 : 35) * scale
+  return <View style={[styles.column, field === 'resistance' && styles.single]}>
+    <Text style={[styles.label, { fontSize: 22 * scale }]} numberOfLines={1} adjustsFontSizeToFit>
+      {t(label)} <Text style={[styles.unit, { fontSize: 18 * scale }]}>{field === 'speed' ? '(' + unit + ')' : unit}</Text>
     </Text>
     <View style={styles.grid}>
       <View style={styles.row}>
         {[-1, 0, 1].map(direction => {
-          if (direction === 0) return <Text key={direction} style={[styles.digit, styles.value, { fontSize: 33 * scale }]} numberOfLines={1}
-            adjustsFontSizeToFit>{base === undefined ? '—' : format(base)}</Text>
+          if (direction === 0) return <WorkoutNumber key={direction} style={[styles.digit, styles.value, { fontSize: valueSize }]}
+            numberOfLines={1} adjustsFontSizeToFit>{base === undefined ? '—' : format(base)}</WorkoutNumber>
           const target = next(base, direction)
           return <Step key={direction} label={t(direction < 0 ? '降低' : '提高') + t(label)} direction={direction}
             atLimit={target < range.min || target > range.max}
@@ -118,15 +120,16 @@ function Control({ label, current, range, defaultStep, adjustment, field, disabl
       </View>
       {presets.length > 0 && <View style={styles.shortcuts}>
         {presets.map((target, index) => {
-          const content = <Text style={[styles.digit, styles.level, numberStyle]} numberOfLines={1}
-            adjustsFontSizeToFit>{format(target)}</Text>
-          const cell = [styles.shortcut, index > 0 && styles.divider]
-          if (field !== 'resistance') return <View key={target} style={cell}>{content}</View>
-          const unavailable = blocked || base === target
-          return <Pressable key={target} accessibilityRole="button" accessibilityLabel={t(label) + ' ' + target + ' ' + unit}
-            disabled={unavailable} accessibilityState={{ disabled: unavailable, selected: base === target }}
+          const display = field === 'speed' && imperial ? format(target) : String(target)
+          const selected = base === target
+          const unavailable = blocked || selected
+          return <Pressable key={target} accessibilityRole="button" accessibilityLabel={t(label) + ' ' + display + ' ' + unit}
+            disabled={unavailable} accessibilityState={{ disabled: unavailable, selected }}
             onPress={() => adjustment.commit(field, target)}
-            style={({ pressed }) => [cell, pressed && styles.pressed]}>{content}</Pressable>
+            style={({ pressed }) => [styles.shortcut, index > 0 && styles.divider, pressed && styles.pressed]}>
+            <Text style={[styles.digit, styles.level, numberStyle, selected && styles.selected]} numberOfLines={1}
+              adjustsFontSizeToFit>{display}</Text>
+          </Pressable>
         })}
       </View>}
     </View>
@@ -163,19 +166,20 @@ export default function EquipmentControls({ machine, adjustment, imperial, pause
 const styles = StyleSheet.create({
   panel: { flex: 1, flexDirection: 'row', justifyContent: 'space-around' },
   column: { width: '39.75%', alignItems: 'center' },
+  single: { width: '47%' },
   label: { color: '#fff', fontWeight: '500', textAlign: 'center', includeFontPadding: false, maxWidth: '100%' },
-  unit: { color: '#a3a3a3', fontWeight: '400' },
+  unit: { color: colors.muted, fontWeight: '400' },
   grid: { position: 'absolute', bottom: 0, width: '100%', height: '71.7%',
-    borderColor: '#404040', borderWidth: 1, borderRadius: 13, overflow: 'hidden' },
+    borderColor: colors.divider, borderWidth: 1, borderRadius: 13, overflow: 'hidden' },
   row: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  button: { flex: 1, height: '100%', justifyContent: 'center', alignItems: 'center' },
-  digit: { fontFamily: Platform.OS === 'android' ? 'sans-serif-condensed' : undefined, fontWeight: '800',
-    textAlign: 'center', fontVariant: ['tabular-nums'], includeFontPadding: false, transform: [{ scaleX: .73 }] },
-  value: { flex: 1, color: '#ff661b' },
-  shortcuts: { flex: 1, flexDirection: 'row', borderTopColor: '#404040', borderTopWidth: 1 },
+  button: { flex: 1, height: '100%', justifyContent: 'center', alignItems: 'center', backgroundColor: colors.button },
+  digit: { fontWeight: '700', textAlign: 'center', fontVariant: ['tabular-nums'], includeFontPadding: false },
+  value: { flex: 1, color: colors.accent },
+  shortcuts: { flex: 1, flexDirection: 'row', borderTopColor: colors.divider, borderTopWidth: 1 },
   shortcut: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  divider: { borderLeftWidth: 1, borderLeftColor: '#404040' },
-  level: { color: '#fff', maxWidth: '100%' },
-  pressed: { backgroundColor: '#49505a' },
-  disabled: { opacity: .2 },
+  divider: { borderLeftWidth: 1, borderLeftColor: colors.divider },
+  level: { color: colors.muted, maxWidth: '96%', fontWeight: '400' },
+  selected: { color: colors.accent },
+  pressed: { backgroundColor: colors.divider },
+  disabled: { opacity: .42 },
 })

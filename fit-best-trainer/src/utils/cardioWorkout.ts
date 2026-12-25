@@ -33,7 +33,7 @@ export function machineSteps(machine: MachineType, metrics: DeviceMetrics): numb
 }
 
 interface FinishOptions {
-  workout: { id: string; startedAt: string; deviceId?: string }
+  workout: { id: string; startedAt: string; deviceId?: string; bluetoothName?: string }
   machine: MachineType
   mode: TrainMode
   elapsed: number
@@ -43,12 +43,14 @@ interface FinishOptions {
   rounds: number
   reached: boolean
   pendingRecord?: MachineSession | null
+  stoppedByDevice?: boolean
+  minimum?: Parameters<typeof canSaveCardioWorkout>[4]
   device?: { connected: boolean; deviceId?: string }
   stopDevice: (machine: MachineType, pause: false, expectedDeviceId: string) => Promise<void>
 }
 
 export async function finishCardioWorkout({
-  workout, machine, mode, elapsed, metrics, samples, target, rounds, reached, pendingRecord, device, stopDevice,
+  workout, machine, mode, elapsed, metrics, samples, target, rounds, reached, pendingRecord, device, stopDevice, stoppedByDevice, minimum,
 }: FinishOptions) {
   // A local write retry must not stop a machine again or change the original record.
   if (pendingRecord) return { record: pendingRecord, stopUnconfirmed: false }
@@ -57,8 +59,9 @@ export async function finishCardioWorkout({
   const energy = metrics.calories
   const reported = energy !== undefined && Number.isFinite(energy) && energy >= 0
   const calories = reported ? Math.round(energy) : 0
-  const record: MachineSession | undefined = canSaveCardioWorkout(machine, elapsed, distance, metrics) ? {
+  const record: MachineSession | undefined = canSaveCardioWorkout(machine, elapsed, distance, metrics, minimum) ? {
     id: workout.id, date: workout.startedAt, endedAt: new Date().toISOString(), machine, mode,
+    bluetoothName: workout.bluetoothName,
     durationSec: elapsed, distanceM: Math.round(distance), steps: machineSteps(machine, metrics),
     avgSpeed: distance > 0 && elapsed > 0 ? average({ sum: distance * 3.6, count: elapsed }) : average(samples.speed),
     cadence: Math.round(average(samples.cadence)), power: Math.round(average(samples.power)),
@@ -69,6 +72,8 @@ export async function finishCardioWorkout({
     completed: reached || (mode === 'free' && !target),
   } : undefined
 
+  // A confirmed hardware stop has already ended this session.
+  if (stoppedByDevice) return { record, stopUnconfirmed: false }
   // Always attempt STOP on the original machine, including workouts too short to save.
   if (!device?.connected || !workout.deviceId || device.deviceId !== workout.deviceId) {
     return { record, stopUnconfirmed: true }

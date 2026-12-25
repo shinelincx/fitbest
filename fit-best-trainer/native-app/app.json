@@ -18,11 +18,12 @@
     ],
     "plugins": [
       "./withLaunchBackground.cjs",
+      "./withAndroidSigning.cjs",
       ["expo-wechat", { "enablePay": false }],
       "expo-secure-store",
       ["expo-audio", { "microphonePermission": false, "recordAudioAndroid": false, "enableBackgroundPlayback": false }],
-      ["expo-camera", { "cameraPermission": "允许 FitBest 扫码并拍摄门禁申请照片。", "recordAudioAndroid": false, "microphonePermission": false }],
-      ["expo-image-picker", { "photosPermission": "允许 FitBest 选择头像、门禁申请照片或反馈图片。", "cameraPermission": "允许 FitBest 扫码并拍摄门禁申请照片。", "microphonePermission": false }],
+      ["expo-camera", { "cameraPermission": "允许 FitBest 扫码、拍摄头像和门禁申请照片。", "recordAudioAndroid": false, "microphonePermission": false }],
+      ["expo-image-picker", { "photosPermission": "允许 FitBest 选择头像、门禁申请照片或反馈图片。", "cameraPermission": "允许 FitBest 扫码、拍摄头像和门禁申请照片。", "microphonePermission": false }],
       ["react-native-nfc-manager", { "nfcPermission": "允许 FitBest 读取器械 NFC 标签。" }],
       [
         "react-native-ble-plx",
@@ -37,7 +38,7 @@
         "foregroundImage": "../native-assets/icon-foreground.png",
         "backgroundImage": "../native-assets/icon-background.png"
       },
-      "package": "com.ifitbest.app",
+      "package": "com.fitbest.www",
       "versionCode": 1006
     },
     "ios": {

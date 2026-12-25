@@ -17,6 +17,8 @@ import { SportPreview } from './SportPreview'
 
 export type HomeAction = 'profile'
 type Props = {
+  activeMachine?: MachineType
+  onMachine: (machine: MachineType) => void
   navigate: (action: HomeAction) => void
   onMode: (machine: MachineType, mode: QuickMode) => void
   onExplore: (machine: MachineType, kind: ExploreKind) => void
@@ -30,16 +32,15 @@ const tiles = [
   { kind: null, title: '教练指导', unit: '课程', art: require('./art/coach.jpg') },
 ] as const
 
-export default function Home({ navigate, onMode, onExplore, onWatch }: Props) {
+export default function Home({ activeMachine, onMachine, navigate, onMode, onExplore, onWatch }: Props) {
   const { t } = useTranslation()
   const { devices } = useDevices()
-  const owner = currentUserId()
-  const key = 'fitbest:sport-machine:' + owner
-  const [choice, setChoice] = useState(() => loadJSON<MachineType>(key, 'spin'))
+  const [key] = useState(() => 'fitbest:sport-machine:' + currentUserId())
+  const [savedChoice] = useState(() => loadJSON<MachineType>(key, 'spin'))
   const [open, setOpen] = useState(false)
   const [coaching, setCoaching] = useState(false)
   const catalog = useSportMachines()
-  const selected = selectedSport(catalog, choice)
+  const selected = selectedSport(catalog, activeMachine ?? savedChoice)
   const machine = selected?.type
   const catalogQuery = useExploreCatalog(machine)
   const watchColor = devices.heartRate.connected ? '#ff2436' : '#a2a2a2'
@@ -79,7 +80,7 @@ export default function Home({ navigate, onMode, onExplore, onWatch }: Props) {
       </View>
     </ScrollView>
     {open && <SportDrawer catalog={catalog} selected={machine} onClose={() => setOpen(false)}
-      choose={machine => { saveJSON(key, machine); setChoice(machine); setOpen(false) }}/>}
+      choose={machine => { saveJSON(key, machine); onMachine(machine); setOpen(false) }}/>}
     {coaching && <SportPreview title={t('教练指导')} onBack={() => setCoaching(false)}>
       <ScrollView contentContainerStyle={styles.coaching}>
         <View style={styles.cover}>

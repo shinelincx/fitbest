@@ -11,7 +11,8 @@ export function trackAdjustment(
   update: (target?: AdjustmentTarget) => void,
   warn?: (reason: 'timeout' | 'failed') => void,
 ) {
-  let current: { target: AdjustmentTarget; written: boolean; confirmed: boolean; timedOut: boolean; suspended: boolean } | undefined
+  let current: { target: AdjustmentTarget; written: boolean; confirmed: boolean; timedOut: boolean; suspended: boolean
+    resumeHold?: () => void } | undefined
   let queued: Intent | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let expiry: ReturnType<typeof setTimeout> | undefined
@@ -35,7 +36,12 @@ export function trackAdjustment(
   function confirmed() {
     if (!current?.written || !current.confirmed) return
     const next = queued
-    if (!next || next.expires <= Date.now()) return cancel()
+    if (!next || next.expires <= Date.now()) {
+      const resume = !current.suspended && !current.timedOut ? current.resumeHold : undefined
+      cancel()
+      resume?.()
+      return
+    }
     clearTimeout(timer)
     clearTimeout(expiry)
     queued = undefined
@@ -43,7 +49,8 @@ export function trackAdjustment(
   }
 
   async function send({ target, write, expires, hold }: Intent) {
-    const operation = { target, written: false, confirmed: false, timedOut: false, suspended: false }
+    const operation = { target, written: false, confirmed: false, timedOut: false, suspended: false,
+      resumeHold: hold?.waitForDevice() }
     current = operation
     update(target)
     timer = setTimeout(() => {
@@ -80,7 +87,8 @@ export function trackAdjustment(
       if (!current) return
       const actual = metrics[current.target.field]
       if (actual === undefined) return
-      current.confirmed = Math.abs(actual - current.target.value) < 0.01
+      // FTMS speed can advance by one hundredth. An adjacent step is not an acknowledgement.
+      current.confirmed = Math.abs(actual - current.target.value) < 0.005
       confirmed()
     },
     async apply(target: AdjustmentTarget, write: Write, hold?: EquipmentHold) {

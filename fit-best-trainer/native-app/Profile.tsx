@@ -11,7 +11,7 @@ import { getSessionUser, isCloudAuthed } from '../src/utils/auth'
 import { useSportOverview } from './useSportOverview'
 import ProfilePreview, { type ProfilePage } from './ProfilePreview'
 
-export type ProfileSection = 'records' | 'goals' | 'devices' | 'heart' | 'settings' | 'myPlans'
+export type ProfileSection = 'records' | 'goals' | 'devices' | 'heart' | 'settings' | 'myPlans' | 'scan'
 
 type MenuItem = {
   label: string
@@ -142,7 +142,7 @@ export default function Profile({ onClose, navigate, readScrollTop, onScrollTop 
         {t('我的')}
       </Text>
       <View style={styles.row}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('扫码')} style={styles.icon} onPress={() => setPreview('scan')}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('扫码')} style={styles.icon} onPress={() => navigate('scan')}>
           <ScanLine size={23} color="#111" strokeWidth={1.7} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={t('设置')} style={styles.icon} onPress={() => navigate('settings')}>

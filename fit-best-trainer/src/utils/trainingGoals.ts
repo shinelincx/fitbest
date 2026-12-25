@@ -7,11 +7,17 @@ export const INTERVAL_PRESETS: IntervalConfig[] = [
   { work: 60, rest: 60, rounds: 6 },
 ]
 
-export function canSaveCardioWorkout(machine: MachineType, elapsed: number, distance: number, metrics: DeviceMetrics) {
-  return elapsed >= 10 && (distance >= 50
-    || ((machine === 'rower' || machine === 'ski') && (metrics.strokeCount ?? 0) >= 10)
+export const nativeCardioMinimum = { seconds: 20, meters: 10, countOnlyWithoutDistance: true }
+const webCardioMinimum = { seconds: 10, meters: 50, countOnlyWithoutDistance: false }
+
+export function canSaveCardioWorkout(machine: MachineType, elapsed: number, distance: number, metrics: DeviceMetrics,
+  minimum = webCardioMinimum) {
+  if (!Number.isFinite(elapsed) || elapsed < minimum.seconds || !Number.isFinite(distance)) return false
+  if (distance >= minimum.meters) return true
+  if (minimum.countOnlyWithoutDistance && metrics.distance !== undefined) return false
+  return ((machine === 'rower' || machine === 'ski') && (metrics.strokeCount ?? 0) >= 10)
     || (machine === 'stair'
-      && ((metrics.strokeCount ?? metrics.strideCount ?? 0) >= 10 || (metrics.elevationGain ?? 0) >= 3 || (metrics.floors ?? 0) >= 1)))
+      && ((metrics.strokeCount ?? metrics.strideCount ?? 0) >= 10 || (metrics.elevationGain ?? 0) >= 3 || (metrics.floors ?? 0) >= 1))
 }
 
 export function intervalProgress(elapsed: number, config: IntervalConfig) {

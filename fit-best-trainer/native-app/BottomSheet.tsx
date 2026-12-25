@@ -9,11 +9,12 @@ type Props = {
   onClose: () => void
   style?: StyleProp<ViewStyle>
   disabled?: boolean
+  avoidKeyboard?: boolean
 }
 
 const Sheet = Animated.createAnimatedComponent(SafeAreaView)
 
-export function BottomSheet({ children, onClose, style, disabled }: Props) {
+export function BottomSheet({ children, onClose, style, disabled, avoidKeyboard }: Props) {
   const { t } = useTranslation()
   const { height } = useWindowDimensions()
   const [size, setSize] = useState(0)
@@ -27,7 +28,7 @@ export function BottomSheet({ children, onClose, style, disabled }: Props) {
   }
   return <Modal transparent visible animationType="none" onShow={() => setShown(true)}
     onRequestClose={() => close()} statusBarTranslucent navigationBarTranslucent>
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : avoidKeyboard ? 'height' : undefined}>
       <Animated.View pointerEvents="none" style={[styles.shade, { opacity: shade }]}/>
       <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} disabled={disabled}
         onPress={() => close()} style={StyleSheet.absoluteFill}/>

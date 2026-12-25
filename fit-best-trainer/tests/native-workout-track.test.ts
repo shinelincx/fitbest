@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dialArc, dialPoint, extraReadings, lapMeters, lapProgress, trackPoint } from '../native-app/workoutTrack'
+import { animateLap, dialArc, dialPoint, extraReadings, lapCoordinates, lapMeters, lapProgress, lapRange, trackPoint, trackSize } from '../native-app/workoutTrack'
 
 describe('training track', () => {
   it('uses metres and wraps at the start line without resetting the device distance', () => {
@@ -16,6 +16,37 @@ describe('training track', () => {
     expect(lapProgress(1000, 'bike')).toEqual({ laps: 1, fraction: 0 })
     expect(lapMeters('upright')).toBe(1000)
     expect(lapMeters('ski')).toBe(500)
+    expect(lapProgress(500, 'elliptical')).toEqual({ laps: 1, fraction: 0 })
+    expect(lapProgress(1250, 'stair')).toEqual({ laps: 2, fraction: .5 })
+  })
+
+  it('keeps the last valid track size during rotation and ignores fractional jitter', () => {
+    const previous = { width: 904, height: 288 }
+    expect(trackSize(previous, 904.2, 287.9)).toBe(previous)
+    expect(trackSize(previous, 0, 0)).toBe(previous)
+    expect(trackSize(previous, 640, 0)).toBe(previous)
+    expect(trackSize(previous, 640, 200)).toEqual({ width: 640, height: 200 })
+  })
+
+  it('animates small forward increments across the line and snaps to paused or corrected readings', () => {
+    expect(animateLap(.99, 1.01, true)).toBe(true)
+    expect(animateLap(4.999, 5, true)).toBe(true)
+    expect(animateLap(.99, 1.01, false)).toBe(false)
+    expect(animateLap(2.1, 2.1, true)).toBe(false)
+    expect(animateLap(3, 2.99, true)).toBe(false)
+    expect(animateLap(.5, 2.5, true)).toBe(false)
+  })
+
+  it('uses a continuous scaled oval for native marker motion, including both bends', () => {
+    const { x, y } = lapCoordinates(2)
+    expect(x[0]).toBeCloseTo(x.at(-1)!)
+    expect(y[0]).toBeCloseTo(y.at(-1)!)
+    for (let i = 1; i < lapRange.length; i++) {
+      const point = trackPoint((lapRange[i - 1] + lapRange[i]) / 2)
+      const dx = (x[i - 1] + x[i]) / 2 - 2 * point.x
+      const dy = (y[i - 1] + y[i]) / 2 - 2 * point.y
+      expect(Math.hypot(dx, dy)).toBeLessThan(.2)
+    }
   })
 
   it('starts at the chequered line and follows the oval clockwise', () => {

@@ -13,6 +13,8 @@ import { identifyDevice } from '../ble/identify'
 import { MACHINE_MAP } from '../mock/data'
 import { fetchMachineNavigation, isResistanceDisabled, matchBleRule, readMachineNavigation, type MachineNavigation } from '../api/machineNavigation'
 import { CARDIO_DATA_REQUEST, CARDIO_LIMIT_REQUEST, CARDIO_STATUS_REQUEST, parsePrivateCardioPacket, privateCardioControl, privateCardioResistance } from '../ble/privateCardio'
+import { privateMachineSamples, type PrivateMachineSamples } from '../ble/privateMachineSamples'
+import { recordBluetoothName } from '../utils/recordBluetoothName'
 import {
   parsePrivateTreadmillCountdown, parsePrivateTreadmillData, parsePrivateTreadmillLimits, privateTreadmillControl, privateTreadmillSetTargets,
   selectPrivateTreadmillCharacteristics, TREADMILL_INCLINE_RANGE_REQUEST, TREADMILL_SPEED_RANGE_REQUEST,
@@ -64,15 +66,17 @@ function connectionHint(error: unknown) {
   }
 }
 
-export interface DeviceState {
+export interface DeviceState extends PrivateMachineSamples {
   type: DeviceType
   deviceId?: string
+  bluetoothName?: string
   name: string
   status: ConnectStatus
   connected: boolean
   metrics: DeviceMetrics
   treadmillLimits?: TreadmillLimits
   treadmillProtocol?: 'private' | 'ftms'
+  privateCardio?: boolean
   resistanceRange?: TreadmillRange
   resistanceSample?: { value: number; privateCardio: boolean }
   running: boolean // 器械是否已启动（开始训练）
@@ -210,7 +214,7 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
 
   const supported = bleAdapter.isSupported()
 
-  const updateMetrics = useCallback((type: DeviceType, patch: Partial<DeviceMetrics>, privateCardio = false) => {
+  const updateMetrics = useCallback((type: DeviceType, patch: Partial<DeviceMetrics>, privateCardio = false, samples?: PrivateMachineSamples) => {
     if (type === 'treadmill' && patch.elapsedTime !== undefined && patch.strokeCount !== undefined) {
       const next = { time: patch.elapsedTime, count: patch.strokeCount }
       const previous = treadmillSteps.current
@@ -229,7 +233,8 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
     setDevices((prev) => ({
       ...prev,
       [type]: {
-        ...prev[type], metrics: { ...prev[type].metrics, ...patch },
+        ...prev[type], ...samples, metrics: { ...prev[type].metrics, ...patch },
+        running: samples?.statusSample?.state === 'stopped' ? false : prev[type].running,
         resistanceSample: sample ?? prev[type].resistanceSample,
       },
     }))
@@ -271,7 +276,9 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
     })
     setDevices((prev) => ({
       ...prev,
-      [type]: { ...prev[type], deviceId: undefined, status: 'idle', connected: false, metrics: {}, treadmillLimits: undefined, treadmillProtocol: undefined, resistanceRange: undefined, resistanceSample: undefined, running: false, name: i18n.t(DEFAULT_NAMES[type]) },
+      [type]: { ...prev[type], deviceId: undefined, bluetoothName: undefined, status: 'idle', connected: false, metrics: {}, treadmillLimits: undefined,
+        treadmillProtocol: undefined, privateCardio: undefined, statusSample: undefined, counterSample: undefined,
+        resistanceRange: undefined, resistanceSample: undefined, running: false, name: i18n.t(DEFAULT_NAMES[type]) },
     }))
   }, [])
 
@@ -540,10 +547,10 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
           updateMetrics(type, { heartRate: undefined })
         }
       })
-      function reportMachine(patch: Partial<DeviceMetrics>, privateCardio = false) {
+      function reportMachine(patch: Partial<DeviceMetrics>, privateCardio = false, samples?: PrivateMachineSamples) {
         if (connectionLost) return
         expiry.update(patch.heartRate)
-        updateMetrics(type, patch, privateCardio)
+        updateMetrics(type, patch, privateCardio, samples)
       }
       // Native connect and notification setup can finish after the account has left.
       // Release what is already available, then any late handles in the catch path.
@@ -615,7 +622,7 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
                     privateTreadmillActive: Boolean(metrics && bytes[2] === 0x03),
                     privateTreadmillCountdown: parsePrivateTreadmillCountdown(bytes),
                   }
-                  reportMachine(frame)
+                  reportMachine(frame, false, privateMachineSamples(bytes, true, metrics))
                   const current = gattRefs.current.treadmill
                   if (!connectionLost && current && current.connection === connection) current.starting?.report(frame)
                 }
@@ -631,7 +638,12 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
                 const packet = parsePrivateCardioPacket(bytes)
                 if (packet) {
                   confirmCardioProtocol?.()
-                  if (packet.metrics) reportMachine(packet.metrics, bytes[1] === 0x42)
+                  const samples = privateMachineSamples(bytes, false, packet.metrics)
+                  if (packet.metrics) reportMachine(packet.metrics, bytes[1] === 0x42, samples)
+                  else if (!connectionLost && samples?.statusSample) {
+                    // A stop-only notification has no telemetry. Keep the last metrics intact.
+                    setDevices(prev => ({ ...prev, [type]: { ...prev[type], ...samples, running: false } }))
+                  }
                   if (packet.maxResistance !== undefined && packet.maxResistance > 0) {
                     resistanceRange = { min: 0, max: packet.maxResistance, step: 1 }
                     const active = gattRefs.current[type]
@@ -817,7 +829,10 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
         setDevices((prev) => ({
           ...prev,
           [type]: { ...prev[type], deviceId: device.id, status: 'connected', connected: true, name: device.name || prev[type].name,
+            bluetoothName: recordBluetoothName(device.name, device.id) ?? recordBluetoothName(device.localName, device.id),
             treadmillLimits: type === 'treadmill' ? { ...treadmillLimits } : undefined, resistanceRange,
+            privateCardio: readsPrivateTelemetry && type !== 'treadmill',
+            statusSample: undefined, counterSample: undefined,
             treadmillProtocol: type === 'treadmill' ? (readsPrivateTelemetry ? 'private' : 'ftms') : undefined },
         }))
 
@@ -1048,7 +1063,8 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
     setDevices((prev) => {
       const next = { ...prev }
       allTypes.forEach((type) => {
-        next[type] = { ...next[type], metrics: {}, resistanceSample: undefined, running: false }
+        next[type] = { ...next[type], metrics: {}, resistanceSample: undefined, running: false,
+          statusSample: undefined, counterSample: undefined }
       })
       return next
     })

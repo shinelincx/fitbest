@@ -37,6 +37,8 @@ export interface MachineSession {
   date: string // ISO 开始时间
   endedAt?: string
   machine: MachineType
+  /** Bluetooth name captured at the start of this workout, when available. */
+  bluetoothName?: string
   machineSerialNo?: string
   a1Acceptance?: boolean
   mode: TrainMode

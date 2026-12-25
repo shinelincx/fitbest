@@ -22,10 +22,13 @@ const previous: Partial<Record<LoginStep, LoginStep>> = {
   wechatCode: 'wechatPhone',
 }
 
+export function isWechatTestBuild(applicationId: string | null, version: string | null) {
+  return applicationId === expo.android.package && version === expo.version + '-wechat'
+}
+
 // An email address is verified by code only when recovering an existing account.
-export function loginFlow(step: LoginStep) {
-  // Keep the whole alternate-login footer hidden until native WeChat is verified.
-  const showOtherMethods = expo.extra.wechat.enabled && (step === 'phone' || step === 'email')
+export function loginFlow(step: LoginStep, wechatTest = false) {
+  const showOtherMethods = (expo.extra.wechat.enabled || wechatTest) && (step === 'phone' || step === 'email')
   const binding = step === 'wechatPhone' || step === 'wechatCode'
   const recovery = step.startsWith('recover')
   const enteringCode = step.endsWith('Code')

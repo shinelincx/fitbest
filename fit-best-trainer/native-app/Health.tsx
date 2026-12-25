@@ -232,6 +232,9 @@ function DailyTraining({ overview, today, targets, onTargetsChange, onClose, ini
                   onPress={() => { setPicking(false); setRecord(recordKey(item)) }}>
                   <View style={daily.flex}>
                     <Text style={ui.section}>{name}</Text>
+                    {!!item.bluetoothName && <Text style={ui.muted} numberOfLines={1} ellipsizeMode="middle">
+                      {t('蓝牙名称')}  {item.bluetoothName}
+                    </Text>}
                     <Text style={ui.muted}>{pad(date.getHours())}:{pad(date.getMinutes())}</Text>
                   </View>
                   <Text style={daily.unit}>{dailyValue(metric.key, activityValue(item, metric.key))} {t(dailyLabels[metric.key].unit)}</Text>

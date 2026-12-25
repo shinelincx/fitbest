@@ -40,6 +40,28 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('器械蓝牙名保留在本机、同一云端记录及备份中，不冒用型号或其他记录', async () => {
+  const api = await import('../src/api')
+  const session = { ...workout, bluetoothName: 'ROW-07' }
+  transport.request.mockResolvedValueOnce({ id: 'server-id' })
+  await api.saveSession(session)
+  await api.flushMachineSessions()
+  const body = transport.request.mock.calls[0][1].body
+  expect(body.machineType).toBe('rower')
+  expect(body).not.toHaveProperty('machineModel')
+  expect(body).not.toHaveProperty('bluetoothName')
+  const row = { ...body, id: 'server-id', clientId: session.id, machineModel: 'Asset Model' }
+  transport.request.mockResolvedValueOnce({ items: [row] })
+  const exported = await api.fetchSessions({ requireCloud: true })
+  expect(exported).toHaveLength(1)
+  expect(exported[0]).toMatchObject({ machine: 'rower', bluetoothName: 'ROW-07' })
+  expect(api.parseSessionBackup(exported)[0].bluetoothName).toBe('ROW-07')
+  for (const other of [{ clientId: 'other' }, { machineType: 'spin' }, { startedAt: '2026-11-18T00:00:00.000Z' }]) {
+    transport.request.mockResolvedValueOnce({ items: [{ ...row, ...other }] })
+    expect((await api.fetchSessions())[0].bluetoothName).toBeUndefined()
+  }
+})
+
 it('导出走完云端分页，同一记录只保留一份', async () => {
   const cursor = '2026-11-17T00:00:00.000Z~ffffffff-ffff-4fff-8fff-ffffffffffff'
   const row = { id: 'server-id', clientId: workout.id, machineType: workout.machine, mode: workout.mode,

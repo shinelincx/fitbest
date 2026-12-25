@@ -1,6 +1,7 @@
 import type { MachineSession, PinBinding, StrengthSession, TrainMode } from '../types'
 import { MACHINE_MAP, MODE_LABELS } from '../mock/data'
 import { loadJSON, removeKey } from '../utils/storage'
+import { recordBluetoothName } from '../utils/recordBluetoothName'
 import { currentUserId, isCloudAccount, isCloudAuthed } from '../utils/auth'
 import { ApiError, request } from './client'
 import { localData } from '../platform/localData'
@@ -96,6 +97,7 @@ function toCloud(s: MachineSession) {
 }
 
 const syncJobs = new Map<string, Promise<void>>()
+const currentUploads = new Map<string, Map<string, Promise<boolean>>>()
 const dataChanges = new Set<string>()
 
 export function getMachineSessionOwner() {
@@ -108,6 +110,55 @@ function online() {
   return typeof navigator === 'undefined' || navigator.onLine !== false
 }
 
+function canSubmit(userId: string) {
+  return online() && isCloudAuthed() && currentUserId() === userId && !dataChanges.has(userId)
+}
+
+// 仅收到服务端记录 ID 后才标为已同步。临时失败保留原记录和幂等键。
+async function postSession(userId: string, pending: LocalMachineSession): Promise<boolean> {
+  let syncState: MachineSession['syncState']
+  try {
+    const saved = await request<CloudSession>(pending.restoreFromBackup ? '/sessions/restore' : '/sessions', {
+      method: 'POST',
+      body: toCloud(pending),
+      headers: { 'Idempotency-Key': pending.id },
+      userId,
+      signal: AbortSignal.timeout?.(10_000),
+    })
+    if (!saved?.id) return false
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 410) {
+      writeSessions(readSessions(userId).filter((s) => s.id !== pending.id), userId)
+      return true
+    }
+    if (!(error instanceof ApiError) || error.code < 400 || error.code >= 500
+      || [401, 408, 429].includes(error.code)) return false
+    syncState = 'failed'
+  }
+  writeSessions(readSessions(userId).map((s) => s.id !== pending.id ? s : {
+    ...s,
+    syncState,
+    cloudSynced: !syncState,
+    restoreFromBackup: syncState ? s.restoreFromBackup : undefined,
+  }), userId)
+  return true
+}
+
+// 当次结束直接发送，不等旧记录补传。后台队列遇到同一条记录时共用这个请求。
+function submitCurrentSession(userId: string, session: MachineSession) {
+  const uploads = currentUploads.get(userId) ?? new Map<string, Promise<boolean>>()
+  currentUploads.set(userId, uploads)
+  const task = postSession(userId, session).then(changed => {
+    if (changed) notifyMachineRecords()
+    return changed
+  }).catch(() => false).finally(() => {
+    uploads.delete(session.id)
+    if (!uploads.size) currentUploads.delete(userId)
+  })
+  uploads.set(session.id, task)
+  void flushMachineSessions()
+}
+
 async function flushSessionsForUser(userId: string, retryFailed: boolean) {
   let changed = false
   try {
@@ -115,36 +166,13 @@ async function flushSessionsForUser(userId: string, retryFailed: boolean) {
       writeSessions(readSessions(userId).map((s) => s.syncState === 'failed' ? { ...s, syncState: 'pending' } : s), userId)
       changed = true
     }
-    while (online() && isCloudAuthed() && currentUserId() === userId && !dataChanges.has(userId)) {
-      const pending = readSessions(userId).find((s) => s.syncState === 'pending')
-      if (!pending) break
-      let syncState: MachineSession['syncState']
-      try {
-        const saved = await request<CloudSession>(pending.restoreFromBackup ? '/sessions/restore' : '/sessions', {
-          method: 'POST',
-          body: toCloud(pending),
-          headers: { 'Idempotency-Key': pending.id },
-          userId,
-          signal: AbortSignal.timeout?.(10_000),
-        })
-        if (!saved?.id) break
-      } catch (error) {
-        if (error instanceof ApiError && error.code === 410) {
-          writeSessions(readSessions(userId).filter((s) => s.id !== pending.id), userId)
-          changed = true
-          continue
-        }
-        if (!(error instanceof ApiError) || error.code < 400 || error.code >= 500
-          || [401, 408, 429].includes(error.code)) break
-        syncState = 'failed'
-      }
-      writeSessions(readSessions(userId).map((s) => s.id !== pending.id ? s : {
-        ...s,
-        syncState,
-        cloudSynced: !syncState,
-        restoreFromBackup: syncState ? s.restoreFromBackup : undefined,
-      }), userId)
-      changed = true
+    // 固定本轮范围，避免旧请求返回时又重发期间已经直传过的新训练（如 429）。
+    const batch = readSessions(userId).filter(s => s.syncState === 'pending')
+      .map(pending => ({ pending, current: currentUploads.get(userId)?.get(pending.id) }))
+    for (const { pending, current } of batch) {
+      if (!canSubmit(userId)) break
+      if (!await (current ?? postSession(userId, pending))) break
+      if (!current) changed = true
     }
   } catch {
     // 存储不可写时保留原队列，后续可使用同一幂等键重试。
@@ -153,11 +181,15 @@ async function flushSessionsForUser(userId: string, retryFailed: boolean) {
   }
 }
 
+async function waitForUploads(userId: string) {
+  await Promise.all([syncJobs.get(userId), ...(currentUploads.get(userId)?.values() ?? [])])
+}
+
 export function flushMachineSessions(retryFailed = false): Promise<void> {
   const userId = currentUserId()
-  if (!userId || !isCloudAuthed() || !online() || dataChanges.has(userId)) return Promise.resolve()
-  const existing = syncJobs.get(userId)
-  if (existing) {
+  if (!userId || !canSubmit(userId)) return Promise.resolve()
+  if (syncJobs.has(userId)) {
+    const existing = waitForUploads(userId)
     return retryFailed
       ? existing.then(() => currentUserId() === userId ? flushMachineSessions(true) : undefined)
       : existing
@@ -173,9 +205,11 @@ function sortSessions(sessions: MachineSession[]) {
   return sessions.sort((a, b) => b.date.localeCompare(a.date))
 }
 
-// /sessions 仅保存整数热量。同步后的同一条记录和备份可从本机补回这两个字段。
+// /sessions 不保存蓝牙名称、步数和零热量来源。仅在同一记录及备份恢复时从本机补回。
 function localMeasurements(s: Partial<MachineSession>, calories: number) {
-  const extra: Pick<MachineSession, 'steps' | 'caloriesReported'> = {}
+  const extra: Pick<MachineSession, 'steps' | 'caloriesReported' | 'bluetoothName'> = {}
+  const bluetoothName = recordBluetoothName(s.bluetoothName)
+  if (bluetoothName) extra.bluetoothName = bluetoothName
   if ((s.machine === 'treadmill' || s.machine === 'stair')
     && s.steps !== undefined && Number.isSafeInteger(s.steps) && s.steps >= 0) extra.steps = s.steps
   if (calories === 0 && s.calories === 0 && typeof s.caloriesReported === 'boolean') {
@@ -235,11 +269,14 @@ export async function fetchSessions({ requireCloud = false, onCloudError }: {
 export async function saveSession(session: MachineSession, owner = getMachineSessionOwner()): Promise<MachineSession> {
   const list = readSessions(owner.userId)
   const existing = list.find((s) => s.id === session.id)
-  if (existing) return existing
+  if (existing) {
+    if (owner.cloud && owner.userId === currentUserId() && existing.syncState === 'pending') void flushMachineSessions()
+    return existing
+  }
   const stored: MachineSession = { ...session, syncState: owner.cloud ? 'pending' : undefined }
   writeSessions([stored, ...list], owner.userId)
+  if (owner.cloud && owner.userId && canSubmit(owner.userId)) submitCurrentSession(owner.userId, stored)
   notifyMachineRecords()
-  if (owner.cloud && owner.userId === currentUserId()) void flushMachineSessions()
   return stored
 }
 
@@ -264,7 +301,7 @@ async function changeCloudSessions(userId: string | null, change: (id: string) =
   if (dataChanges.has(userId)) throw new Error('正在处理云端训练记录，请稍后重试')
   dataChanges.add(userId)
   try {
-    await syncJobs.get(userId)
+    await waitForUploads(userId)
     if (currentUserId() !== userId) throw new Error('登录账号已切换')
     await change(userId)
   } finally {
@@ -275,8 +312,10 @@ async function changeCloudSessions(userId: string | null, change: (id: string) =
 
 export async function clearSessions({ userId, cloud } = getMachineSessionOwner()): Promise<void> {
   if (cloud) {
+    // 等待在途提交期间新结束的训练不属于此次清空，解锁后仍需发送。
+    const clearedIds = new Set(readSessions(userId).map((s) => s.id))
     await changeCloudSessions(userId, async (owner) => {
-      const local = readSessions(owner)
+      const local = readSessions(owner).filter((s) => clearedIds.has(s.id))
       const result = await request<{ deleted: number }>('/sessions/all', {
         method: 'DELETE', userId: owner, signal: AbortSignal.timeout?.(15_000),
         body: {
@@ -285,7 +324,6 @@ export async function clearSessions({ userId, cloud } = getMachineSessionOwner()
         },
       })
       if (typeof result?.deleted !== 'number') throw new Error('云端清空失败，请重试')
-      const clearedIds = new Set(local.map((s) => s.id))
       writeSessions(readSessions(owner).filter((s) => !clearedIds.has(s.id)), owner)
       notifyMachineRecords()
     })
@@ -357,7 +395,11 @@ export function importSessions(sessions: MachineSession[], owner = getMachineSes
   }
   writeSessions([...byId.values()], owner.userId)
   notifyMachineRecords()
-  if (currentUserId() === owner.userId) void flushMachineSessions()
+  // 最新导入的备份不在已启动的补传批次中。
+  const syncImported = () => { if (currentUserId() === owner.userId) void flushMachineSessions() }
+  const active = syncJobs.get(owner.userId)
+  if (active) void active.then(syncImported)
+  else syncImported()
   return sessions.length
 }
 
