@@ -1,0 +1,65 @@
+name: FitBest iOS device build (unsigned)
+
+on:
+  push:
+    branches: [codex/fitshow-ios-build-1225]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 65
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      COCOAPODS_DISABLE_STATS: "true"
+    defaults:
+      run:
+        working-directory: fit-best-trainer
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            fit-best-trainer/native-app
+            fit-best-trainer/native-assets
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          xcodebuild -version
+          node --version
+          pod --version
+          npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+          npm pkg set --prefix native-app dependencies.expo-font="$(node -p "require('./node_modules/expo-font/package.json').version")"
+      - name: Generate iOS workspace
+        run: |
+          npm run prebuild:native:ios
+          cd native-app/ios
+          pod install || pod install --repo-update
+      - name: Compile unsigned native components for iPhone
+        run: |
+          cd native-app/ios
+          xcodebuild -workspace FitBest.xcworkspace -scheme FitBest -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" \
+            -jobs 3 -quiet CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            SKIP_BUNDLING=1 COMPILER_INDEX_STORE_ENABLE=NO build
+          cd "$RUNNER_TEMP/Derived/Build/Products/Release-iphoneos"
+          test -x FitBest.app/FitBest
+          test ! -f FitBest.app/embedded.mobileprovision
+          test ! -f FitBest.app/main.jsbundle
+          file FitBest.app/FitBest
+          COPYFILE_DISABLE=1 tar -czf "$GITHUB_WORKSPACE/ios-native.tar.gz" FitBest.app
+          shasum -a 256 "$GITHUB_WORKSPACE/ios-native.tar.gz"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ios-native-unsigned
+          path: ios-native.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
