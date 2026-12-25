@@ -28,14 +28,19 @@ jobs:
             fit-best-trainer/native-assets
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: 24.13.0
           package-manager-cache: false
       - name: Install locked dependencies
         run: |
           xcodebuild -version
           node --version
           pod --version
-          npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+          npm --version
+          # Reconcile optional packages for the macOS host in the disposable checkout.
+          export npm_config_replace_registry_host=always
+          export npm_config_registry=https://registry.npmjs.org
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm pkg set --prefix native-app dependencies.expo-font="$(node -p "require('./node_modules/expo-font/package.json').version")"
       - name: Generate iOS workspace
         run: |
