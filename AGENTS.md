@@ -9,6 +9,17 @@
 - JS、TS、TSX、样式及普通界面改动优先热刷新，必要时重新加载 JS。开发包缺失或原生依赖、权限、原生配置等变化时再构建同签名 Debug 包并覆盖安装。不要卸载或清数据来解决签名问题。真机训练中避免触发可能中断器械连接的重载或重装。
 - 详见 [ADB 开发包与热刷新](docs/fitbestwiki/wiki/主题/客户端与站点.md#adb-开发包与热刷新)。
 
+### 仿 FitShow App 签名
+
+仿 FitShow 版 FitBest Android 发布包沿用 NewAiFitbest 的 `com.fitbest.www` 和原商店签名。无线 Metro 调试继续使用独立的 `com.ifitbest.app`，避免联调时覆盖手机上的商店版。Android 发布证书及 iOS 测试打包文件位置见[仿 FitShow 发布包与测试证书](docs/fitbestwiki/wiki/主题/客户端与站点.md#仿-fitshow-发布包与测试证书)。密钥、密码和描述文件留在仓库外。
+
+### 仿 FitShow iOS 测试包
+
+本项目在 Windows 向 USB iPhone 安装仿 FitShow 版 FitBest 时，优先按 [iOS 测试包复用流程](docs/fitbestwiki/wiki/主题/客户端与站点.md#ios-测试包复用流程)检查本机缓存 `%LOCALAPPDATA%\FitBest\ios-native-51743930099`。纯 JS、TS、TSX、样式及随 JS 导出的资源改动，原生兼容时复用未签名 iPhoneOS 包，在本机重新导出 Hermes、组包、签名和安装。无需重跑 Xcode。原生模块、配置、权限、原生资源或运行时变更时重新核对并按需用 macOS 编译。
+
+- 使用 `261216` 测试资料和 `com.testnow.www` 之前核对描述文件、目标真机及同标识应用。发现其他应用占用时，不能沿用以前单次覆盖的许可。安装后回读名称和版本。不卸载、不清数据。
+- 证书、密码、设备号、签名 IPA 仅留本机。公开云构建沿用测试分支隔离方式，保留 main 和本地业务改动。此前的单次云构建许可不扩展到上传新代码或签名文件。
+
 ### Issue tracker
 
 Issues and specs live in GitHub Issues for `shinelincx/fitbest`. Read `docs/agents/issue-tracker.md` when working with tickets.

@@ -4,6 +4,7 @@ Work with issues and specs for `shinelincx/fitbest` using `gh` from the reposito
 
 ## Issue operations
 
+- 仿 FitShow 版 FitBest App 的 Issue 标题统一以 `【仿 FitShow】` 开头。新建或修改标题时保留一个前缀，其他项目和版本沿用各自的命名。
 - Publish a ticket or spec with `gh issue create --title "<title>" --body-file <file>`.
 - Fetch a ticket with `gh issue view <number> --comments`. For structured output, use `gh issue view <number> --json number,title,body,labels,comments`.
 - List tickets with `gh issue list --state open --json number,title,body,labels,comments`. Adjust `--state` and `--label` for the query.
