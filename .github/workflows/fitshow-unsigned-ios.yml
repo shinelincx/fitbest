@@ -31,6 +31,7 @@ jobs:
           node-version: 24.13.0
           package-manager-cache: false
       - name: Install dependencies from app lockfile
+        timeout-minutes: 7
         run: |
           xcodebuild -version
           node --version
@@ -39,7 +40,7 @@ jobs:
           # Reconcile optional packages for the macOS host in the disposable checkout.
           export npm_config_replace_registry_host=always
           export npm_config_registry=https://registry.npmjs.org
-          npm install --no-audit --no-fund
+          npm install --no-audit --no-fund --prefer-offline --fetch-retries=1 --fetch-retry-mintimeout=3000 --fetch-timeout=60000 --loglevel=http
           node -e "for(const name of ['expo','react-native','expo-font']) {const version=require('./node_modules/'+name+'/package.json').version; console.log(name,version); if(version!==require('./package-lock.json').packages['node_modules/'+name].version) throw Error('Module version mismatch')}"
           npm pkg set --prefix native-app dependencies.expo-font="$(node -p "require('./node_modules/expo-font/package.json').version")"
       - name: Generate iOS workspace
