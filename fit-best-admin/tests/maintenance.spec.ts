@@ -1146,3 +1146,27 @@ test('模式模板按型号预览并保留力量动作版本', async ({page}) =>
   await page.getByRole('button',{name:'保存草稿'}).click()
   expect((await request).postDataJSON()).toMatchObject({action:'save',revision:1,payload})
 })
+
+test('地图场景五步编辑保留沿线标注和高程', async ({page}) => {
+  await useFixtureAccount(page,platformAdmin)
+  await page.route('**/admin/me', route=>route.fulfill({json:platformAdmin}))
+  await page.route('https://server.arcgisonline.com/**',route=>route.abort())
+  const payload = {name:'测试路线',sport:'running',goal:'运动表现',difficulty:'进阶',segment_m:100,
+    points:[{longitude:121,latitude:32,meters:0,elevation:0},{longitude:121.01,latitude:32,meters:100,elevation:2}],
+    associations:[],markers:[{name:'起跑点',start:0,end:0,type:'起点',note:'准备',images:[]}]}
+  const entry={id:'test',revision:1,status:'PUBLISHED',published_revision:1,payload}
+  await page.route('**/admin/system/map-scenes/**',route=>{
+    const {pathname,search}=new URL(route.request().url())
+    const data=pathname.endsWith('/test')?entry:pathname.endsWith('/dictionaries')?
+      {training_goal:[],training_difficulty:[],route_scene_tag:[]}:search?{items:[entry],total:1}:entry
+    return route.fulfill({json:data})
+  })
+  await page.goto('/fit-best/equipment-content/map-scenes')
+  await page.getByRole('button',{name:/编\s*辑/}).click()
+  const drawer=page.getByRole('dialog')
+  for(let i=0;i<4;i++) await drawer.getByRole('button',{name:'下一步'}).click()
+  await expect(drawer.getByText('测试路线').first()).toBeVisible()
+  const saved=page.waitForRequest(r=>r.method()==='POST' && r.url().endsWith('/map-scenes/content'))
+  await drawer.getByRole('button',{name:'保存草稿'}).click()
+  expect((await saved).postDataJSON()).toMatchObject({expected_revision:1,payload})
+})

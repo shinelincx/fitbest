@@ -45,6 +45,8 @@ const Password = lazy(() => import('@/pages/system/Password'))
 const Website = lazy(() => import('@/pages/system/Website'))
 const AppReleases = lazy(() => import('@/pages/system/AppReleases'))
 const PlatformTrainingContent = lazy(() => import('@/pages/training-content'))
+const MapCatalog = lazy(() => import('@/pages/map-scenes/MapCatalog'))
+const MapScenes = lazy(() => import('@/pages/map-scenes/MapScenes'))
 const ModeTemplates = lazy(() => import('@/pages/mode-templates'))
 const EquipmentContent = lazy(() => import('@/pages/equipment-content'))
 
@@ -101,6 +103,7 @@ export const router = createBrowserRouter(
     path: '/login',
     element: withSuspense(<Login />),
   },
+  { path: '/maps', element: withSuspense(<MapCatalog />) },
   { path: '/setup', element: withSuspense(<Password setup />) },
   {
     element: <AuthGuard />,
@@ -137,6 +140,7 @@ export const router = createBrowserRouter(
           screen('equipment-content', <EquipmentContent key="VOD" />),
           screen('equipment-content/scenic', <EquipmentContent key="SCENIC" view="SCENIC" />),
           screen('equipment-content/coaches', <EquipmentContent key="COACH" view="COACH" />),
+          screen('equipment-content/map-scenes', <MapScenes />),
           screen('equipment-content/mode-templates', <ModeTemplates />),
           screen('equipment-content/import', <EquipmentContent key="import" view="import" />),
           screen('machine-models', <MachineModels />),

@@ -1,4 +1,4 @@
-const labels = { VOD: '视频点播', SCENIC: '实景视频', MODE_TEMPLATE: '模式模板' };
+const labels = { VOD: '视频点播', SCENIC: '实景视频', MODE_TEMPLATE: '模式模板', MAP_SCENE: '地图场景' };
 
 function element(tag, name, text) {
   const node = document.createElement(tag);
@@ -87,6 +87,15 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     if (!online || !navigator.onLine) {
       status.textContent = '网络已断开。';
       panel.append(button('重试', () => show(kind)));
+      return;
+    }
+    if (kind === 'MAP_SCENE') {
+      heading.hidden = true;
+      const frame = element('iframe');
+      frame.title = '地图场景';
+      frame.src = '/fit-best/maps';
+      frame.style.cssText = 'display:block;border:0;width:100%;height:68vh;background:white';
+      panel.append(frame);
       return;
     }
     status.textContent = '正在加载内容…';
