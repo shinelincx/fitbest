@@ -62,6 +62,10 @@ public class Session {
     private Integer power;
 
     private Integer target;
+    private Integer sportTypeCode;
+    private Integer targetType;
+    @jakarta.persistence.Column(columnDefinition = "numeric")
+    private java.math.BigDecimal targetValue;
 
     private Boolean completed;
 

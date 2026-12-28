@@ -23,7 +23,7 @@ const workout = {
   calories: 32,
   cadence: 28,
   power: 128,
-  target: 1000,
+  target: 500, sportTypeCode: 2, targetType: 1, targetValue: 0.5,
   completed: false,
 } as const
 
@@ -101,6 +101,7 @@ it('导入验证备份记录，同一份备份重试使用同一恢复键', asyn
   expect(transport.request).toHaveBeenCalledTimes(2)
   for (const call of transport.request.mock.calls) {
     expect(call[0]).toBe('/sessions/restore')
+    expect(call[1].body).toMatchObject({ target: 500, sportTypeCode: 2, targetType: 1, targetValue: 0.5 })
     expect(call[1].headers['Idempotency-Key']).toBe(workout.id)
   }
   expect(api.readAllSessions()).toHaveLength(1)

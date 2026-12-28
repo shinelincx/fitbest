@@ -601,7 +601,7 @@ public class AdminService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> sessions(JwtCodec.AdminPayload admin, String gymId, String machineId,
-                                        UUID userId, boolean a1Acceptance, String app, String from, String to,
+                                        UUID userId, boolean a1Acceptance, Integer sportTypeCode, String app, String from, String to,
                                         String page, String pageSize) {
         int[] paging = pageParams(page, pageSize);
         List<UUID> gymScope = scopeGymIds(admin);
@@ -626,6 +626,7 @@ public class AdminService {
         Specification<Session> spec = (root, query, cb) -> {
             List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("a1Acceptance"), a1Acceptance));
+            if (sportTypeCode != null) predicates.add(cb.equal(root.get("sportTypeCode"), sportTypeCode));
             if (userId != null) predicates.add(cb.equal(root.get("userId"), userId));
             if (gymScope != null) {
                 predicates.add(gymScope.isEmpty() ? cb.disjunction() : root.get("gymId").in(gymScope));
@@ -663,6 +664,9 @@ public class AdminService {
             out.put("machineSerialNo", machine == null ? null : machine.getSerialNo());
             out.put("machineType", s.getMachineType().name());
             out.put("machineModel", s.getMachineModel());
+            out.put("sportTypeCode", s.getSportTypeCode());
+            out.put("targetType", s.getTargetType());
+            out.put("targetValue", s.getTargetValue());
             out.put("durationSec", s.getDurationSec());
             out.put("distanceM", s.getDistanceM());
             out.put("calories", s.getCalories());

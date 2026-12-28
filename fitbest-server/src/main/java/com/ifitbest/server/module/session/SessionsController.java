@@ -83,7 +83,15 @@ public class SessionsController {
         LocalDateTime startedAt,
         LocalDateTime endedAt,
         @Min(0) Integer target,
-        Boolean completed) {
+        Boolean completed,
+        @Min(1) @Max(7) Integer sportTypeCode,
+        @Min(1) @Max(3) Integer targetType,
+        @jakarta.validation.constraints.Positive BigDecimal targetValue) {
+    }
+
+    @GetMapping("sessions/sport-types")
+    public Map<String, Object> sportTypes() {
+        return SportTypes.dictionary();
     }
 
     @PostMapping("sessions")
@@ -122,7 +130,8 @@ public class SessionsController {
             body.durationSec(), body.distanceM(), body.calories(), body.avgHr(), body.avgSpeed(),
             body.cadence(), body.power(),
             body.source() == null ? SessionSource.ble : SessionSource.valueOf(body.source()),
-            body.startedAt(), body.endedAt(), body.target(), body.completed());
+            body.startedAt(), body.endedAt(), body.target(), body.completed(),
+            body.sportTypeCode(), body.targetType(), body.targetValue());
     }
 
     @GetMapping("sessions")

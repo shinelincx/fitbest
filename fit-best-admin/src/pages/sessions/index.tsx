@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useMachineTypes } from '@/hooks/useMachineTypes'
-import { Button, Checkbox, DatePicker, Form, Input, Table, Tag, Typography, message } from 'antd'
+import { Button, Checkbox, DatePicker, Form, Input, Select, Table, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import dayjs, { Dayjs } from 'dayjs'
-import { adminApi, type AdminSessionRow as SessionRow } from '@/api/admin'
+import { adminApi, type SportTypes, type AdminSessionRow as SessionRow } from '@/api/admin'
 import { exportCsvPages } from '@/utils/exportCsv'
 
 const { Text } = Typography
@@ -13,6 +13,7 @@ const SOURCE_LABELS: Record<string, string> = { ble: '蓝牙', sim: '模拟器',
 const PLATFORM_LABELS: Record<string, string> = { h5: 'H5', android: 'Android', ios: 'iOS', console: 'A1 仪表' }
 
 interface Filters {
+  sportTypeCode?: number
   gymId?: string
   machineId?: string
   userId?: string
@@ -22,6 +23,12 @@ interface Filters {
 
 export default function Sessions() {
   const { labels: machineTypeLabels } = useMachineTypes()
+  const [sports, setSports] = useState<SportTypes>({ items: [], targetTypes: [] })
+  const sportLabel = (row: SessionRow) => sports.items.find(s => s.sportTypeCode === row.sportTypeCode)?.label ?? '未分类'
+  const goalLabel = (row: SessionRow) => {
+    const goal = sports.targetTypes.find(t => t.targetType === row.targetType)
+    return goal ? `${goal.label} ${row.targetValue} ${goal.unit}` : ''
+  }
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [form] = Form.useForm<Filters>()
@@ -33,6 +40,7 @@ export default function Sessions() {
 
   const paramsOf = (filters: Filters) => {
     const params: Record<string, string | number | boolean> = {}
+    if (filters.sportTypeCode) params.sportTypeCode = filters.sportTypeCode
     if (filters.gymId) params.gymId = filters.gymId
     if (filters.machineId) params.machineId = filters.machineId
     if (filters.userId?.trim()) params.userId = filters.userId.trim()
@@ -48,6 +56,7 @@ export default function Sessions() {
     setLoading(true)
     try {
       const res = await adminApi.sessions({ ...paramsOf(filters), page: nextPage, pageSize: nextSize })
+      if (res.sportTypes) setSports(res.sportTypes)
       setData(res.items)
       setTotal(res.total)
       setPage(res.page)
@@ -72,13 +81,15 @@ export default function Sessions() {
       await exportCsvPages(
         message,
         '训练记录',
-        ['用户', '器械类型', '器械型号', '序列号', acceptance ? '时长(秒)' : '时长(分钟)', acceptance ? '距离(m)' : '距离(km)', '千卡', '平均心率', '采集方式', '客户端来源', '开始时间'],
+        ['用户', '器械类型', '器械型号', '序列号', '运动方式', '训练目标', acceptance ? '时长(秒)' : '时长(分钟)', acceptance ? '距离(m)' : '距离(km)', '千卡', '平均心率', '采集方式', '客户端来源', '开始时间'],
         (page, pageSize) => adminApi.sessions({ ...paramsOf(applied), page, pageSize }),
         (row) => [
           row.userNickname,
           machineTypeLabels[row.machineType] || row.machineType,
           row.machineModel,
           row.machineSerialNo,
+          sportLabel(row),
+          goalLabel(row),
           acceptance ? row.durationSec : Math.round(row.durationSec / 60),
           acceptance ? row.distanceM : (row.distanceM / 1000).toFixed(2),
           row.calories,
@@ -94,6 +105,8 @@ export default function Sessions() {
   }
 
   const columns: ColumnsType<SessionRow> = [
+    { title: '运动方式', key: 'sport', width: 110, render: (_, row) => sportLabel(row) },
+    { title: '训练目标', key: 'goal', width: 150, render: (_, row) => goalLabel(row) || '—' },
     {
       title: '用户',
       dataIndex: 'userNickname',
@@ -184,6 +197,10 @@ export default function Sessions() {
         className="admin-filters"
         onFinish={(values) => fetchList(values)}
       >
+        <Form.Item name="sportTypeCode" label="运动方式">
+          <Select allowClear placeholder="全部" style={{ width: 130 }}
+            options={sports.items.map(s => ({ value: s.sportTypeCode, label: s.label }))} />
+        </Form.Item>
         <Form.Item name="gymId" label="门店 ID">
           <Input placeholder="门店 ID" style={{ width: 180 }} allowClear />
         </Form.Item>
@@ -226,7 +243,7 @@ export default function Sessions() {
         columns={columns}
         dataSource={data}
         loading={loading}
-        scroll={{ x: 1210 }}
+        scroll={{ x: 1470 }}
         pagination={{
           current: page,
           pageSize,

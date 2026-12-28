@@ -135,7 +135,7 @@ export default function MachineTrain() {
   const accRef = useRef({ speed: 0, speedN: 0, cadence: 0, cadenceN: 0, power: 0, powerN: 0, hr: 0, hrN: 0 })
   const sampleRef = useRef<Pick<DeviceMetrics, 'speed' | 'cadence' | 'power'> & { hr: number }>({ hr: 0 })
   const autoRef = useRef(false)
-  const workoutRef = useRef<{ id: string; startedAt: string; owner: ReturnType<typeof getMachineSessionOwner> } | null>(null)
+  const workoutRef = useRef<{ sport: Pick<MachineSession, 'sportTypeCode' | 'targetType' | 'targetValue'>; id: string; startedAt: string; owner: ReturnType<typeof getMachineSessionOwner> } | null>(null)
   const resultRef = useRef<MachineSession | null>(null)
   const finishingRef = useRef(false)
   const phaseRef = useRef<'work' | 'rest'>('work')
@@ -400,7 +400,13 @@ export default function MachineTrain() {
       controlPending.current = false
       setLocalCountdown(null)
     }
-    workoutRef.current = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), owner: getMachineSessionOwner() }
+    const sport = {
+      free: { sportTypeCode: 1 },
+      distance: { sportTypeCode: 2, targetType: 1, targetValue: distanceTarget / 1000 },
+      time: { sportTypeCode: 2, targetType: 2, targetValue: timeTarget / 60 },
+      interval: { sportTypeCode: 6 },
+    }[mode]
+    workoutRef.current = { sport, id: crypto.randomUUID(), startedAt: new Date().toISOString(), owner: getMachineSessionOwner() }
     resultRef.current = null
     accRef.current = { speed: 0, speedN: 0, cadence: 0, cadenceN: 0, power: 0, powerN: 0, hr: 0, hrN: 0 }
     autoRef.current = false
@@ -413,7 +419,7 @@ export default function MachineTrain() {
     setStartBaselinePending(true)
     setPaused(false)
     setRunning(true)
-  }, [requestWorkoutStart, t, toast])
+  }, [distanceTarget, mode, requestWorkoutStart, t, timeTarget, toast])
 
   const togglePause = useCallback(async () => {
     if (controlPending.current || finishingRef.current) return
@@ -467,6 +473,7 @@ export default function MachineTrain() {
       }
       const avg = (sum: number, n: number) => (n > 0 ? Math.round((sum / n) * 10) / 10 : 0)
       const record: MachineSession = resultRef.current ?? {
+        ...workout.sport,
         id: workout.id,
         date: workout.startedAt,
         endedAt: new Date().toISOString(),

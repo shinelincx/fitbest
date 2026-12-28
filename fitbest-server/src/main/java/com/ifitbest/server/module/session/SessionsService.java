@@ -65,6 +65,9 @@ public class SessionsService {
         out.put("cadence", s.getCadence());
         out.put("power", s.getPower());
         out.put("target", s.getTarget());
+        out.put("sportTypeCode", s.getSportTypeCode());
+        out.put("targetType", s.getTargetType());
+        out.put("targetValue", s.getTargetValue());
         out.put("completed", s.getCompleted());
         out.put("source", s.getSource().name());
         if (s.isA1Acceptance()) out.put("clientPlatform", "console");
@@ -78,7 +81,14 @@ public class SessionsService {
     public record CreateInput(UUID machineId, UUID gymId, MachineType machineType, String machineModel,
                               String mode, int durationSec, int distanceM, int calories, Integer avgHr,
                               BigDecimal avgSpeed, Integer cadence, Integer power, SessionSource source,
-                              LocalDateTime startedAt, LocalDateTime endedAt, Integer target, Boolean completed) {
+                              LocalDateTime startedAt, LocalDateTime endedAt, Integer target, Boolean completed,
+                              Integer sportTypeCode, Integer targetType, BigDecimal targetValue) {
+        public CreateInput {
+            boolean goal = Integer.valueOf(2).equals(sportTypeCode);
+            if (goal != (targetType != null) || goal != (targetValue != null)) {
+                throw BizException.badRequest("仅设定目标训练需要同时提交目标类型和目标值");
+            }
+        }
     }
 
     @Transactional
@@ -105,7 +115,7 @@ public class SessionsService {
         CreateInput input = new CreateInput(machine.getId(), machine.getGymId(), MachineType.treadmill, null,
             "free", seconds, meters, calories, null, speed, null, null, SessionSource.sim,
             LocalDateTime.ofInstant(start, ZoneOffset.UTC), LocalDateTime.ofInstant(end, ZoneOffset.UTC),
-            null, true);
+            null, true, null, null, null);
         return store(userId, trainingId.toString(), input, false, true);
     }
 
@@ -176,6 +186,9 @@ public class SessionsService {
         session.setCadence(input.cadence());
         session.setPower(input.power());
         session.setTarget(input.target());
+        session.setSportTypeCode(input.sportTypeCode());
+        session.setTargetType(input.targetType());
+        session.setTargetValue(input.targetValue());
         session.setCompleted(input.completed());
         session.setSource(input.source() == null ? SessionSource.ble : input.source());
         session.setA1Acceptance(a1Acceptance);

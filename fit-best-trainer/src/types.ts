@@ -47,6 +47,9 @@ export interface MachineSession {
   power: number // W
   calories: number
   avgHr: number
+  sportTypeCode?: number
+  targetType?: number
+  targetValue?: number
   target?: number // 目标距离(m) 或 目标时间(s) 或 间歇组数
   completed: boolean
   syncState?: 'pending' | 'failed'

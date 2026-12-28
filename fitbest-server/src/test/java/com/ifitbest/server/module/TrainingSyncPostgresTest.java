@@ -541,6 +541,36 @@ class TrainingSyncPostgresTest {
     }
 
     @Test
+    void preservesSportTypesAndRejectsPartialGoals() {
+        String path = "/api/v1/sessions";
+        String base = "{\"machineType\":\"spin\",\"durationSec\":1800,\"distanceM\":500,\"calories\":10,\"sportTypeCode\":";
+        for (int code = 1; code <= 7; code++) {
+            if (code == 2) continue;
+            assertThat(post(path, base + code + "}", UUID.randomUUID().toString()).get("sportTypeCode")).isEqualTo(code);
+        }
+        var dictionary = exchange(path + "/sport-types", HttpMethod.GET, null).getBody();
+        assertThat((List<?>) dictionary.get("items")).hasSize(7);
+        int type = 0;
+        for (double value : new double[]{0.5, 30, 300}) {
+            String body = base + "2,\"targetType\":" + (++type) + ",\"targetValue\":" + value + "}";
+            String key = UUID.randomUUID().toString();
+            var saved = post(path, body, key);
+            assertThat(exchange(path + "?ref=" + saved.get("id"), HttpMethod.DELETE, null).getStatusCode().is2xxSuccessful()).isTrue();
+            var restored = post(path + "/restore", body, key);
+            assertThat(restored.get("targetValue")).isEqualTo(saved.get("targetValue"));
+            var history = exchange(path + "?range=all", HttpMethod.GET, null).getBody();
+            assertThat((List<?>) history.get("items")).anyMatch(item -> item instanceof Map<?, ?> row
+                && restored.get("id").equals(row.get("id")) && saved.get("targetValue").equals(row.get("targetValue")));
+            assertThat(((Number) saved.get("targetValue")).doubleValue()).isEqualTo(value);
+            assertThat(saved.get("targetType")).isEqualTo(type);
+            assertThat(saved.get("distanceM")).isEqualTo(500);
+        }
+        for (String tail : List.of("2}", "8}", "3,\"targetType\":1}", "2,\"targetValue\":1}")) {
+            assertThat(exchange(path, HttpMethod.POST, base + tail, UUID.randomUUID().toString()).getStatusCode().value()).isEqualTo(400);
+        }
+    }
+
+    @Test
     void walksPastFiftySessionsEvenWhenStartTimesAreIdentical() {
         List<UUID> expectedIds = new java.util.ArrayList<>();
         for (int i = 0; i < 53; i++) {

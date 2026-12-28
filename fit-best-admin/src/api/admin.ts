@@ -47,7 +47,15 @@ export interface AdminUserRow {
   identities: Array<{ type: string; identifier: string; verifiedAt: string | null }>
 }
 
+export interface SportTypes {
+  items: { sportTypeCode: number; label: string }[]
+  targetTypes: { targetType: number; label: string; unit: string }[]
+}
+
 export interface AdminSessionRow {
+  sportTypeCode?: number | null
+  targetType?: number | null
+  targetValue?: number | null
   id: string
   userId: string | null
   userNickname: string
@@ -173,6 +181,7 @@ export const adminApi = {
   userDetail: (id: string, app?: string) =>
     http.get<AdminUserDetail>(`/admin/users/${id}`, { params: app ? { app } : {} }),
   sessions: (params: {
+    sportTypeCode?: number
     gymId?: string
     machineId?: string
     userId?: string
@@ -182,7 +191,7 @@ export const adminApi = {
     to?: string
     page?: number
     pageSize?: number
-  }, signal?: AbortSignal) => http.get<Paginated<AdminSessionRow>>('/admin/sessions', { params, signal }),
+  }, signal?: AbortSignal) => http.get<Paginated<AdminSessionRow> & { sportTypes: SportTypes }>('/admin/sessions', { params, signal }),
   trainingRecords: (params: {
     app?: string
     userId?: string

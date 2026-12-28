@@ -141,6 +141,7 @@ public class AdminController {
 
     @GetMapping("sessions")
     public Map<String, Object> sessions(@CurrentAdmin JwtCodec.AdminPayload payload,
+                                        @RequestParam(required = false) Integer sportTypeCode,
                                         @RequestParam(required = false) String gymId,
                                         @RequestParam(required = false) String machineId,
                                         @RequestParam(required = false) UUID userId,
@@ -150,7 +151,10 @@ public class AdminController {
                                         @RequestParam(required = false) String to,
                                         @RequestParam(required = false) String page,
                                         @RequestParam(required = false) String pageSize) {
-        return admin.sessions(payload, gymId, machineId, userId, a1Acceptance, app, from, to, page, pageSize);
+        var result = new java.util.LinkedHashMap<>(admin.sessions(payload, gymId, machineId, userId,
+            a1Acceptance, sportTypeCode, app, from, to, page, pageSize));
+        result.put("sportTypes", com.ifitbest.server.module.session.SportTypes.dictionary());
+        return result;
     }
 
     @GetMapping("training-records")

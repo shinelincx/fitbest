@@ -48,6 +48,9 @@ interface CloudSession {
   power?: number | null
   startedAt: string
   endedAt?: string | null
+  sportTypeCode?: number | null
+  targetType?: number | null
+  targetValue?: number | null
   target?: number | null
   completed?: boolean | null
 }
@@ -69,6 +72,9 @@ function fromCloud(s: CloudSession): MachineSession {
     power: s.power ?? 0,
     calories: s.calories,
     avgHr: s.avgHr ?? 0,
+    sportTypeCode: s.sportTypeCode ?? undefined,
+    targetType: s.targetType ?? undefined,
+    targetValue: s.targetValue ?? undefined,
     target: s.target ?? undefined,
     completed: s.completed ?? true,
   }
@@ -87,6 +93,9 @@ function toCloud(s: MachineSession) {
     power: s.power > 0 ? Math.round(s.power) : undefined,
     startedAt: s.date,
     endedAt: s.endedAt ?? s.date,
+    sportTypeCode: s.sportTypeCode ?? undefined,
+    targetType: s.targetType ?? undefined,
+    targetValue: s.targetValue ?? undefined,
     target: s.target,
     completed: s.completed,
     source: 'ble' as const,
@@ -307,6 +316,13 @@ export function parseSessionBackup(list: unknown[]): MachineSession[] {
       || typeof s.distanceM !== 'number' || !Number.isFinite(s.distanceM)) {
       throw new Error('备份包含无效的器械训练记录')
     }
+    const code = s.sportTypeCode
+    const validGoal = [1, 2, 3].includes(s.targetType ?? 0) && typeof s.targetValue === 'number'
+      && Number.isFinite(s.targetValue) && s.targetValue > 0
+    if ((code != null && (!Number.isInteger(code) || code < 1 || code > 7))
+      || (code === 2 ? !validGoal : s.targetType != null || s.targetValue != null)) {
+      throw new Error('备份包含无效的运动方式或目标')
+    }
     const number = (value: number | undefined) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
     byId.set(s.id, {
       id: s.id, date: new Date(s.date).toISOString(), machine: s.machine,
@@ -317,6 +333,9 @@ export function parseSessionBackup(list: unknown[]): MachineSession[] {
       calories: Math.round(number(s.calories)), avgHr: number(s.avgHr), avgSpeed: number(s.avgSpeed),
       cadence: number(s.cadence), power: number(s.power),
       completed: s.completed !== false,
+      sportTypeCode: s.sportTypeCode ?? undefined,
+      targetType: s.targetType ?? undefined,
+      targetValue: s.targetValue ?? undefined,
       target: Number.isFinite(s.target) ? Math.round(number(s.target)) : undefined,
     })
   }
