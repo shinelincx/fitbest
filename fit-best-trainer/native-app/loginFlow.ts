@@ -23,7 +23,8 @@ const previous: Partial<Record<LoginStep, LoginStep>> = {
 }
 
 export function isWechatTestBuild(applicationId: string | null, version: string | null) {
-  return applicationId === expo.android.package && version === expo.version + '-wechat'
+  return applicationId === expo.android.package
+    && (version === expo.version + '-wechat' || version === expo.version + '-metro')
 }
 
 // An email address is verified by code only when recovering an existing account.

@@ -361,6 +361,7 @@
   "微信授权失败，请重试": "WeChat-Autorisierung fehlgeschlagen. Bitte erneut versuchen.",
   "微信授权成功，首次使用请验证手机号": "WeChat erfolgreich autorisiert. Bei der ersten Nutzung bitte die Handynummer bestätigen.",
   "微信授权登录": "Mit WeChat autorisieren und anmelden",
+  "微信一键登录": "Mit WeChat anmelden",
   "微信登录成功": "Anmeldung mit WeChat erfolgreich",
   "心率区间": "Herzfrequenzzone",
   "心率带": "Herzfrequenzgurt",

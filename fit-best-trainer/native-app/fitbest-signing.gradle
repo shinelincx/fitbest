@@ -1,21 +1,16 @@
-// The store and Metro builds coexist on QA phones. Never sign a debuggable
-// build with the store key or install it over a user's store app.
-androidComponents.onVariants(androidComponents.selector().all()) { variant ->
-    if (variant.buildType in ['debug', 'debugOptimized']) {
-        variant.applicationId.set('com.ifitbest.app')
-    }
-}
-def devKey = new File(System.getProperty('user.home'), '.android/debug.keystore')
-if (devKey.isFile()) android.signingConfigs.debug.storeFile = devKey
-
-// Override Expo's default release -> debug mapping even on machines without
-// credentials. AGP must fail release signing if the store is unavailable.
+// All variants inherit the Expo Android applicationId. Local Metro installs
+// update the same app as the WeChat test build. Never distribute a debug APK.
 def releaseKey = android.signingConfigs.create('fitbestRelease')
-android.buildTypes.release.signingConfig = releaseKey
-// Explicit opt-in for a signed WeChat integration build. Metro and normal
-// releases never inherit this setting from the JS bundle cache.
-if (providers.gradleProperty('fitbestWechatTest').orNull == 'true') {
-    android.buildTypes.release.versionNameSuffix = '-wechat'
+def wechatTest = providers.gradleProperty('fitbestWechatTest').orNull == 'true'
+android.buildTypes.configureEach { type ->
+    if (type.name in ['debug', 'debugOptimized', 'release']) {
+        type.signingConfig = releaseKey
+        if (type.name != 'release') {
+            type.versionNameSuffix = '-metro'
+        } else if (wechatTest) {
+            type.versionNameSuffix = '-wechat'
+        }
+    }
 }
 def location = new File(rootDir.parentFile, '.android-signing-dir')
 def folder = providers.environmentVariable('FITBEST_ANDROID_SIGNING_DIR').orNull ?:
@@ -48,7 +43,7 @@ if (folder) {
     releaseKey.storePassword = password
     releaseKey.keyPassword = password
 } else {
-    tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    tasks.matching { it.name in ['preDebugBuild', 'preDebugOptimizedBuild', 'preReleaseBuild'] }.configureEach {
         doFirst { throw new GradleException('Set FITBEST_ANDROID_SIGNING_DIR or native-app/.android-signing-dir') }
     }
 }

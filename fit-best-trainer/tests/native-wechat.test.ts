@@ -105,8 +105,8 @@ it('微信未启用时手机和邮箱表单都隐藏其他登录方式，保留�
   expect(loginFlow('recoverEmail').codeStep).toBe('recoverEmailCode')
 })
 
-it('仅指定 Android 联调包在登录表单显示微信，普通包和验证码等步骤保持隐藏', () => {
-  const version = expo.version + '-wechat'
+it.each(['-metro', '-wechat'])('Android %s 联调包在登录表单显示微信，普通包和验证码等步骤保持隐藏', suffix => {
+  const version = expo.version + suffix
   expect(isWechatTestBuild('com.ifitbest.app', version)).toBe(false)
   expect(isWechatTestBuild('com.fitbest.www', expo.version)).toBe(false)
   expect(isWechatTestBuild(null, null)).toBe(false)

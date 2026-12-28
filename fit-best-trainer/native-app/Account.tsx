@@ -51,7 +51,8 @@ export default function Account({ onSignedIn, onRecover }: {
   const [region, setRegion] = useState(false)
   const target = phone ? account.trim() : normalizeEmail(account)
   const cooldown = useCodeCooldown(`${binding ? 'bind' : 'login'}:${contact}:${target}`)
-  const [pending, setPending] = useState(false)
+  const [pendingAction, setPendingAction] = useState<'form' | 'wechat'>()
+  const pending = !!pendingAction
   const [error, setError] = useState<{ field: ErrorField; message: string }>()
   const inFlight = useRef(false)
   useEffect(() => () => authorization?.abort(), [authorization])
@@ -115,13 +116,13 @@ export default function Account({ onSignedIn, onRecover }: {
   }
 
   async function startWechat() {
-    if (!showOtherMethods || pending || inFlight.current || (step !== 'phone' && step !== 'email')) return
+    if (!entry || !showOtherMethods || pending || inFlight.current || (step !== 'phone' && step !== 'email')) return
     Keyboard.dismiss()
     if (!agreed) return setError({ field: 'agreement', message: '请先阅读并同意用户协议与隐私政策' })
     const controller = new AbortController()
     inFlight.current = true
     setAuthorization(controller)
-    setPending(true)
+    setPendingAction('wechat')
     setError(undefined)
     try {
       const authCode = await authorizeWechat(controller.signal)
@@ -143,7 +144,7 @@ export default function Account({ onSignedIn, onRecover }: {
     } finally {
       inFlight.current = false
       setAuthorization(undefined)
-      setPending(false)
+      setPendingAction(undefined)
     }
   }
 
@@ -161,7 +162,7 @@ export default function Account({ onSignedIn, onRecover }: {
     if (invalid) return setError({ field: 'account', message: invalid })
     if (!agreed) return setError({ field: 'agreement', message: '请先阅读并同意用户协议与隐私政策' })
     inFlight.current = true
-    setPending(true)
+    setPendingAction('form')
     setError(undefined)
     try {
       if (binding) {
@@ -180,7 +181,7 @@ export default function Account({ onSignedIn, onRecover }: {
       setError({ field: mode === 'password' ? 'password' : 'code', message: reason instanceof Error ? reason.message : '登录失败' })
     } finally {
       inFlight.current = false
-      setPending(false)
+      setPendingAction(undefined)
     }
   }
 
@@ -199,7 +200,7 @@ export default function Account({ onSignedIn, onRecover }: {
     }
     Keyboard.dismiss()
     inFlight.current = true
-    setPending(true)
+    setPendingAction('form')
     setError(undefined)
     try {
       const result = await (binding ? sendWechatBindCode(target) : phone ? sendSmsCode(target) : sendEmailCode(target))
@@ -210,7 +211,7 @@ export default function Account({ onSignedIn, onRecover }: {
       setError({ field: enteringCode ? 'code' : 'account', message: reason instanceof Error ? reason.message : '获取验证码失败' })
     } finally {
       inFlight.current = false
-      setPending(false)
+      setPendingAction(undefined)
     }
   }
 
@@ -245,6 +246,18 @@ export default function Account({ onSignedIn, onRecover }: {
     </View>
     {fieldError('agreement')}
   </View>
+
+  const policyModal = policy && <Modal visible animationType="slide" onRequestClose={() => setPolicy(undefined)}>
+    <SafeAreaView style={d.screen}>
+      <DetailHeader title={t(policy)} onBack={() => setPolicy(undefined)}/>
+      <ScrollView contentContainerStyle={d.content}>
+        {legalSections.filter(section => section.title === (policy === '隐私政策' ? '隐私说明' : '用户协议')).map(section =>
+          <View key={section.title} style={d.card}>
+            {section.body.map(line => <Text key={line} style={styles.paragraph}>{t(line)}</Text>)}
+          </View>)}
+      </ScrollView>
+    </SafeAreaView>
+  </Modal>
 
   return <SafeAreaView style={styles.page}>
     <View style={styles.header}>
@@ -302,9 +315,9 @@ export default function Account({ onSignedIn, onRecover }: {
           <Pressable accessibilityRole="button" disabled={disabled || emailRegistration}
             accessibilityState={{ busy: pending, disabled: disabled || emailRegistration }}
             style={({ pressed }) => [styles.primary, step === 'phone' && styles.phoneButton, registering && !phone && styles.registerButton,
-              disabled && !pending && styles.disabled, pressed && styles.pressed]}
+              disabled && pendingAction !== 'form' && styles.disabled, pressed && styles.pressed]}
             onPress={() => { Keyboard.dismiss(); void (usesPassword ? signIn(password) : sendCode()) }}>
-            {pending && !authorization ? <ActivityIndicator color="#fff"/> : <Text style={[styles.primaryText, disabled && styles.disabledText]}>{t(action)}</Text>}
+            {pendingAction === 'form' ? <ActivityIndicator color="#fff"/> : <Text style={[styles.primaryText, disabled && styles.disabledText]}>{t(action)}</Text>}
           </Pressable>
           {usesPassword && !registering && <Pressable style={styles.help} accessibilityRole="button" disabled={pending}
             onPress={() => go(phone ? 'recoverPhone' : 'recoverEmail')}>
@@ -317,14 +330,14 @@ export default function Account({ onSignedIn, onRecover }: {
         </View>
         <View style={[styles.footer, { paddingBottom: Math.max(16, 59 - insets.bottom) }]}>
           {agreement}
-          {showOtherMethods && !registering && <>
+          {showOtherMethods && <>
             <Text style={styles.other}>{t('其他登录方式')}</Text>
-            <View style={styles.methods}>
-              <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '微信授权登录')} style={styles.method}
-                disabled={pending && !authorization} onPress={() => authorization ? authorization.abort() : void startWechat()}>
-                {authorization ? <ActivityIndicator color="#07c160"/> : <WechatMark/>}
-              </Pressable>
-            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '微信一键登录')}
+              accessibilityState={{ busy: pendingAction === 'wechat' }} disabled={pending && !authorization}
+              onPress={() => authorization ? authorization.abort() : void startWechat()}
+              style={({ pressed }) => [styles.method, pressed && styles.pressed]}>
+              {pendingAction === 'wechat' ? <ActivityIndicator color="#07c160"/> : <WechatMark/>}
+            </Pressable>
           </>}
         </View>
       </>}
@@ -344,17 +357,7 @@ export default function Account({ onSignedIn, onRecover }: {
         <Text style={styles.caption} selectable>https://cloud.thinkfiter.com/fitbestwebsite/#contact</Text>
       </View>
     </ServiceSheet>}
-    {policy && <Modal visible animationType="slide" onRequestClose={() => setPolicy(undefined)}>
-      <SafeAreaView style={d.screen}>
-        <DetailHeader title={t(policy)} onBack={() => setPolicy(undefined)}/>
-        <ScrollView contentContainerStyle={d.content}>
-          {legalSections.filter(section => section.title === (policy === '隐私政策' ? '隐私说明' : '用户协议')).map(section =>
-            <View key={section.title} style={d.card}>
-              {section.body.map(line => <Text key={line} style={styles.paragraph}>{t(line)}</Text>)}
-            </View>)}
-        </ScrollView>
-      </SafeAreaView>
-    </Modal>}
+    {policyModal}
   </SafeAreaView>
 }
 
@@ -400,8 +403,8 @@ const styles = StyleSheet.create({
   legal: { justifyContent: 'center', minHeight: 36 },
   link: { fontSize: 14, color: '#ed2335', lineHeight: 20, fontWeight: '500' },
   other: { marginTop: 18, fontSize: 15, lineHeight: 21, color: '#8f9094', textAlign: 'center' },
-  methods: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 16 },
-  method: { width: 45, height: 45, borderRadius: 23, backgroundColor: '#f5f5f6', justifyContent: 'center', alignItems: 'center' },
+  method: { alignSelf: 'center', marginTop: 16, width: 45, height: 45, borderRadius: 23, backgroundColor: '#f5f5f6',
+    justifyContent: 'center', alignItems: 'center' },
   paragraph: { color: '#484a50', fontSize: 14, lineHeight: 23 },
   grow: { flex: 1 },
 })

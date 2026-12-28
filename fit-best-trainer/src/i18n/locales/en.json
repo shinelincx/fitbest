@@ -361,6 +361,7 @@
   "微信授权失败，请重试": "WeChat authorization failed. Please try again.",
   "微信授权成功，首次使用请验证手机号": "WeChat authorized. Verify your phone number to continue for first-time use.",
   "微信授权登录": "Sign In with WeChat",
+  "微信一键登录": "Sign in with WeChat",
   "微信登录成功": "Signed in with WeChat",
   "心率区间": "Heart Rate Zones",
   "心率带": "Heart Rate Strap",
