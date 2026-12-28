@@ -127,6 +127,18 @@ class DeploymentTest(unittest.TestCase):
             self.assertEqual((path / ".fitbest-current").resolve(), path / ".fitbest-releases/1-1")
 
 
+            archive = path / "upload-5.tar"
+            with tarfile.open(archive, "w") as tar:
+                tar.add(config, arcname=".env")
+            result = subprocess.run(
+                ["bash", str(REMOTE), str(path), str(archive), "server", "ghcr.io/example/test",
+                 "sha-test", "5", "1", "server-digest", "web-digest", "true"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((path / ".fitbest-current/.env").read_text(), released_env)
+
+
 class ImageRelayTest(unittest.TestCase):
     def test_manifest_index_selects_and_verifies_platform_manifest(self):
         manifest = json.dumps({

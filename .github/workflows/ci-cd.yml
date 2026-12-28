@@ -2,6 +2,11 @@ name: FITBEST CI/CD
 
 on:
   workflow_dispatch:
+    inputs:
+      reuse_current_env:
+        description: Reuse the active host configuration unchanged for a code-only release
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
   push:
@@ -158,6 +163,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 32
     env:
+      FITBEST_REUSE_CURRENT_ENV: ${{ inputs.reuse_current_env || false }}
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
       DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
       DEPLOY_USER: ${{ vars.DEPLOY_USER }}

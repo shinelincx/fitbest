@@ -16,7 +16,11 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
 printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
-printf '%s' "$FITBEST_PRODUCTION_ENV" > "$work/.env"
+if [[ ${FITBEST_REUSE_CURRENT_ENV:-false} == true ]]; then
+  : > "$work/.env"
+else
+  printf '%s' "$FITBEST_PRODUCTION_ENV" > "$work/.env"
+fi
 if [[ $(tail -c 1 "$work/.env" | wc -l) -eq 0 ]]; then printf '\n' >> "$work/.env"; fi
 cp fitbest-server/docker-compose{.yml,.release.yml,.registry.yml} "$work/"
 cp fitbest-server/deploy/pull-ghcr-images.py "$work/"
@@ -28,7 +32,7 @@ if [[ ${FITBEST_LOCKER_BROKER_ENABLED:-} == true ]]; then
 fi
 tar -C "$work" -cf - .env docker-compose.yml docker-compose.release.yml docker-compose.registry.yml pull-ghcr-images.py |
   ssh "${ssh_options[@]}" "$target" "umask 077; mkdir -p '$DEPLOY_PATH'; cat > '$archive'"
-ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$archive" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_IMAGE_NAMESPACE" "$FITBEST_RELEASE_TAG" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$FITBEST_SERVER_DIGEST" "$FITBEST_WEB_DIGEST" < fitbest-server/deploy/github-actions-remote.sh
+ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$archive" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_IMAGE_NAMESPACE" "$FITBEST_RELEASE_TAG" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$FITBEST_SERVER_DIGEST" "$FITBEST_WEB_DIGEST" "${FITBEST_REUSE_CURRENT_ENV:-false}" < fitbest-server/deploy/github-actions-remote.sh
 
 if [[ -n ${FITBEST_LOCKER_PILOT_GYM_CODE:-} ]]; then
   [[ $FITBEST_LOCKER_PILOT_GYM_CODE =~ ^[A-Za-z0-9_-]{1,24}$ ]]

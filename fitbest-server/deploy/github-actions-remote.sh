@@ -18,7 +18,12 @@ locker_env="$path/.fitbest-locker-broker/app.env"
 vendor_env="$path/.fitbest-locker-broker/vendor.env"
 # The host-only overlay is created after the app network proves the vendor TLS route.
 locker_protocol=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?FITBEST_LOCKER_MQTT_PROTOCOL[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\2/p' "$release/.env" | tail -n 1)
-if [[ -r $vendor_env ]]; then
+if [[ ${10:-false} == true ]]; then
+  # Use the complete active file including its existing host-only overlays.
+  [[ -L $path/.fitbest-current && -s $path/.fitbest-current/.env ]] || exit 1
+  install -m 600 "$path/.fitbest-current/.env" "$release/.env"
+  cmp -s "$path/.fitbest-current/.env" "$release/.env"
+elif [[ -r $vendor_env ]]; then
   cat "$vendor_env" >> "$release/.env"
 elif [[ -r $locker_env && $locker_protocol != vendor && $locker_protocol != '"vendor"' && $locker_protocol != "'vendor'" ]]; then
   cat "$locker_env" >> "$release/.env"
@@ -43,7 +48,7 @@ if [[ -L $path/.fitbest-current ]]; then
     exit 1
   fi
 fi
-if (( $# == 9 )); then
+if (( $# == 9 || $# == 10 )); then
   python3 "$release/pull-ghcr-images.py" "$namespace" "$tag" "$8" "$9"
 elif (( $# != 7 )); then
   echo 'Both published image digests are required.' >&2
