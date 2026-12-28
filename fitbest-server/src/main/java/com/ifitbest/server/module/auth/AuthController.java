@@ -125,8 +125,12 @@ public class AuthController {
 
     @PostMapping("wechat/login")
     public Map<String, Object> wechatLogin(@Valid @RequestBody WechatLoginBody body, HttpServletRequest request) {
-        return auth.loginWithWechat(body.code(),
-            body.client() == null ? "app" : body.client(), body.device(), AuthService.clientIp(request));
+        String client = body.client();
+        if (client == null || client.isBlank()) {
+            String referer = request.getHeader("Referer");
+            client = referer != null && referer.startsWith("https://servicewechat.com/") ? "miniprogram" : "app";
+        }
+        return auth.loginWithWechat(body.code(), client, body.device(), AuthService.clientIp(request));
     }
 
     @PostMapping("wechat/phone")

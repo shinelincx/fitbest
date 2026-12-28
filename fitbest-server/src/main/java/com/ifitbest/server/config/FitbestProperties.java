@@ -113,6 +113,8 @@ public class FitbestProperties {
     public static class Wechat {
         private String appId = "";
         private String appSecret = "";
+        private String miniAppId = "";
+        private String miniAppSecret = "";
         private String webAppId = "";
         private String webAppSecret = "";
 
@@ -120,6 +122,10 @@ public class FitbestProperties {
         public void setAppId(String v) { this.appId = v; }
         public String getAppSecret() { return appSecret; }
         public void setAppSecret(String v) { this.appSecret = v; }
+        public String getMiniAppId() { return miniAppId; }
+        public void setMiniAppId(String v) { this.miniAppId = v; }
+        public String getMiniAppSecret() { return miniAppSecret; }
+        public void setMiniAppSecret(String v) { this.miniAppSecret = v; }
         public String getWebAppId() { return webAppId; }
         public void setWebAppId(String v) { this.webAppId = v; }
         public String getWebAppSecret() { return webAppSecret; }

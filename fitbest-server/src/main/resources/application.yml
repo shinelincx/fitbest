@@ -89,6 +89,8 @@ fitbest:
   wechat:
     app-id: ${WECHAT_APP_ID:}
     app-secret: ${WECHAT_APP_SECRET:}
+    mini-app-id: ${WECHAT_MINI_APP_ID:}
+    mini-app-secret: ${WECHAT_MINI_APP_SECRET:}
     web-app-id: ${WECHAT_WEB_APP_ID:}
     web-app-secret: ${WECHAT_WEB_APP_SECRET:}
   aliyun:
