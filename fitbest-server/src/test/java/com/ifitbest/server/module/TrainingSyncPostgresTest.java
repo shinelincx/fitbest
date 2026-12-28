@@ -565,6 +565,22 @@ class TrainingSyncPostgresTest {
             assertThat(saved.get("targetType")).isEqualTo(type);
             assertThat(saved.get("distanceM")).isEqualTo(500);
         }
+        UUID org = UUID.randomUUID();
+        String login = "sport-" + org.toString().substring(0, 8);
+        seedAdmin(org, login, login, "super", false, false);
+        try {
+            String token = adminLogin(login, "Regression password 42");
+            for (int code : List.of(2, 3, 5, 6)) {
+                String url = "/api/v1/admin/sessions?userId=" + userId + "&pageSize=1&sportTypeCode=" + code;
+                var page = (Map<?, ?>) adminExchange(token, HttpMethod.GET, url, null).getBody();
+                assertThat(page.get("total")).isEqualTo(code == 2 ? 3 : 1);
+                var rows = (List<?>) page.get("items");
+                assertThat(rows).hasSize(1);
+                assertThat(((Map<?, ?>) rows.get(0)).get("sportTypeCode")).isEqualTo(code);
+            }
+        } finally {
+            removeAdminOrg(org);
+        }
         for (String tail : List.of("2}", "8}", "3,\"targetType\":1}", "2,\"targetValue\":1}")) {
             assertThat(exchange(path, HttpMethod.POST, base + tail, UUID.randomUUID().toString()).getStatusCode().value()).isEqualTo(400);
         }
