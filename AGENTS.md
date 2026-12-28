@@ -2,7 +2,7 @@
 
 ### FitBest Android ADB development
 
-本项目各会话在真机联调 FitBest 原生 Android 时，默认使用用户指定的无线 ADB 手机 `192.168.0.23:5555`（型号 `23078RKD5C`）、`fit-best-trainer/native-app` 的同签名 Debug 开发包和 Metro Fast Refresh。除非用户指定独立包或发布验收，保留开发包和登录数据。此约定只适用于本项目。
+本项目各会话在真机联调 FitBest 原生 Android 时，默认使用用户指定的无线 ADB 手机 `192.168.0.23:5555`（型号 `23078RKD5C`）、`fit-best-trainer/native-app` 的 `com.fitbest.www` 同签名 Debug 开发包和 Metro Fast Refresh。即使手机还装有旧开发包，也只操作 `com.fitbest.www`。旧图标和旧开发包由用户自行处理。此约定只适用于本项目。
 
 - 用 `adb devices -l` 核对地址、型号和在线状态，断线时用 `adb connect 192.168.0.23:5555` 重连。设备命令显式使用 `adb -s 192.168.0.23:5555`。目标离线或型号不匹配时先报告，不回退到旧 USB 手机或其他设备。
 - 先检查已装包和 `http://127.0.0.1:8081/status` 的项目根目录，复用本工作区的 Metro，不中断其他会话。服务缺失才从 `fit-best-trainer` 执行 `npm run preview:native -- --localhost --port 8081`。ADB 重连后用 `adb -s 192.168.0.23:5555 reverse tcp:8081 tcp:8081` 恢复转发，核对真机加载的是本工作区代码。
@@ -11,7 +11,7 @@
 
 ### 仿 FitShow App 签名
 
-仿 FitShow 版 FitBest Android 发布包沿用 NewAiFitbest 的 `com.fitbest.www` 和原商店签名。无线 Metro 调试继续使用独立的 `com.ifitbest.app`，避免联调时覆盖手机上的商店版。Android 发布证书及 iOS 测试打包文件位置见[仿 FitShow 发布包与测试证书](docs/fitbestwiki/wiki/主题/客户端与站点.md#仿-fitshow-发布包与测试证书)。密钥、密码和描述文件留在仓库外。
+仿 FitShow 版 FitBest Android 的 Debug、debugOptimized、微信联调包和发布包统一用 `com.fitbest.www` 及 NewAiFitbest 原商店签名，按需原位覆盖。日常热更新使用 `-metro` 开发版，可联调微信。内置 JS 的 `-wechat` 和普通发布版不会热刷新，切回热更新时需同签名覆盖为开发版。开发包仅限指定真机联调，禁止分发或上架。Android 签名资料及 iOS 测试文件位置见[仿 FitShow 发布包与测试证书](docs/fitbestwiki/wiki/主题/客户端与站点.md#仿-fitshow-发布包与测试证书)。密钥、密码和描述文件留在仓库外。
 
 ### 仿 FitShow iOS 测试包
 
