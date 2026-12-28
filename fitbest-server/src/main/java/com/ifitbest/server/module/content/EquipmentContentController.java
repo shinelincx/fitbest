@@ -22,11 +22,13 @@ public class EquipmentContentController {
     private static final String ADMIN = "/api/v1/admin/system/equipment-content";
 
     private final EquipmentCatalog catalog;
+    private final ModeTemplates modes;
     private final EquipmentMedia media;
     private final SystemAdminService accounts;
 
-    public EquipmentContentController(EquipmentCatalog catalog, EquipmentMedia media, SystemAdminService accounts) {
+    public EquipmentContentController(ModeTemplates modes, EquipmentCatalog catalog, EquipmentMedia media, SystemAdminService accounts) {
         this.catalog = catalog;
+        this.modes = modes;
         this.media = media;
         this.accounts = accounts;
     }
@@ -37,8 +39,10 @@ public class EquipmentContentController {
     public record StartUpload(String contentType, long byteCount) {}
 
     @GetMapping(PUBLIC)
-    public ResponseEntity<List<EquipmentCatalog.Card>> browse(@RequestParam(defaultValue = "treadmill") String machineType) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(catalog.cards(machineType));
+    public ResponseEntity<List<Object>> browse(@RequestParam(defaultValue = "treadmill") String machineType) {
+        var cards = new java.util.ArrayList<Object>(catalog.cards(machineType));
+        cards.addAll(modes.cards(machineType));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(cards);
     }
 
     @GetMapping(PUBLIC + "/{id}/{asset:video|image}")
@@ -96,6 +100,20 @@ public class EquipmentContentController {
     public ResponseEntity<Map<String, URI>> preview(@CurrentAdmin AdminPayload payload, @PathVariable UUID id) {
         platform(payload);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("url", media.playback(id)));
+    }
+
+    @AuthedAdmin
+    @GetMapping(ADMIN + "/modes")
+    public List<ModeTemplates.Entry> modes(@CurrentAdmin AdminPayload payload) {
+        platform(payload);
+        return modes.list();
+    }
+
+    @AuthedAdmin
+    @PutMapping(ADMIN + "/modes/{id}")
+    public ModeTemplates.Entry change(@CurrentAdmin AdminPayload payload, @PathVariable UUID id,
+                                      @RequestBody ModeTemplates.Change input) {
+        return modes.change(platform(payload), id, input);
     }
 
     private AdminUser platform(AdminPayload payload) {

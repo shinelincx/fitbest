@@ -7,7 +7,7 @@ import http from '@/api/http'
 import AdminFilePicker from '@/components/AdminFilePicker'
 
 const endpoint = '/admin/system/equipment-content'
-const labels = { VOD: '视频点播', SCENIC: '实景视频', COACH: '教练', PROGRAM: '训练程序' } as const
+const labels = { VOD: '视频点播', SCENIC: '实景视频', COACH: '教练' } as const
 type Kind = keyof typeof labels
 
 type Segment = { title: string; seconds: number; speedKph?: number; inclinePercent?: number; targets?: Record<string, number> }
@@ -20,12 +20,7 @@ type Content = {
 type Entry = { id: string; kind: Kind; revision: number; draft: Content; published: Content | null; sourceKey?: string; sourceNote?: string }
 type State = { entries: Entry[]; machineTypes: { code: string; label: string; segmentFields: SegmentField[] }[]; mediaConfigured?: boolean }
 type Preview = { id: string; title: string; url: string; image: boolean; failed?: boolean }
-  | { title: string; program: Content }
 type ImportResult = { sourceKey: string; status: 'ready' | 'imported' | 'skipped' | 'error'; message: string }
-
-function programSeconds(segments?: Segment[]) {
-  return segments?.reduce((total, segment) => total + (segment?.seconds ?? 0), 0) ?? 0
-}
 
 export default function EquipmentContentPage({ view = 'VOD' }: { view?: Kind | 'import' }) {
   return <App>{view === 'import' ? <LegacyImport /> : <ContentManager kind={view} />}</App>
@@ -78,10 +73,6 @@ function ContentManager({ kind }: { kind: Kind }) {
   }
 
   function openPreview(entry: Entry) {
-    if (entry.kind === 'PROGRAM') {
-      setPreview({ title: entry.draft.title, program: entry.draft })
-      return
-    }
     const image = entry.kind === 'COACH'
     const id = image ? entry.draft.imageId : entry.draft.mediaId
     if (!id) { message.info('请先上传媒体'); return }
@@ -96,7 +87,7 @@ function ContentManager({ kind }: { kind: Kind }) {
 
   return <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
     {failed && <Alert type="error" showIcon title="内容加载失败" action={<Button onClick={() => void load()}>重试</Button>} />}
-    {kind !== 'PROGRAM' && state.mediaConfigured === false && <Alert type="warning" showIcon title="阿里云 OSS 尚未配置"
+    {state.mediaConfigured === false && <Alert type="warning" showIcon title="阿里云 OSS 尚未配置"
       description="当前服务未读取到完整的 OSS 配置。更新部署配置后可重新检测。"
       action={<Button loading={loading} onClick={() => void load()}>重新检测</Button>} />}
     <Card>
@@ -123,8 +114,8 @@ function ContentManager({ kind }: { kind: Kind }) {
           { title: '排序', render: (_, entry) => entry.draft.sortOrder },
           { title: '操作', render: (_, entry) => <Space wrap>
             <Button size="small" onClick={() => setEdit(entry)}>编辑</Button>
-            <Button size="small" disabled={entry.kind !== 'PROGRAM' && !state.mediaConfigured} onClick={() => openPreview(entry)}>预览草稿</Button>
-            <Popconfirm title={entry.kind === 'PROGRAM' ? '发布后游客可开始此训练程序。确认发布？' : '发布后游客可直接播放。确认发布？'}
+            <Button size="small" disabled={!state.mediaConfigured} onClick={() => openPreview(entry)}>预览草稿</Button>
+            <Popconfirm title={'发布后游客可直接播放。确认发布？'}
               onConfirm={() => publication(entry, true)}>
               <Button size="small">{entry.published ? '发布更新' : '发布'}</Button>
             </Popconfirm>
@@ -136,9 +127,7 @@ function ContentManager({ kind }: { kind: Kind }) {
     </Card>
     {edit && <Editor entry={edit} state={state} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); void load() }} />}
     {preview && <Modal open title={preview.title} footer={null} onCancel={() => setPreview(undefined)} width={800}>
-      {'program' in preview ? <ProgramPreview content={preview.program}
-        fields={state.machineTypes.find(type => type.code === preview.program.machineType)?.segmentFields ?? []} />
-        : preview.failed ? <Alert type="error" showIcon title="媒体预览加载失败"
+      {preview.failed ? <Alert type="error" showIcon title="媒体预览加载失败"
         action={<Button onClick={() => void loadPreview(preview.id, preview.title, preview.image)}>重试预览</Button>} />
         : preview.image ? <img alt={preview.title} src={preview.url} style={{ maxWidth: '100%' }}
           onError={() => setPreview({ ...preview, failed: true })} />
@@ -148,30 +137,12 @@ function ContentManager({ kind }: { kind: Kind }) {
   </Space>
 }
 
-function ProgramPreview({ content, fields }: { content: Content; fields: SegmentField[] }) {
-  return <>
-    {content.description && <Typography.Paragraph>{content.description}</Typography.Paragraph>}
-    <Typography.Paragraph>总时长 {programSeconds(content.segments)} 秒</Typography.Paragraph>
-    {content.segments?.length ? <ol>
-      {content.segments.map((segment, index) => <li key={index}>
-        <Typography.Text strong>{segment.title}</Typography.Text> · {segment.seconds} 秒
-        {fields.map(field => {
-          const value = field.key === 'speedKph' ? segment.speedKph
-            : field.key === 'inclinePercent' ? segment.inclinePercent : segment.targets?.[field.key]
-          return value == null ? null : <div key={field.key}>{field.label} {value}</div>
-        })}
-      </li>)}
-    </ol> : <Typography.Text type="secondary">暂无训练分段</Typography.Text>}
-  </>
-}
-
 function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State; onClose: () => void; onSaved: () => void }) {
   const { message } = App.useApp()
   const [form] = Form.useForm<Content>()
   const [uploading, setUploading] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [fileError, setFileError] = useState('')
-  const program = entry.kind === 'PROGRAM'
   const videoKind = entry.kind === 'VOD' || entry.kind === 'SCENIC'
   const imageId = Form.useWatch('imageId', form)
   const mediaId = Form.useWatch('mediaId', form)
@@ -179,7 +150,6 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
   const videoUrl = useThumbnailUrl(mediaId)
   const [mediaPreview, setMediaPreview] = useState<{ title: string; url: string; image: boolean }>()
   const machineType = Form.useWatch('machineType', form) ?? entry.draft.machineType
-  const segmentsInForm = Form.useWatch('segments', form)
   const treadmill = machineType === 'treadmill'
   const segmentFields = state.machineTypes.find(type => type.code === machineType)?.segmentFields ?? []
 
@@ -271,7 +241,7 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
         <Form.Item name="tags" label="标签"><Select mode="tags" tokenSeparators={[',', '，']} /></Form.Item>
         <Form.Item name="sortOrder" label="排序权重" extra="权重越大越靠前"><InputNumber precision={0} /></Form.Item>
       </>}
-      {!program && mediaField('imageId', videoKind ? '上传视频封面' : '上传教练头像')}
+      {mediaField('imageId', videoKind ? '上传视频封面' : '上传教练头像')}
       {videoKind && <>
         <Form.Item name="coachId" label="关联教练">
           <Select allowClear showSearch={{ optionFilterProp: 'label' }}
@@ -282,9 +252,8 @@ function Editor({ entry, state, onClose, onSaved }: { entry: Entry; state: State
       </>}
       {entry.kind === 'SCENIC' && treadmill && <Form.Item name="referenceKph" label="实景标定速度（km/h）" rules={[{ required: true }]}
         extra="模拟速度等于标定速度时，视频按原速播放。"><InputNumber min={0.5} max={25} step={0.5} /></Form.Item>}
-      {(videoKind || program) && <>
-        <Typography.Title level={5}>{program ? '训练分段' : '视频分段'}</Typography.Title>
-        {program && <Typography.Paragraph>总时长 {programSeconds(segmentsInForm ?? entry.draft.segments)} 秒</Typography.Paragraph>}
+      {videoKind && <>
+        <Typography.Title level={5}>视频分段</Typography.Title>
         <Form.List name="segments">
           {(fields, { add, remove, move }) => <>
             {fields.map((field, index) => <Card key={field.key} size="small" title={`分段 ${index + 1}`} style={{ marginBottom: 10 }}>

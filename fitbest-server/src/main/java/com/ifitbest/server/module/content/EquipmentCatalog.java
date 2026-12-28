@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class EquipmentCatalog {
     public enum Kind {
-        VOD, SCENIC, COACH, PROGRAM, COURSE;
+        VOD, SCENIC, COACH, COURSE;
 
         boolean video() { return this == VOD || this == SCENIC; }
     }
@@ -93,7 +93,7 @@ public class EquipmentCatalog {
 
     @Transactional
     public Entry save(AdminUser actor, UUID id, Write input) {
-        if (input.kind() == Kind.COURSE) throw BizException.badRequest("教练课程已退役，请使用训练程序或视频点播");
+        if (input.kind() == Kind.COURSE) throw BizException.badRequest("教练课程已退役，请使用模式模板或视频点播");
         List<Entry> entries = entries(true);
         Entry previous = search(entries, id);
         if (previous != null && (previous.revision() != input.revision() || previous.kind() != input.kind())) {
@@ -135,7 +135,7 @@ public class EquipmentCatalog {
         int count = 0;
         for (LegacyRow row : batch.rows()) {
             if (row != null && row.kind() == Kind.COURSE) {
-                results.add(new ImportResult(row.sourceKey(), "error", "教练课程已退役，旧课程保留归档，请按需人工重编为训练程序"));
+                results.add(new ImportResult(row.sourceKey(), "error", "教练课程已退役，旧课程保留归档，请按需人工重编为模式模板"));
                 continue;
             }
             if (row == null || row.id() == null || row.kind() == null || row.sourceKey() == null
@@ -178,7 +178,7 @@ public class EquipmentCatalog {
     List<Card> cards(String machineType) {
         List<Entry> entries = entries();
         return entries.stream().filter(entry -> entry.published() != null
-                && (entry.kind().video() || entry.kind() == Kind.PROGRAM))
+                && entry.kind().video())
             .filter(entry -> machineType.equals(entry.published().machineType()))
             .sorted(Comparator.<Entry>comparingInt(entry -> entry.published().sortOrder()).reversed()
                 .thenComparing(entry -> entry.published().title()).thenComparing(Entry::id))
@@ -190,7 +190,6 @@ public class EquipmentCatalog {
         Entry entry = requireEntry(entries, id);
         Content content = entry.published();
         if (content == null) throw BizException.notFound("内容尚未发布");
-        if (entry.kind() == Kind.PROGRAM) throw BizException.notFound("训练程序无媒体");
         UUID mediaId = image ? content.imageId() : (entry.kind().video() ? content.mediaId() : null);
         if (mediaId == null) throw BizException.notFound("媒体不存在");
         return media.playback(mediaId);
@@ -200,10 +199,6 @@ public class EquipmentCatalog {
         Content content = entry.published();
         List<String> tags = content.tags() == null ? List.of() : content.tags();
         List<Segment> segments = content.segments() == null ? List.of() : content.segments();
-        if (entry.kind() == Kind.PROGRAM) {
-            return new Card(entry.id(), entry.kind(), content.title(), content.description(), null, null,
-                (int) segmentLength(content), null, null, tags, segments);
-        }
         Entry linkedCoach = search(entries, content.coachId());
         Content coach = linkedCoach == null ? null : linkedCoach.published();
         String base = "/api/v1/equipment-content/";
@@ -221,10 +216,6 @@ public class EquipmentCatalog {
         if (content.tags() != null && (content.tags().size() > 20 || content.tags().stream()
             .anyMatch(tag -> tag == null || tag.isBlank() || tag.length() > 40))) {
             throw BizException.badRequest("最多可填写 20 个标签，每个不超过 40 字");
-        }
-        if (kind == Kind.PROGRAM) {
-            validateProgram(content, publishing);
-            return;
         }
         if (content.imageId() != null && !media.ready(content.imageId()).contentType().startsWith("image/")) {
             throw BizException.badRequest("封面须为图片");
@@ -260,21 +251,6 @@ public class EquipmentCatalog {
         }
     }
 
-    private void validateProgram(Content content, boolean publishing) {
-        if (content.mediaId() != null || content.imageId() != null || content.coachId() != null
-            || content.durationSeconds() != null || content.referenceKph() != null) {
-            throw BizException.badRequest("训练程序只使用分段时长和目标");
-        }
-        validateMachineType(content.machineType());
-        validateSegments(content);
-        long duration = segmentLength(content);
-        if (publishing && duration == 0) throw BizException.badRequest("请至少配置一个训练分段后发布");
-        if (duration > 21600) throw BizException.badRequest("训练程序总时长不能超过 6 小时");
-        if (duration > 0 && !"treadmill".equals(content.machineType()) && content.segments().stream()
-            .anyMatch(segment -> segment.speedKph() != null || segment.inclinePercent() != null)) {
-            throw BizException.badRequest("分段包含不适用于该器械的训练目标");
-        }
-    }
 
     static void validateSegments(Content content) {
         if (content.segments() == null) return;

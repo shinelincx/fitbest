@@ -93,56 +93,6 @@ test('点播与实景视频均可配置分段并上传媒体', async ({ page }) 
   }
 })
 
-test('训练程序可在 OSS 不可用时预览和发布', async ({ page }) => {
-  await useFixtureAccount(page, platformAdmin)
-  await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
-  const entries: { id: string; kind: string; revision: number; draft: object; published: object | null }[] = []
-  await page.route('**/admin/system/equipment-content', route => route.fulfill({ json: {
-    entries, mediaConfigured: false, machineTypes: [treadmill, rower],
-  } }))
-  await page.route('**/admin/system/equipment-content/entries/*', route => {
-    const { content, kind } = route.request().postDataJSON()
-    expect(kind).toBe('PROGRAM')
-    expect(content.segments).toEqual([{ title: '划船热身', seconds: 45, targets: { strokeRateSpm: 24 } }])
-    for (const field of ['mediaId', 'imageId', 'coachId', 'durationSeconds']) expect(content).not.toHaveProperty(field)
-    const entry = { id: new URL(route.request().url()).pathname.split('/').at(-1)!, kind,
-      revision: 1, draft: content, published: null }
-    entries.push(entry)
-    return route.fulfill({ json: entry })
-  })
-  await page.route('**/admin/system/equipment-content/entries/*/publication', route => {
-    expect(route.request().postDataJSON()).toEqual({ revision: 1, published: true })
-    entries[0].published = entries[0].draft
-    return route.fulfill({ json: entries[0] })
-  })
-  await page.goto('/fit-best/equipment-content/programs')
-  await expect(page.getByRole('tab')).toHaveCount(0)
-  await expect(page.getByText('阿里云 OSS 尚未配置', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '新增训练程序' }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.locator('input[type=file]')).toHaveCount(0)
-  await dialog.getByRole('textbox', { name: /^(?:\*\s*)?名称$/ }).fill('划船程序')
-  await dialog.getByRole('button', { name: '新增分段' }).click()
-  await dialog.getByLabel('分段名称').fill('划船热身')
-  await dialog.getByLabel('时长（秒）', { exact: true }).fill('45')
-  const type = dialog.getByRole('combobox', { name: '器械类型' })
-  await type.click()
-  await type.press('ArrowDown')
-  await type.press('Enter')
-  await dialog.getByLabel('桨频（次/分钟）').fill('24')
-  await expect(dialog.getByText('总时长 45 秒')).toBeVisible()
-  await dialog.getByRole('button', { name: '保存草稿' }).click()
-  const row = page.getByRole('row').filter({ hasText: '划船程序' })
-  await expect(row).toBeVisible()
-  await row.getByRole('button', { name: '预览草稿' }).click()
-  await expect(dialog.getByText('划船热身')).toBeVisible()
-  await expect(dialog.getByText('桨频（次/分钟） 24')).toBeVisible()
-  await dialog.getByRole('button', { name: '关闭' }).click()
-  await row.getByRole('button', { name: /^发\s*布$/ }).click()
-  await page.getByRole('button', { name: /^确\s*定$/ }).click()
-  await expect(row.getByRole('cell', { name: '已发布', exact: true })).toBeVisible()
-})
-
 test('OSS 状态可重新检测并恢复上传入口', async ({ page }) => {
   await useFixtureAccount(page, platformAdmin)
   await page.route('**/admin/me', route => route.fulfill({ json: platformAdmin }))
@@ -1175,4 +1125,24 @@ test('会员可以先录卡，再通过已验证手机号关联 Fitbest 账号',
   await member.getByRole('button', { name: /^启\s*用$/ }).click()
   await page.getByRole('button', { name: '确认启用' }).click()
   await expect(member.getByText('已启用', { exact: true })).toBeVisible()
+})
+
+test('模式模板按型号预览并保留力量动作版本', async ({page}) => {
+  await useFixtureAccount(page,platformAdmin)
+  await page.route('**/admin/me', route=>route.fulfill({json:platformAdmin}))
+  const payload = {name:'坐姿胸推力量组',catalog_code:'K801',catalog_id:'model',catalog_name:'胸推',
+    goal:'力量提升',goal_code:'strength',difficulty:'高手',difficulty_code:'advanced',
+    training_category:'strength',sport:'strength',exercise_id:'press',exercise_name:'坐姿胸推',
+    exercise_revision:1,public_visible:true,sets:[{by:'reps',min_reps:6,max_reps:10,rest_seconds:0,load:{kind:'kg',basis:'total'}}]}
+  const entry = {id:'sample',revision:1,published_revision:1,status:'PUBLISHED',payload}
+  await page.route('**/admin/system/equipment-content/modes',route=>route.fulfill({json:[entry]}))
+  await page.route('**/admin/system/equipment-content/modes/sample',route=>route.fulfill({json:entry}))
+  await page.goto('/fit-best/equipment-content/mode-templates')
+  await page.getByRole('button',{name:payload.name}).click()
+  const detail=page.getByRole('dialog')
+  await expect(detail.getByText('坐姿胸推 · 1 组')).toBeVisible()
+  await detail.getByRole('button',{name:/编\s*辑/}).click()
+  const request=page.waitForRequest(r=>r.method()==='PUT')
+  await page.getByRole('button',{name:'保存草稿'}).click()
+  expect((await request).postDataJSON()).toMatchObject({action:'save',revision:1,payload})
 })

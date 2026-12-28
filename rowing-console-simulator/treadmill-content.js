@@ -1,4 +1,4 @@
-const labels = { VOD: '视频点播', SCENIC: '实景视频', PROGRAM: '训练程序' };
+const labels = { VOD: '视频点播', SCENIC: '实景视频', MODE_TEMPLATE: '模式模板' };
 
 function element(tag, name, text) {
   const node = document.createElement(tag);
@@ -20,7 +20,12 @@ function clock(seconds) {
 }
 
 function targetsFor(segment) {
-  return `${segment.title} · 目标速度 ${segment.speedKph} km/h · 坡度 ${segment.inclinePercent}%`;
+  const phase = { warmup:'热身', work:'主练', recovery:'恢复', cooldown:'冷身', free:'自由训练' };
+  const hint = segment.intensity;
+  const title = phase[segment.phase] || '训练';
+  if (!hint) return title;
+  const units = { speed_kmh:'km/h', pace_s_km:'秒/公里', incline_pct:'% 坡度' };
+  return title + ' · ' + hint.min + (hint.min === hint.max ? '' : '–' + hint.max) + ' ' + units[hint.metric];
 }
 
 export function mountTreadmillContent(screen, machineType, online, features = null) {
@@ -43,7 +48,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
   let current = 'login';
   let pending;
   let releasePlayer;
-  let programOpen = false;
+  let modeOpen = false;
   controls.get(current).setAttribute('aria-pressed', 'true');
 
   function leave() {
@@ -51,7 +56,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     pending = null;
     releasePlayer?.();
     releasePlayer = null;
-    programOpen = false;
+    modeOpen = false;
   }
 
   async function loadDirectory(signal) {
@@ -93,7 +98,7 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
       status.textContent = entries.length ? '' : '暂无已发布内容。';
       const cards = element('div', 'a1-content-grid');
       for (const item of entries) {
-        const card = button('', () => kind === 'PROGRAM' ? openProgram(item) : play(item), 'a1-content-card');
+        const card = button('', () => kind === 'MODE_TEMPLATE' ? openMode(item) : play(item), 'a1-content-card');
         if (item.imageUrl) {
           const image = element('img');
           image.alt = '';
@@ -116,18 +121,18 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     }
   }
 
-  function openProgram(item) {
+  function openMode(item) {
     leave();
-    const back = button('返回列表', () => show('PROGRAM'));
+    const back = button('返回列表', () => show('MODE_TEMPLATE'));
     panel.replaceChildren(back);
     back.focus();
-    programOpen = true;
-    releasePlayer = mountProgram(panel, item, async () => {
+    modeOpen = true;
+    releasePlayer = mountMode(panel, item, async () => {
       if (!online || !navigator.onLine) throw Error('网络已断开');
       const request = new AbortController();
       pending = request;
       const entries = await loadDirectory(request.signal);
-      return entries.find(entry => entry.kind === 'PROGRAM' && entry.id === item.id);
+      return entries.find(entry => entry.kind === 'MODE_TEMPLATE' && entry.id === item.id);
     });
   }
 
@@ -188,30 +193,30 @@ export function mountTreadmillContent(screen, machineType, online, features = nu
     setOnline(value) {
       if (online === value) return;
       online = value;
-      if (current !== 'login' && !programOpen) void show(current);
+      if (current !== 'login' && !modeOpen) void show(current);
     },
     reset() { void show('login'); },
     dispose() { leave(); },
   };
 }
 
-function mountProgram(panel, item, loadPublished) {
+function mountMode(panel, item, loadPublished) {
   const heading = element('h1');
   const description = element('p');
   const duration = element('p');
-  const overview = element('ol', 'a1-program-segments');
+  const overview = element('ol', 'a1-mode-segments');
   const status = element('p');
   status.setAttribute('role', 'status');
   panel.append(heading, description, duration, overview, status);
 
   const targets = element('p');
-  targets.dataset.programTarget = '';
+  targets.dataset.modeTarget = '';
   targets.setAttribute('aria-live', 'polite');
   const time = element('p');
-  time.dataset.programTime = '';
+  time.dataset.modeTime = '';
   const controls = element('div', 'a1-player-controls');
   let segments = [];
-  let total = 0;
+  let total = 0, index = 0, segmentStart = 0;
   let state = 'ready';
   let elapsed = 0;
   let startedAt = null;
@@ -219,13 +224,16 @@ function mountProgram(panel, item, loadPublished) {
   let disposed = false;
 
   function useSnapshot(snapshot) {
-    segments = snapshot.segments ?? [];
-    total = segments.reduce((seconds, segment) => seconds + segment.seconds, 0);
+    const p = snapshot.template;
+    segments = p.mode_type === 'free' ? [{ phase:'free' }] : Array(p.repeats || 1).fill(p.stages).flat();
+    index = 0;
+    segmentStart = 0;
+    total = segments.reduce((seconds, segment) => seconds + (segment.by === "time" ? segment.target : 0), 0);
     heading.textContent = snapshot.title;
     description.textContent = snapshot.description ?? '';
     description.hidden = !snapshot.description;
-    duration.textContent = `总时长 ${clock(total)}`;
-    overview.replaceChildren(...segments.map(segment => element('li', '', `${targetsFor(segment)} · ${clock(segment.seconds)}`)));
+    duration.textContent = p.mode_type === 'free' ? '手动结束' : p.distance_meters ? '定距段到达目标后请手动确认' : `总时长 ${clock(total)}`;
+    overview.replaceChildren(...segments.map(segment => element('li', '', `${targetsFor(segment)} · ${segment.by === 'time' ? clock(segment.target) : segment.by === 'distance' ? segment.target + ' 米' : '手动结束'}`)));
   }
 
   function updateText(node, text) {
@@ -233,7 +241,7 @@ function mountProgram(panel, item, loadPublished) {
   }
 
   function elapsedNow() {
-    return Math.min(total, elapsed + (startedAt === null ? 0 : (performance.now() - startedAt) / 1000));
+    return (elapsed + (startedAt === null ? 0 : (performance.now() - startedAt) / 1000));
   }
 
   function stopClock() {
@@ -244,25 +252,25 @@ function mountProgram(panel, item, loadPublished) {
 
   function finish() {
     stopClock();
-    state = elapsed >= total ? 'completed' : 'ended';
+    state = index >= segments.length ? 'completed' : 'ended';
     render();
   }
 
   const start = button('开始训练', async () => {
     if (state !== 'paused') {
       start.disabled = true;
-      status.textContent = '正在核对已发布程序…';
+      status.textContent = '正在核对已发布模板…';
       try {
         const published = await loadPublished();
         if (disposed) return;
-        if (!published?.segments?.length) {
-          status.textContent = '程序已下架或没有可运行的分段，请返回列表。';
+        if (!published?.template) {
+          status.textContent = '模板已下架或没有可运行的分段，请返回列表。';
           return;
         }
         useSnapshot(published);
         elapsed = 0;
       } catch {
-        if (!disposed) status.textContent = '无法核对已发布程序，请检查网络后重试。';
+        if (!disposed) status.textContent = '无法核对已发布模板，请检查网络后重试。';
         return;
       } finally {
         if (!disposed) start.disabled = false;
@@ -276,7 +284,7 @@ function mountProgram(panel, item, loadPublished) {
   });
   const pause = button('暂停', () => {
     stopClock();
-    state = elapsed >= total ? 'completed' : 'paused';
+    state = index >= segments.length ? 'completed' : 'paused';
     render();
     start.focus();
   });
@@ -284,19 +292,32 @@ function mountProgram(panel, item, loadPublished) {
     finish();
     start.focus();
   });
-  controls.append(start, pause, end);
+  const next = button('已完成本段距离', () => {
+    if (state !== 'running' || segments[index]?.by !== 'distance') return;
+    index++;
+    segmentStart = elapsedNow();
+    render();
+  });
+  controls.append(start, pause, next, end);
   panel.append(targets, time, controls);
 
   function render() {
     const played = elapsedNow();
-    if (state === 'running' && played >= total) {
+    while (state === 'running' && segments[index]?.by === 'time' && played >= segmentStart + segments[index].target) {
+      segmentStart += segments[index++].target;
+    }
+    const segment = segments[index];
+    if (!segment && state === 'running') {
+      elapsed = segmentStart;
+      startedAt = null;
       finish();
       return;
     }
-    let boundary = 0;
-    const segment = segments.find(part => (boundary += part.seconds) > played);
+    next.hidden = state !== 'running' || segment?.by !== 'distance';
     updateText(targets, segment ? targetsFor(segment) : '');
-    updateText(time, `本段剩余 ${clock(Math.ceil(Math.max(0, boundary - played)))} · 全程剩余 ${clock(Math.ceil(total - played))}`);
+    const remaining = segment?.by === 'time' ? '本段剩余 ' + clock(Math.ceil(segmentStart + segment.target - played))
+      : segment?.by === 'distance' ? '本段目标 ' + segment.target + ' 米' : '';
+    updateText(time, remaining + ' · 已训练 ' + clock(played));
     const notice = {
       ready: '准备开始', running: '训练进行中', paused: '训练已暂停',
       ended: `训练已结束 · 已训练 ${clock(played)}`, completed: `训练已完成 · 已训练 ${clock(played)}`,

@@ -45,6 +45,7 @@ const Password = lazy(() => import('@/pages/system/Password'))
 const Website = lazy(() => import('@/pages/system/Website'))
 const AppReleases = lazy(() => import('@/pages/system/AppReleases'))
 const PlatformTrainingContent = lazy(() => import('@/pages/training-content'))
+const ModeTemplates = lazy(() => import('@/pages/mode-templates'))
 const EquipmentContent = lazy(() => import('@/pages/equipment-content'))
 
 function PageLoading() {
@@ -136,7 +137,7 @@ export const router = createBrowserRouter(
           screen('equipment-content', <EquipmentContent key="VOD" />),
           screen('equipment-content/scenic', <EquipmentContent key="SCENIC" view="SCENIC" />),
           screen('equipment-content/coaches', <EquipmentContent key="COACH" view="COACH" />),
-          screen('equipment-content/programs', <EquipmentContent key="PROGRAM" view="PROGRAM" />),
+          screen('equipment-content/mode-templates', <ModeTemplates />),
           screen('equipment-content/import', <EquipmentContent key="import" view="import" />),
           screen('machine-models', <MachineModels />),
           screen('gyms', <Gyms />),

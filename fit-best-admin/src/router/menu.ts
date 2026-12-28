@@ -59,7 +59,7 @@ export const navigation: { key: string; label: string; pages: MenuPage[] }[] = [
   ] },
   { key: 'content', label: '训练内容', pages: [
     platform('/equipment-content', '视频点播'), platform('/equipment-content/scenic', '实景视频'),
-    platform('/equipment-content/coaches', '教练档案'), platform('/equipment-content/programs', '训练程序'),
+    platform('/equipment-content/coaches', '教练档案'), platform('/equipment-content/mode-templates', '模式模板'),
     platform('/training-plans', '训练计划'), platform('/exercise-library', '动作库'),
     platform('/equipment-content/import', '旧库批量导入'),
   ] },
