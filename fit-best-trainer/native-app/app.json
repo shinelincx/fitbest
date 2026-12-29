@@ -1,0 +1,62 @@
+{
+  "expo": {
+    "name": "FitBest",
+    "scheme": "fitbest",
+    "extra": {
+      "wechat": {
+        "enabled": false,
+        "appId": "wx4ac364bafa3330a5",
+        "universalLink": "https://fitbest.thinkfiter.com/ulink/"
+      }
+    },
+    "icon": "../native-assets/icon-only.png",
+    "slug": "fitbest-native",
+    "version": "1.0.6",
+    "platforms": [
+      "android",
+      "ios"
+    ],
+    "plugins": [
+      "expo-apple-authentication",
+      "./withGoogleNonce.cjs",
+      "./withLaunchBackground.cjs",
+
+      ["expo-wechat", { "enablePay": false }],
+      "expo-secure-store",
+      ["expo-audio", { "microphonePermission": false, "recordAudioAndroid": false, "enableBackgroundPlayback": false }],
+      ["expo-camera", { "cameraPermission": "允许 FitBest 扫码、拍摄头像和门禁申请照片。", "recordAudioAndroid": false, "microphonePermission": false }],
+      ["expo-image-picker", { "photosPermission": "允许 FitBest 选择头像、门禁申请照片或反馈图片。", "cameraPermission": "允许 FitBest 扫码、拍摄头像和门禁申请照片。", "microphonePermission": false }],
+      ["react-native-nfc-manager", { "nfcPermission": "允许 FitBest 读取器械 NFC 标签。" }],
+      [
+        "react-native-ble-plx",
+        {
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "允许 FitBest 连接智能训练器械。"
+        }
+      ]
+    ],
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "../native-assets/icon-foreground.png",
+        "backgroundImage": "../native-assets/icon-background.png"
+      },
+      "package": "com.fitbest.www",
+      "versionCode": 1006
+    },
+    "ios": {
+      "usesAppleSignIn": true,
+      "infoPlist": {
+        "CFBundleURLTypes": [
+          { "CFBundleURLSchemes": ["fitbest", "wx4ac364bafa3330a5"] },
+          { "CFBundleURLName": "com.fitbest.www", "CFBundleURLSchemes": ["com.googleusercontent.apps.1038630427628-fv303i12kn0n1615u55jrmsefcq97o0l"] },
+          { "CFBundleURLName": "com.testnow.www", "CFBundleURLSchemes": ["com.googleusercontent.apps.1038630427628-8v8e59fcc5apiradg1ugrr6e3jhe93g1"] }
+        ]
+      },
+      "scheme": "wx4ac364bafa3330a5",
+      "associatedDomains": ["applinks:fitbest.thinkfiter.com"],
+      "bundleIdentifier": "com.fitbest.www",
+      "buildNumber": "1006"
+    }
+  }
+}
+

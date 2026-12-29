@@ -1,0 +1,76 @@
+name: FitBest iOS device build (unsigned)
+
+on:
+  push:
+    branches: [codex/fitshow-ios-build-1229-1416]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 65
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      COCOAPODS_DISABLE_STATS: "true"
+    defaults:
+      run:
+        working-directory: fit-best-trainer
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            fit-best-trainer/native-app
+            fit-best-trainer/native-assets
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.13.0
+          package-manager-cache: false
+      - name: Install dependencies from app lockfile
+        timeout-minutes: 7
+        run: |
+          xcodebuild -version
+          node --version
+          pod --version
+          npm --version
+          # Reconcile optional packages for the macOS host in the disposable checkout.
+          export npm_config_replace_registry_host=always
+          export npm_config_registry=https://registry.npmjs.org
+          npm install --no-audit --no-fund --prefer-offline --fetch-retries=1 --fetch-retry-mintimeout=3000 --fetch-timeout=60000 --loglevel=http
+          node -e "for(const name of ['expo','react-native','expo-font']) {const version=require('./node_modules/'+name+'/package.json').version; console.log(name,version); if(version!==require('./package-lock.json').packages['node_modules/'+name].version) throw Error('Module version mismatch')}"
+          npm pkg set --prefix native-app dependencies.expo-font="$(node -p "require('./node_modules/expo-font/package.json').version")"
+      - name: Generate iOS workspace
+        run: |
+          # Scope iOS native linking to the Expo app dependency graph.
+          npm pkg set --prefix native-app --json 'expo.autolinking.ios.searchPaths=[]'
+          npm run prebuild:native:ios
+          cd native-app/ios
+          pod install || pod install --repo-update
+          if grep -q 'CapacitorCordova' Podfile.lock; then exit 1; fi
+          grep -E '  - (ExpoFont|ExpoCamera|react-native-ble-plx|react-native-nfc-manager) \(' Podfile.lock
+      - name: Compile unsigned native components for iPhone
+        run: |
+          cd native-app/ios
+          xcodebuild -workspace FitBest.xcworkspace -scheme FitBest -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" \
+            -jobs 3 -quiet CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            SKIP_BUNDLING=1 COMPILER_INDEX_STORE_ENABLE=NO build
+          cd "$RUNNER_TEMP/Derived/Build/Products/Release-iphoneos"
+          test -x FitBest.app/FitBest
+          test ! -f FitBest.app/embedded.mobileprovision
+          test ! -f FitBest.app/main.jsbundle
+          file FitBest.app/FitBest
+          COPYFILE_DISABLE=1 tar -czf "$GITHUB_WORKSPACE/ios-native.tar.gz" FitBest.app
+          shasum -a 256 "$GITHUB_WORKSPACE/ios-native.tar.gz"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ios-native-unsigned
+          path: ios-native.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
