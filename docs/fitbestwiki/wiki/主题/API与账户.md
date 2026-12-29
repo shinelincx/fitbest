@@ -1,6 +1,6 @@
 ---
 type: topic
-updated: 2026-12-28
+updated: 2026-12-29
 sources:
   - "[[raw/S01-系统设计方案]]"
   - "[[raw/S02-服务端与契约]]"
@@ -571,3 +571,26 @@ TypeScript 检查和 8 项既有布局测试通过。安卓真机验证设置、
 **代码已修复，生产登录待验。** POST /api/v1/auth/wechat/login 传 wx.login 的 code 和 client=miniprogram（兼容 miniapp、mini）。缺省 client 时，微信小程序来源 https://servicewechat.com/ 选择小程序协议，其余保留 app 默认行为。来源只用于路由，身份仍由微信验证。首次登录沿用手机号绑定。小程序优先成对读取 WECHAT_MINI_APP_ID 和 WECHAT_MINI_APP_SECRET，两项均空才复用 WECHAT_APP_ID 和 WECHAT_APP_SECRET。App 和网站仍用 OAuth。[[raw/S02-服务端与契约#微信小程序快捷登录]]
 
 初测 4 项中 3 项失败，修复后 6 项微信测试和 9 项认证相关测试均通过。生产凭据比对通过，但微信返回 40125。须核对小程序后台对应的有效密钥。未取得小程序源码及真实授权码，未验证真机登录。[[raw/S02-服务端与契约#微信小程序快捷登录]]
+
+## Apple 与 Google 原生快捷登录
+
+2026-12-29 实施草案。按 [Issue 39](https://github.com/shinelincx/fitbest/issues/39) 第一阶段，仅接新版数据库，复用会话、资料和运动记录。优先使用平台验签后的提供方与 sub，防止客户端伪造身份。采用限流的一次性挑战，Apple 仅两个包，Google 仅环境指定的 Web 受众。新主体自动开户，遇新版同邮箱时返回短期票据，需原账号登录后确认，不自动合并。按主体事务锁防并发重复建号。待确认真机 nonce 传递、Google 配置、Apple 授权撤销与发布环境。[[raw/S02-服务端与契约]]
+
+补充草案：纯平台账号没有密码或已验证联系方式，现有 DELETE /me 无法确认本人。增加仅限此类账号的独立注销挑战，验证同一主体后复用原注销事务。已设置密码或绑定联系方式的用户继续使用原路径。平台授权撤销仍需单独联调。
+
+### 原生登录联调契约
+
+本地实现，尚未发布。路径以 /api/v1/auth 为前缀，下面的 provider 分别替换为 apple 或 google。两个包同库，以提供方和验签通过的 sub 唯一定位用户，不把邮箱当作登录凭据，不读旧库。平台邮箱仅用于发现与现有邮箱账号的冲突，不自动添加邮箱登录方式。[[raw/S02-服务端与契约]]
+
+1. 用户接受协议后 POST /{provider}/challenge，传空对象。返回 `{"challengeId":"<UUID>","nonce":"<随机字符串>","expiresIn":300}`。每 IP 每平台每分钟最多 30 次，含注销挑战。将 nonce 原样传入 SDK，令牌的 nonce 必须与返回值完全相等。取消不请求登录，重试或超时重新取挑战。不可使用缺少 nonce 的旧 SDK 凭据。
+2. POST /apple/login 传 `{"challengeId":"<UUID>","identityToken":"<Apple ID token>","device":"trainer-ios"}`。POST /google/login 传 `{"challengeId":"<UUID>","idToken":"<Google ID token>","device":"trainer-android"}`。可省略 device。平台公钥、签名、签发方、受众、时效、主体及 nonce 校验通过后原子消费挑战。成功结构 `{"accessToken":"<脱敏>","refreshToken":"<脱敏>","user":{"id":"<UUID>","appleBound":true,"googleBound":false}}`，其余资料同已有登录。刷新和退出仍使用 /refresh、/logout。
+3. 同邮箱冲突返回 HTTP 409，如 `{"code":409,"message":"APPLE_ACCOUNT_CONFLICT","bindTicket":"<UUID>","expiresIn":300}`。先使用新版原账号登录，可用已绑定手机号或邮箱验证码（existingOnly=true）、已有密码等。用户明确确认后携带该账号 Bearer 会话 POST /{provider}/bind，传 `{"bindTicket":"<UUID>"}`。返回用户资料。票据绑定平台和原账号，仅可用一次，不允许覆盖同类型绑定。即使后续 Apple 不再提供邮箱，待关联主体仍需完成核验。存在多条大小写冲突邮箱且无法唯一定位时不出票，据此转人工处理。
+4. 有密码或手机号、邮箱的账号按原 DELETE /api/v1/me 核验。纯平台账号携带 Bearer 请求 POST /{provider}/deletion-challenge，重新授权，再携带同一账号 Bearer 请求 DELETE /{provider}/account，请求体与该平台登录一致。仅注销新版 FitBest 账号并撤销本地会话，保留原记录归属。普通登录挑战不能用于注销。未实现 Apple 平台授权码兑换、授权撤销。
+
+错误响应 code 为 HTTP 状态，message 的业务标识前缀为 APPLE_ 或 GOOGLE_。401 TOKEN_INVALID、CHALLENGE_INVALID、TICKET_INVALID 或 ACCOUNT_INACTIVE，409 ACCOUNT_CONFLICT，429 RATE_LIMITED，503 LOGIN_UNAVAILABLE。参数校验 400、原会话失效和已有注销规则沿用项目错误响应。OpenAPI 在 /v3/api-docs。[[raw/S02-服务端与契约]]
+
+部署需要 PostgreSQL V49、Redis、可访问两家官方公钥端点。Google 在各环境通过部署配置设置 GOOGLE_WEB_CLIENT_ID（Web 应用受众），空值停用 Google。Apple 固定 com.fitbest.www 与 com.testnow.www，不按客户端请求扩大范围；共享临时包标识不能区分同标识的其他应用。原生端核对实际签名、Apple 权限与主 App ID 分组、两包各自的 Google iOS 客户端及 Android Play 签名。首次验签无需提交私钥、Client Secret 或授权码。后续 Apple 撤销联调另需安排 Team ID、Key ID 与签名私钥的安全托管，禁止写入公开仓库和工单。[[raw/S02-服务端与契约]]
+
+### 原生登录本地验收
+
+2026-12-29 UTC，Maven 选定 5 组，49 项通过、4 项依赖完整客户端或 Web 构建跳过。原生登录 5 项覆盖 OpenAPI 十条路径、双包同主体、Google 并发建号、签名和声明错误、重放、邮箱冲突及再次缺邮箱、跨平台及重复票据、刷新、退出、纯平台注销与停用拒绝。设备登录 8 项含主动制造会话写入失败的回滚测试。邮箱 3 项、微信 6 项、训练同步与账号 27 项通过。尚未验证真实平台公钥访问、App SDK 回传、用户取消、真实分发包、跨包运动历史和外部授权撤销。未发布，无可用测试服务器日期。[[raw/S02-服务端与契约]]
