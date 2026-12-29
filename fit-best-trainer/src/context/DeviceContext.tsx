@@ -438,7 +438,8 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
 
   // Web Bluetooth 需要用户手势；原生端用应用内列表展示扫描结果。
   const pickDevice = useCallback(
-    async (type: DeviceType | 'all', { namePrefix, acceptAll = false, exactName = false, quickStart = false, allowed }: {
+    async (type: DeviceType | 'all', { namePrefix, acceptAll = false, exactName = false, quickStart = false, allowed, connectHeart }: {
+      connectHeart?: BluetoothSearchRequest['connectHeart']
       allowed?: readonly DeviceType[]
       namePrefix?: string; acceptAll?: boolean; exactName?: boolean | 'case-sensitive'; quickStart?: boolean
     } = {}): Promise<BleDeviceRef | null> => {
@@ -463,6 +464,7 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
           setSearchRequest({
             quickStart,
             heartRate: type === 'heartRate',
+            connectHeart,
             isInUse: exactName ? undefined : isInUse,
             allowUnfiltered: type === 'treadmill' && !exactName,
             autoSelect: exactName && Boolean(namePrefix),
@@ -857,7 +859,15 @@ export function DeviceProvider({ children, disconnectOnUnmount = false }: {
   const connectDevice = useCallback(
     async (type: DeviceType, deviceId?: string, namePrefix?: string, exactName: boolean | 'case-sensitive' = false) => {
       try {
-        const device = await pickDevice(type, { namePrefix, exactName })
+        // A native heart picker can complete setup before dismissing its results.
+        let attached = false
+        const connectHeart = type === 'heartRate' && !deviceId && !namePrefix && !exactName
+          ? async (selected: BleDeviceRef) => {
+            await attachDevice(type, selected)
+            attached = true
+          } : undefined
+        const device = await pickDevice(type, { namePrefix, exactName, connectHeart })
+        if (attached) return true
         if (!device) return false
         if (deviceId && device.id !== deviceId) {
           setStatus(type, 'failed')

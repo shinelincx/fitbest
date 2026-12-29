@@ -13,14 +13,16 @@ interface SearchRound {
   interacting: () => boolean
   onDevices: (devices: BleDeviceRef[]) => void
   onTimeout: () => void
+  onHeartAttempt?: (device: BleDeviceRef, failed: boolean) => void
   onClosing?: () => Promise<void>
   isForeground?: () => boolean
 }
 
 // One round owns the scanner until stopScan settles, including during permission prompts.
-export function startSearchRound({ request, transport, previous, showAll, interacting, onDevices, onTimeout, onClosing, isForeground }: SearchRound) {
+export function startSearchRound({ request, transport, previous, showAll, interacting, onDevices, onTimeout, onHeartAttempt, onClosing, isForeground }: SearchRound) {
   const found = new Map<string, BleDeviceRef>()
   let closed = false
+  let disposed = false
   let changed = false
   let starting = false
   let scan: Promise<void> | undefined
@@ -47,6 +49,8 @@ export function startSearchRound({ request, transport, previous, showAll, intera
   async function finish(device: BleDeviceRef | null, error?: unknown) {
     if (closed) return
     closed = true
+    const connect = device && request.heartRate && onHeartAttempt ? request.connectHeart : undefined
+    if (device && connect) onHeartAttempt?.(device, false)
     const stopping = stop()
     if (onClosing) {
       try {
@@ -56,6 +60,18 @@ export function startSearchRound({ request, transport, previous, showAll, intera
       }
     }
     await stopping
+    if (device && connect) {
+      if (disposed) return
+      try {
+        await connect(device)
+      } catch {
+        if (disposed) return
+        // The scanner is stopped, but the same results can be selected again.
+        closed = false
+        onHeartAttempt?.(device, true)
+        return
+      }
+    }
     request.finish(device, error)
   }
 
@@ -108,6 +124,7 @@ export function startSearchRound({ request, transport, previous, showAll, intera
       void finish(null)
     },
     dispose() {
+      disposed = true
       closed = true
       return stop()
     },

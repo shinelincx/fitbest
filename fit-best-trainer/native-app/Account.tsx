@@ -11,7 +11,10 @@ import { ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Platform, Press
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import { flushMachineSessions } from '../src/api'
-import { loginWithWechatCode, normalizeEmail, sendEmailCode, sendSmsCode, sendWechatBindCode, submitWechatPhone } from '../src/utils/auth'
+import {
+  bindSocial, loginWithSocial, loginWithWechatCode, normalizeEmail, sendEmailCode,
+  sendSmsCode, sendWechatBindCode, submitWechatPhone, updateAccount, type SocialLink,
+} from '../src/utils/auth'
 import { legalSections } from '../src/utils/legalSections'
 import { checkAccount, contactError, signInTrainer } from './accountAccess'
 import { authorizeWechat } from './wechatAuth'
@@ -23,7 +26,7 @@ import LoginWelcome, { WechatMark, type AccountEntry } from './LoginWelcome'
 import VerificationEntry from './VerificationEntry'
 import { useCodeCooldown } from './useCodeCooldown'
 
-type ErrorField = 'account' | 'password' | 'code' | 'agreement'
+type ErrorField = 'social' | 'account' | 'password' | 'code' | 'agreement'
 type WechatBinding = { ticket: string; expiresAt: number; origin: 'phone' | 'email' }
 const device = `trainer-${Platform.OS}`
 const wechatTest = Platform.OS === 'android' && isWechatTestBuild(applicationId, nativeApplicationVersion)
@@ -41,6 +44,7 @@ export default function Account({ onSignedIn, onRecover }: {
   const registering = entry === 'register'
   const [step, setStep] = useState<LoginStep>('phone')
   const [bindingInfo, setBindingInfo] = useState<WechatBinding>()
+  const [socialLink, setSocialLink] = useState<SocialLink>()
   const [authorization, setAuthorization] = useState<AbortController>()
   const { recovery, binding, enteringCode, password: usesPassword, contact, mode, codeStep, back, showOtherMethods } = loginFlow(step, wechatTest)
   const phone = contact === 'sms'
@@ -61,6 +65,7 @@ export default function Account({ onSignedIn, onRecover }: {
   }, [])
   const [pendingAction, setPendingAction] = useState<'form' | 'wechat' | Provider>()
   const pending = !!pendingAction
+  const socialBusy = pendingAction === 'apple' || pendingAction === 'google'
   const [error, setError] = useState<{ field: ErrorField; message: string }>()
   const inFlight = useRef(false)
   useEffect(() => () => authorization?.abort(), [authorization])
@@ -72,6 +77,7 @@ export default function Account({ onSignedIn, onRecover }: {
 
   function go(next: LoginStep) {
     if (inFlight.current) return
+    if (next.startsWith('recover')) setSocialLink(undefined)
     Keyboard.dismiss()
     if (loginFlow(next).contact !== contact) setAccount('')
     setStep(next)
@@ -97,6 +103,7 @@ export default function Account({ onSignedIn, onRecover }: {
     go('phone')
     setAccount('')
     setAgreed(false)
+    setSocialLink(undefined)
     setEntry(undefined)
   }
 
@@ -115,6 +122,7 @@ export default function Account({ onSignedIn, onRecover }: {
   }
 
   function finishLogin() {
+    setSocialLink(undefined)
     void flushMachineSessions().catch(() => undefined)
     setPassword('')
     setCode('')
@@ -131,9 +139,42 @@ export default function Account({ onSignedIn, onRecover }: {
     inFlight.current = true
     setPendingAction(provider)
     try {
-      const result = await authorizeSocial(provider)
-      if (result === 'authorized') Alert.alert(t('功能仍在完善中'))
-      if (result === 'failed') Alert.alert(t('授权失败，请重试。'))
+      let appleName: string | undefined
+      const result = await loginWithSocial(provider, device, async nonce => {
+        const auth = await authorizeSocial(provider, nonce)
+        if (auth === 'configuration') {
+          setError({ field: 'social', message: 'Google 登录配置异常，请使用其他方式登录。' })
+          return null
+        }
+        if (auth === 'cancelled') return null
+        if (typeof auth !== 'object') throw new Error('Social authorization failed')
+        if (provider === 'apple' && 'nickname' in auth) appleName = auth.nickname
+        return auth.idToken
+      })
+      if (!result) return
+      if ('account' in result) {
+        const { id, nickname } = result.account
+        checkAccount(id)
+        if (appleName && appleName.length <= 20 && (!nickname.trim() || nickname === 'FitBest 用户')) {
+          // This optional profile update must not turn a successful login into an error.
+          await updateAccount(id, { nickname: appleName }).catch(() => undefined)
+          checkAccount(id)
+        }
+        return finishLogin()
+      }
+      Alert.alert(provider === 'apple' ? t('关联 Apple 账号') : t('关联 Google 账号'), provider === 'apple' ? t('该邮箱已有 FitBest 账号。是否登录原账号并关联本次 Apple 授权？') : t('该邮箱已有 FitBest 账号。是否登录原账号并关联本次 Google 授权？'), [
+        { text: t('取消'), style: 'cancel' },
+        { text: t('确认关联'), onPress: () => {
+          setEntry('login')
+          setSocialLink(result)
+          setStep('email')
+          setAccount('')
+          setPassword('')
+          setCode('')
+        } },
+      ])
+    } catch {
+      setError({ field: 'social', message: provider === 'apple' ? 'Apple 登录失败，请重新授权。' : 'Google 登录失败，请重新授权。' })
     } finally {
       inFlight.current = false
       setPendingAction(undefined)
@@ -194,7 +235,16 @@ export default function Account({ onSignedIn, onRecover }: {
         const user = await submitWechatPhone(bindingInfo?.ticket ?? '', target, secret, device)
         checkAccount(user.id)
       } else {
-        await signInTrainer(mode, account, secret, recovery, device)
+        const user = await signInTrainer(mode, account, secret, recovery || !!socialLink, device)
+        if (socialLink) {
+          setSocialLink(undefined)
+          try {
+            await bindSocial(user.id, socialLink)
+          } catch {
+            Alert.alert(socialLink.provider === 'apple' ? t('已登录原账号，Apple 关联失败，请重新授权。') : t('已登录原账号，Google 关联失败，请重新授权。'))
+          }
+          checkAccount(user.id)
+        }
       }
       finishLogin()
     } catch (reason) {
@@ -355,8 +405,13 @@ export default function Account({ onSignedIn, onRecover }: {
         </View>
         <View style={[styles.footer, { paddingBottom: Math.max(16, 59 - insets.bottom) }]}>
           {agreement}
-          {(showOtherMethods || (providers.length > 0 && (step === 'phone' || step === 'email'))) && <>
+          {socialLink && <Pressable accessibilityRole="button" disabled={pending} onPress={() => setSocialLink(undefined)}>
+            <Text style={styles.other}>{socialLink.provider === 'apple' ? t('登录后关联 Apple · 取消关联') : t('登录后关联 Google · 取消关联')}</Text>
+          </Pressable>}
+          {!socialLink && (showOtherMethods || (providers.length > 0 && (step === 'phone' || step === 'email'))) && <>
             <Text style={styles.other}>{t('其他登录方式')}</Text>
+            {error?.field === 'social' && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive"
+              style={styles.socialError}>{t(error.message)}{error.message === 'Google 登录配置异常，请使用其他方式登录。' ? ' (DEVELOPER_ERROR)' : ''}</Text>}
             <View style={styles.methods}>
             {showOtherMethods && <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '微信一键登录')}
               accessibilityState={{ busy: pendingAction === 'wechat' }} disabled={pending && !authorization}
@@ -369,7 +424,7 @@ export default function Account({ onSignedIn, onRecover }: {
               accessibilityState={{ busy: pendingAction === provider }} disabled={pending}
               onPress={() => void startSocial(provider)}
               style={({ pressed }) => [styles.method, pressed && styles.pressed]}>
-              {pendingAction === provider ? <ActivityIndicator color="#555"/> : <SocialMark provider={provider}/>}
+              {pendingAction === provider && !socialBusy ? <ActivityIndicator color="#555"/> : <SocialMark provider={provider}/>}
             </Pressable>)}
             </View>
           </>}
@@ -392,10 +447,21 @@ export default function Account({ onSignedIn, onRecover }: {
       </View>
     </ServiceSheet>}
     {policyModal}
+    {socialBusy && <View style={styles.busyBackdrop} accessibilityViewIsModal>
+      <View accessible accessibilityRole="progressbar" accessibilityState={{ busy: true }}
+        accessibilityLabel={t('正在登录…')} style={styles.busyCard}>
+        <ActivityIndicator size="large" color="#f62839"/>
+        <Text style={styles.busyText}>{t('正在登录…')}</Text>
+      </View>
+    </View>}
   </SafeAreaView>
 }
 
 const styles = StyleSheet.create({
+  socialError: { textAlign: 'center', color: '#b42318', fontSize: 14, lineHeight: 20, marginVertical: 6 },
+  busyBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(15,18,25,0.22)', alignItems: 'center', justifyContent: 'center' },
+  busyCard: { backgroundColor: '#fff', borderRadius: 20, minWidth: 142, padding: 24, gap: 14, alignItems: 'center' },
+  busyText: { color: '#24262b', fontSize: 15, fontWeight: '600' },
   page: { flex: 1, backgroundColor: '#fff' },
   header: { height: 56, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   back: { width: 60, height: 56, alignItems: 'center', justifyContent: 'center' },
@@ -436,7 +502,7 @@ const styles = StyleSheet.create({
   caption: { fontSize: 14, color: '#68696e', lineHeight: 20 },
   legal: { justifyContent: 'center', minHeight: 36 },
   link: { fontSize: 14, color: '#ed2335', lineHeight: 20, fontWeight: '500' },
-  methods: { flexDirection: 'row', justifyContent: 'center', gap: 22 },
+  methods: { flexDirection: 'row', justifyContent: 'center', gap: 30 },
   other: { marginTop: 18, fontSize: 15, lineHeight: 21, color: '#8f9094', textAlign: 'center' },
   method: { alignSelf: 'center', marginTop: 16, width: 45, height: 45, borderRadius: 23, backgroundColor: '#f5f5f6',
     justifyContent: 'center', alignItems: 'center' },

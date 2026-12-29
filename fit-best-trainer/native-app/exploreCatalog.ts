@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiBase, fetchApi } from '../src/api/clientPlatform'
 import type { MachineType } from '../src/types'
+import { parseCourse, type Course } from './course'
 import { isSportMachine } from './showMachines'
 
+export type CatalogKind = ExploreKind | Course['kind']
 export type ExploreKind = 'VOD' | 'SCENIC'
 export type Segment = {
   title: string
@@ -49,18 +51,7 @@ function parseEntry(item: CatalogEntry): CatalogEntry {
   }
 }
 
-export function fetchExploreCatalog(machine: MachineType, controller: AbortController): Promise<CatalogEntry[]> {
-  return fetchCatalog(machine, controller, false)
-}
-
-export async function fetchExploreVideos(machine: MachineType, controller: AbortController): Promise<ExploreVideo[]> {
-  if (!isSportMachine(machine)) return []
-  return fetchCatalog(machine, controller, true)
-}
-
-function fetchCatalog(machine: MachineType, controller: AbortController, videosOnly: true): Promise<ExploreVideo[]>
-function fetchCatalog(machine: MachineType, controller: AbortController, videosOnly: false): Promise<CatalogEntry[]>
-async function fetchCatalog(machine: MachineType, controller: AbortController, videosOnly: boolean): Promise<CatalogEntry[]> {
+async function fetchCatalog(machine: MachineType, controller: AbortController) {
   const timer = setTimeout(() => controller.abort(), 12000)
   try {
     const response = await fetchApi(`${apiBase}/equipment-content?machineType=${encodeURIComponent(machine)}`, {
@@ -69,16 +60,30 @@ async function fetchCatalog(machine: MachineType, controller: AbortController, v
     if (!response.ok) throw Error('内容加载失败')
     const raw = await response.json()
     if (!Array.isArray(raw)) throw Error('内容格式有误')
-    return raw.filter(item => item && (!item.machineType || item.machineType === machine) &&
-      (item.kind === 'VOD' || item.kind === 'SCENIC' || (!videosOnly && item.kind === 'PROGRAM'))).map(parseEntry)
+    return raw.filter(item => item && (!item.machineType || item.machineType === machine))
   } finally {
     clearTimeout(timer)
   }
 }
 
+export async function fetchExploreCatalog(machine: MachineType, controller: AbortController): Promise<CatalogEntry[]> {
+  const raw = await fetchCatalog(machine, controller)
+  return raw.filter(item => ['VOD', 'SCENIC', 'PROGRAM'].includes(item.kind)).map(parseEntry)
+}
+
+export async function fetchTrainingCatalog(machine: MachineType, controller: AbortController) {
+  const raw = isSportMachine(machine) ? await fetchCatalog(machine, controller) : []
+  const videos = raw.filter(item => item.kind === 'VOD' || item.kind === 'SCENIC').map(parseEntry) as ExploreVideo[]
+  return { videos, courses: raw.flatMap(parseCourse) }
+}
+
+export async function fetchExploreVideos(machine: MachineType, controller: AbortController): Promise<ExploreVideo[]> {
+  return (await fetchTrainingCatalog(machine, controller)).videos
+}
+
 export function useExploreCatalog(machine: MachineType | undefined) {
   const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<{ key: string; data?: ExploreVideo[]; error?: string }>()
+  const [result, setResult] = useState<{ key: string; data?: ExploreVideo[]; courses?: Course[]; error?: string }>()
   const key = machine && machine + ':' + attempt
   const refresh = useCallback(() => setAttempt(value => value + 1), [])
 
@@ -86,8 +91,8 @@ export function useExploreCatalog(machine: MachineType | undefined) {
     if (!machine || !key) return
     let active = true
     const controller = new AbortController()
-    void fetchExploreVideos(machine, controller).then(data => {
-      if (active) setResult({ key, data })
+    void fetchTrainingCatalog(machine, controller).then(({ videos: data, courses }) => {
+      if (active) setResult({ key, data, courses })
     }).catch(() => {
       if (active) setResult({ key, error: '内容加载失败，请重试。' })
     })
@@ -95,7 +100,7 @@ export function useExploreCatalog(machine: MachineType | undefined) {
   }, [machine, key])
 
   const current = result?.key === key ? result : undefined
-  return { data: current?.data, error: current?.error, loading: !!machine && !current, refresh }
+  return { courses: current?.courses, data: current?.data, error: current?.error, loading: !!machine && !current, refresh }
 }
 
 export function catalogDuration({ durationSeconds, segments }: Pick<CatalogEntry, 'durationSeconds' | 'segments'>) {

@@ -1,3 +1,5 @@
+import { courseProgress, initialStage, type Course } from './course'
+import { classify } from './sportType'
 import { randomUUID } from 'expo-crypto'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert, AppState } from 'react-native'
@@ -16,6 +18,8 @@ import { intervalProgress, nativeCardioMinimum, trainingGoal } from '../src/util
 import { emptySamples, finishCardioWorkout, sampleCardio } from '../src/utils/cardioWorkout'
 
 export interface TrainingSettings {
+  course?: Course
+  scenicUrl?: string
   powerWatts?: number
   mode: TrainMode
   /** Guidance targets only. Program steps do not send commands to the machine. */
@@ -35,6 +39,7 @@ type Session = {
   deviceId: string
   bluetoothName?: string
   settings: TrainingSettings
+  classification: ReturnType<typeof classify>
 }
 
 const emptyMetrics: DeviceMetrics = {}
@@ -102,7 +107,15 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
   const elapsed = metrics.elapsedTime ?? (machine === 'treadmill' ? 0 : localElapsed)
   const config = active?.settings ?? settings
   const interval = intervalProgress(elapsed, config.interval)
-  const goal = progressFor(config, metrics, elapsed, interval.total)
+  const [cursor, setCursor] = useState(initialStage)
+  const course = config.course && active && !baseline
+    ? courseProgress(config.course, cursor, elapsed, metrics.distance ?? 0) : undefined
+  const nextCursor = course?.cursor
+  useLayoutEffect(() => {
+    if (!active) setCursor(initialStage)
+    else if (state === 'running' && nextCursor && nextCursor.index !== cursor.index) setCursor(nextCursor)
+  }, [active, state, nextCursor, cursor.index])
+  const goal = course ?? progressFor(config, metrics, elapsed, interval.total)
 
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => {
@@ -205,7 +218,7 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
       }
       setBaseline({ previous: before, counters, totals: resume ? snapshot : {} })
       transition({ state: 'running', active: resume ? active
-        : { id: randomUUID(), startedAt: new Date().toISOString(), owner, machine, deviceId, bluetoothName, settings } })
+        : { id: randomUUID(), startedAt: new Date().toISOString(), owner, machine, deviceId, bluetoothName, settings, classification: classify(settings) } })
     } catch {
       // Stay on the start or paused screen when the device did not confirm START.
       const source = current.current.devices[machine]
@@ -253,7 +266,9 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
     if (reason === 'manual' && state !== 'paused') return
     const finalMetrics = reason === 'device' ? lastLive.current : metrics
     const finalElapsed = finalMetrics.elapsedTime ?? elapsed
-    const finalGoal = progressFor(config, finalMetrics, finalElapsed, interval.total)
+    const finalGoal = config.course
+      ? courseProgress(config.course, cursor, finalElapsed, finalMetrics.distance ?? 0)
+      : progressFor(config, finalMetrics, finalElapsed, interval.total)
     command.current = true
     setBusy(true)
     setError('')
@@ -261,12 +276,16 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
       setBaseline(undefined)
       transition({ state: 'paused', active, pendingRecord, ending: 'stopping' })
       setSnapshot(finalMetrics)
-      const { record, stopUnconfirmed } = await finishCardioWorkout({
+      const { record: finished, stopUnconfirmed } = await finishCardioWorkout({
         workout: active, machine: active.machine, mode: config.mode, elapsed: finalElapsed, metrics: finalMetrics,
         samples: samples.current, target: finalGoal.target, rounds: config.interval.rounds,
         reached: finalGoal.reached, pendingRecord,
         stoppedByDevice: reason === 'device', minimum: nativeCardioMinimum,
         device: current.current.devices[active.machine], stopDevice,
+      })
+      const record = pendingRecord ?? (finished && {
+        ...finished, ...active.classification,
+        completed: config.course ? finalGoal.reached : finished.completed,
       })
       if (stopUnconfirmed) Alert.alert(i18n.t('未能确认器械停止，请使用器械面板停止'))
       if (!record) {
@@ -332,7 +351,7 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
     active: Boolean(active), deviceId: active?.deviceId, state, busy, preparing: Boolean(baseline),
     ending: phase.ending, acknowledgeShort,
     countdown, waitingForStart, cancelStart: () => starting.current?.abort(), retrySave: Boolean(pendingRecord),
-    elapsed, metrics, liveHeartRate, goal, interval, error, result, clearResult: () => setResult(undefined), begin, pause,
+    elapsed, metrics, liveHeartRate, goal, course, interval, error, result, clearResult: () => setResult(undefined), begin, pause,
     confirmPanelPause: state === 'running' && error === pauseFailed && !busy
       ? () => { if (!command.current) confirmPause() } : undefined,
     finish: (_manual: false) => finish('manual'),

@@ -1,3 +1,4 @@
+import { sportGoal, sportLabel } from './sportType'
 import { useState, type ReactNode } from 'react'
 import { Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import CirclePlus from 'lucide-react-native/icons/circle-plus'
@@ -36,7 +37,7 @@ function Entry({ record, machineName, onSelect }: { record: MachineSession; mach
       <View style={styles.glyph}><MachineIcon machine={record.machine} color="#fff" /></View>
       <View style={styles.grow}>
         <Text style={styles.entryName} numberOfLines={2}>
-          {machineName} · {t(record.mode === 'free' ? '快速开始' : MODE_LABELS[record.mode])}
+          {machineName} · {t(sportLabel(record) ?? (record.mode === 'free' ? '快速开始' : MODE_LABELS[record.mode]))}
         </Text>
         {!!record.bluetoothName && <Text numberOfLines={1} ellipsizeMode="middle" style={styles.device}>
           {t('蓝牙名称')}  {record.bluetoothName}
@@ -185,9 +186,9 @@ export function RecordDetail({ selected, overview, notice, onClose, inline }: {
   function more() {
     if (!session || currentUserId() !== owner) return
     Alert.alert(t('训练数据'), [
-      t(sportName(catalog, session.machine)) + ' · ' + t(MODE_LABELS[session.mode]),
+      t(sportName(catalog, session.machine)) + ' · ' + t(sportLabel(session) ?? MODE_LABELS[session.mode]),
       session.bluetoothName && t('蓝牙名称') + ' · ' + session.bluetoothName,
-      session.mode !== 'free' && workoutTarget(session, t),
+      sportGoal(session) ?? (session.mode !== 'free' && workoutTarget(session, t)),
       recordDateTime(session.date),
       session.endedAt && Number.isFinite(Date.parse(session.endedAt)) && t('结束时间') + ' · ' + recordDateTime(session.endedAt),
       t('总用时') + ' · ' + recordDuration(session.durationSec),

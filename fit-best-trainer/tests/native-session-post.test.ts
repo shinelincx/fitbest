@@ -39,7 +39,7 @@ it('结束即发出原生 POST，报告可先打开，重复结束和补传共�
   const api = await import('../src/api')
   const response = Promise.withResolvers<Response>()
   send.mockReturnValueOnce(response.promise)
-  const saving = api.saveSession(session)
+  const saving = api.saveSession({ ...session, sportTypeCode: 4 })
   expect(send).toHaveBeenCalledTimes(1)
   const [url, options] = send.mock.calls[0]
   expect(url).toBe('https://cloud.thinkfiter.com/fit-best/api/v1/sessions')
@@ -48,15 +48,26 @@ it('结束即发出原生 POST，报告可先打开，重复结束和补传共�
     headers: { 'Idempotency-Key': session.id, Authorization: 'Bearer ' + localStorage.getItem('fitbest.access') },
   })
   const body = JSON.parse(String(options?.body))
-  expect(body).toMatchObject({ source: 'ble', machineType: 'treadmill', durationSec: 41, distanceM: 10, mode: 'free' })
+  expect(body).toMatchObject({ sportTypeCode: 4, source: 'ble', machineType: 'treadmill', durationSec: 41, distanceM: 10, mode: 'free' })
   expect(body).not.toHaveProperty('bluetoothName')
   await expect(saving).resolves.toMatchObject(session)
   await api.saveSession(session)
   const flush = api.flushMachineSessions()
   response.resolve(Response.json({ id: 'saved' }))
   await flush
-  expect(api.readAllSessions()).toEqual([{ ...session, cloudSynced: true }])
+  expect(api.readAllSessions()).toEqual([{ ...session, sportTypeCode: 4, cloudSynced: true }])
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('云端回读与备份恢复保留原始目标，旧记录不补猜分类', async () => {
+  const api = await import('../src/api')
+  const goal = { sportTypeCode: 2, targetType: 1, targetValue: 2.5 }
+  send.mockResolvedValueOnce(Response.json({ items: [{ ...goal, id: 'remote', machineType: 'treadmill',
+    startedAt: session.date, durationSec: 50, distanceM: 95, calories: 3 }] }))
+  const records = await api.fetchSessions({ requireCloud: true })
+  expect(records[0]).toMatchObject(goal)
+  expect(api.parseSessionBackup(records)[0]).toMatchObject(goal)
+  expect(api.parseSessionBackup([session])[0]).not.toHaveProperty('sportTypeCode')
 })
 
 it('旧请求挂起时仍立即提交本次训练，旧请求失败不影响新记录确认', async () => {

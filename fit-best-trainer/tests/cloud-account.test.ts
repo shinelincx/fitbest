@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  bindEmail, bindPhone, changePassword, currentUserId, deleteAccount, getSessionUser,
+  bindEmail, bindSocial, bindPhone, changePassword, currentUserId, deleteAccount, getSessionUser, loginWithSocial,
   loginWithSms, logoutAccount, restoreSharedSession, sendEmailCode, sendSmsCode, setPassword, unbindEmail, updateAccount,
 } from '../src/utils/auth'
 
@@ -60,6 +60,93 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+const challenge = { challengeId: 'test-id', nonce: 'one-time-value', expiresIn: 300 }
+const google = () => loginWithSocial('google', 'trainer-ios', async () => 'google-token')
+
+it('Google 先取挑战再授权，换取 FitBest 会话', async () => {
+  transport.mockResolvedValueOnce(json(challenge)).mockResolvedValueOnce(loginResponse())
+  const result = await loginWithSocial('google', 'trainer-ios', async nonce => {
+    expectRequest('/auth/google/challenge', 'POST')
+    expect(nonce).toBe(challenge.nonce)
+    return 'google-token'
+  })
+  expectRequest('/auth/google/login', 'POST', { challengeId: challenge.challengeId, idToken: 'google-token', device: 'trainer-ios' })
+  expect(result).toMatchObject({ account: { id: profile.id } })
+  expect(currentUserId()).toBe(profile.id)
+})
+
+it('取消 Google 授权不提交令牌，错误凭据不重试', async () => {
+  transport.mockResolvedValueOnce(json(challenge))
+  expect(await loginWithSocial('google', 'trainer-ios', async () => null)).toBeNull()
+  expect(transport).toHaveBeenCalledOnce()
+  transport.mockResolvedValueOnce(json(challenge)).mockResolvedValueOnce(json({ message: 'GOOGLE_TOKEN_INVALID' }, 401))
+  await expect(google()).rejects.toThrow('GOOGLE_TOKEN_INVALID')
+  expect(transport).toHaveBeenCalledTimes(3)
+  expect(currentUserId()).toBeNull()
+})
+
+it('冲突时不建立会话，原账号登录后凭票据关联', async () => {
+  transport.mockResolvedValueOnce(json(challenge)).mockResolvedValueOnce(json({
+    message: 'GOOGLE_ACCOUNT_CONFLICT', bindTicket: 'one-use', expiresIn: 300,
+  }, 409))
+  const link = await google()
+  if (!link || !('bindTicket' in link)) throw Error('missing bind ticket')
+  expect(currentUserId()).toBeNull()
+  await signIn()
+  await expect(bindSocial('another-user', link)).rejects.toThrow()
+  await expect(bindSocial(profile.id, { ...link, expiresAt: 0 })).rejects.toThrow()
+  transport.mockResolvedValueOnce(json({ message: 'GOOGLE_TICKET_INVALID' }, 401))
+  await expect(bindSocial(profile.id, link)).rejects.toThrow('GOOGLE_TICKET_INVALID')
+  expect(currentUserId()).toBe(profile.id)
+  transport.mockResolvedValueOnce(json({ ...profile, googleBound: true }))
+  await bindSocial(profile.id, { ...link, bindTicket: 'new-ticket' })
+  expectRequest('/auth/google/bind', 'POST', { bindTicket: 'new-ticket' })
+  expect(transport.mock.calls.at(-1)?.[1].headers.Authorization).toMatch(/^Bearer /)
+})
+
+const apple = () => loginWithSocial('apple', 'trainer-ios', async () => 'apple-token')
+
+it('Apple 先取挑战再授权，换取 FitBest 会话', async () => {
+  transport.mockResolvedValueOnce(json(challenge)).mockResolvedValueOnce(loginResponse())
+  const result = await loginWithSocial('apple', 'trainer-ios', async nonce => {
+    expectRequest('/auth/apple/challenge', 'POST')
+    expect(nonce).toBe(challenge.nonce)
+    return 'apple-token'
+  })
+  expectRequest('/auth/apple/login', 'POST', { challengeId: challenge.challengeId, identityToken: 'apple-token', device: 'trainer-ios' })
+  expect(result).toMatchObject({ account: { id: profile.id } })
+  expect(currentUserId()).toBe(profile.id)
+})
+
+it('取消 Apple 授权不提交令牌，错误凭据不重试', async () => {
+  transport.mockResolvedValueOnce(json(challenge))
+  expect(await loginWithSocial('apple', 'trainer-ios', async () => null)).toBeNull()
+  expect(transport).toHaveBeenCalledOnce()
+  transport.mockResolvedValueOnce(json(challenge)).mockResolvedValueOnce(json({ message: 'APPLE_TOKEN_INVALID' }, 401))
+  await expect(apple()).rejects.toThrow('APPLE_TOKEN_INVALID')
+  expect(transport).toHaveBeenCalledTimes(3)
+  expect(currentUserId()).toBeNull()
+})
+
+it('Apple 冲突时不建立会话，原账号登录后凭票据关联', async () => {
+  transport.mockResolvedValueOnce(json(challenge)).mockResolvedValueOnce(json({
+    message: 'APPLE_ACCOUNT_CONFLICT', bindTicket: 'one-use', expiresIn: 300,
+  }, 409))
+  const link = await apple()
+  if (!link || !('bindTicket' in link)) throw Error('missing bind ticket')
+  expect(currentUserId()).toBeNull()
+  await signIn()
+  await expect(bindSocial('another-user', link)).rejects.toThrow()
+  await expect(bindSocial(profile.id, { ...link, expiresAt: 0 })).rejects.toThrow()
+  transport.mockResolvedValueOnce(json({ message: 'APPLE_TICKET_INVALID' }, 401))
+  await expect(bindSocial(profile.id, link)).rejects.toThrow('APPLE_TICKET_INVALID')
+  expect(currentUserId()).toBe(profile.id)
+  transport.mockResolvedValueOnce(json({ ...profile, appleBound: true }))
+  await bindSocial(profile.id, { ...link, bindTicket: 'new-ticket' })
+  expectRequest('/auth/apple/bind', 'POST', { bindTicket: 'new-ticket' })
+  expect(transport.mock.calls.at(-1)?.[1].headers.Authorization).toMatch(/^Bearer /)
+})
 
 it('云端资料和目标用原始用户 ID 更新，保留训练归属', async () => {
   const user = await signIn()

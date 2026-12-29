@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, AppState, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, AppState, BackHandler, FlatList, Pressable, ScrollView, Text, View } from 'react-native'
+import { exploreStyles as styles } from './exploreStyles'
 import { BottomSheet } from './BottomSheet'
 import { EmptySportList, SportPreview } from './SportPreview'
 import { useTranslation } from 'react-i18next'
@@ -26,6 +27,7 @@ type Props = {
   machine: MachineType
   kind: ExploreKind
   onClose: () => void
+  onStart: (url: string, duration?: number) => void
   onWatch: () => void
 }
 
@@ -33,7 +35,7 @@ function clock(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
 }
 
-export default function Explore({ machine, kind, onWatch, onClose }: Props) {
+export default function Explore({ machine, kind, onWatch, onClose, onStart }: Props) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState<ExploreVideo>()
   const [tag, setTag] = useState('')
@@ -67,7 +69,8 @@ export default function Explore({ machine, kind, onWatch, onClose }: Props) {
         </View>
         <Overview entry={selected} machine={machine}/>
         <SegmentList machine={machine} segments={selected.segments}/>
-        {scenic && <Pressable accessibilityRole="button" style={styles.primary} disabled>
+        {scenic && <Pressable accessibilityRole="button" style={styles.primary} disabled={!selected.videoUrl}
+          onPress={() => { if (selected.videoUrl) { setPreview(undefined); onStart(selected.videoUrl, preview === '课程训练' ? catalogDuration(selected) : undefined) } }}>
           <Text style={styles.white}>{t('开始运动')}</Text>
         </Pressable>}
       </ScrollView>
@@ -127,7 +130,7 @@ export default function Explore({ machine, kind, onWatch, onClose }: Props) {
 }
 
 type Filters = { duration: number; tag: string }
-function ExploreFilter({ initial, scenic, onApply, onClose }: {
+export function ExploreFilter({ initial, scenic, onApply, onClose }: {
   initial: Filters; scenic: boolean; onApply: (value: Filters) => void; onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -323,49 +326,3 @@ export function Program({ initial, machine }: { initial: CatalogEntry; machine: 
     <SegmentList machine={machine} segments={entry.segments} position={elapsed} />
   </>
 }
-
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#fff' },
-  preview: { padding: 15, gap: 14, paddingBottom: 32 },
-  page: { flex: 1, backgroundColor: '#f8f8f8' },
-  header: { height: 56, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff' },
-  icon: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  heart: { position: 'absolute', top: 19, right: 10, zIndex: 1, backgroundColor: '#fff' },
-  title: { flex: 1, textAlign: 'center', color: '#050607', fontSize: 18, fontWeight: '500' },
-  list: { paddingTop: 10, paddingBottom: 90, paddingHorizontal: 15, gap: 10 },
-  card: { minHeight: 180, justifyContent: 'flex-end', borderRadius: 10, overflow: 'hidden', backgroundColor: '#383d54' },
-  shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(11,14,51,0.52)' },
-  caption: { gap: 4, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 49 },
-  cardTitle: { color: '#fff', fontSize: 21, fontWeight: '800' },
-  meta: { color: '#fff', fontSize: 13 },
-  chart: { position: 'absolute', left: 14, right: 14, bottom: 8, flexDirection: 'row', alignItems: 'flex-end' },
-  filter: { position: 'absolute', bottom: 32, alignSelf: 'center', flexDirection: 'row', gap: 4, paddingHorizontal: 26,
-    minWidth: 116, minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: 25, backgroundColor: '#fff', elevation: 4 },
-  sheet: { backgroundColor: '#fff', maxHeight: '85%', paddingHorizontal: 15, borderTopLeftRadius: 14, borderTopRightRadius: 14 },
-  sheetTitle: { flexDirection: 'row', alignItems: 'center', height: 66, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ebebee' },
-  close: { position: 'absolute', right: 5, borderRadius: 15, width: 30, height: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eee' },
-  group: { gap: 21 }, options: { paddingTop: 34, paddingBottom: 60, gap: 50 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  choice: { flexGrow: 1, width: '30%', maxWidth: '32%', borderRadius: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, minHeight: 48, backgroundColor: '#f3f3f3' },
-  choiceLabel: { textAlign: 'center', color: '#151719', fontSize: 14 },
-  selected: { backgroundColor: '#ffedf0' },
-  apply: { minHeight: 59, marginBottom: 32 },
-  chipList: { paddingHorizontal: 15, paddingVertical: 10, gap: 8 },
-  chip: { paddingHorizontal: 16, minHeight: 36, justifyContent: 'center', borderRadius: 18, backgroundColor: '#eeeef0' },
-  empty: { paddingTop: 110, gap: 15, alignItems: 'center' },
-  muted: { fontSize: 13, lineHeight: 20, color: '#73767e' },
-  panel: { padding: 16, backgroundColor: '#fff', borderRadius: 13, gap: 10 },
-  section: { color: '#151719', fontSize: 18, fontWeight: '700' },
-  description: { fontSize: 14, color: '#25272d', lineHeight: 22 },
-  video: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#111' },
-  segment: { minHeight: 52, paddingVertical: 6, flexDirection: 'row', gap: 12, alignItems: 'center' },
-  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#d5d7db' },
-  highlight: { backgroundColor: '#f52939' },
-  part: { flex: 1, gap: 3 },
-  counter: { fontSize: 28, fontWeight: '700', color: '#151719', fontVariant: ['tabular-nums'] },
-  primary: { minHeight: 52, paddingHorizontal: 24, justifyContent: 'center', alignItems: 'center', borderRadius: 11, backgroundColor: '#f52939' },
-  white: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  action: { paddingHorizontal: 18, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#fff' },
-  actionText: { color: '#111', fontSize: 15, fontWeight: '500' },
-  red: { color: '#f52939' },
-})

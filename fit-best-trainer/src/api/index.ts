@@ -1,4 +1,5 @@
-import type { MachineSession, PinBinding, StrengthSession, TrainMode } from '../types'
+import { sportFields } from '../utils/sportFields'
+import type { SportFields, MachineSession, PinBinding, StrengthSession, TrainMode } from '../types'
 import { MACHINE_MAP, MODE_LABELS } from '../mock/data'
 import { loadJSON, removeKey } from '../utils/storage'
 import { recordBluetoothName } from '../utils/recordBluetoothName'
@@ -35,7 +36,7 @@ function writeSessions(list: LocalMachineSession[], userId = currentUserId()) {
 /**
  * 云端会话（后端 Session）→ 本地 MachineSession 映射
  */
-interface CloudSession {
+interface CloudSession extends SportFields {
   id: string
   clientId?: string | null
   machineType: string
@@ -58,6 +59,7 @@ interface CloudSession {
 function fromCloud(s: CloudSession): MachineSession {
   return {
     kind: 'cardio',
+    ...sportFields(s),
     id: s.clientId ?? s.id,
     date: s.startedAt,
     endedAt: s.endedAt ?? undefined,
@@ -79,6 +81,7 @@ function fromCloud(s: CloudSession): MachineSession {
 
 function toCloud(s: MachineSession) {
   return {
+    ...sportFields(s),
     machineType: s.machine,
     mode: s.mode,
     durationSec: s.durationSec,
@@ -355,6 +358,7 @@ export function parseSessionBackup(list: unknown[]): MachineSession[] {
     const number = (value: number | undefined) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
     const calories = Math.round(number(s.calories))
     byId.set(s.id, {
+      ...sportFields(s),
       id: s.id, date: new Date(s.date).toISOString(), machine: s.machine,
       endedAt: typeof s.endedAt === 'string' && Number.isFinite(Date.parse(s.endedAt))
         ? new Date(s.endedAt).toISOString() : undefined,

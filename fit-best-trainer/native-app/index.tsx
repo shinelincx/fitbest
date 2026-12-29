@@ -12,7 +12,12 @@ import PowerSetup from './PowerSetup'
 import GoalSetup from './GoalSetup'
 import CustomIntervals from './CustomIntervals'
 import Explore from './Explore'
-import type { ExploreKind } from './exploreCatalog'
+import CourseList from './CourseList'
+import { request } from '../src/api/client'
+import { isCloudAuthed } from '../src/utils/auth'
+import { checkDictionary } from './sportType'
+import { INTERVAL_PRESETS } from '../src/utils/trainingGoals'
+import type { CatalogKind } from './exploreCatalog'
 import type { MachineSession, MachineType } from '../src/types'
 import type { TrainingSettings } from './useMachineWorkout'
 import { useTranslation } from 'react-i18next'
@@ -55,7 +60,13 @@ function MemberApp({ launching, expired, onLogout }: {
   const [watch, setWatch] = useState(false)
   const [inlineWorkout, setInlineWorkout] = useState<{ machine: MachineType; settings?: TrainingSettings }>()
   const [workoutMachine, setWorkoutMachine] = useState<MachineType>('spin')
-  const [explore, setExplore] = useState<{ machine: MachineType; kind: ExploreKind }>()
+  const [explore, setExplore] = useState<{ machine: MachineType; kind: CatalogKind }>()
+  useEffect(() => {
+    if (!isCloudAuthed()) return
+    void request<Parameters<typeof checkDictionary>[0]>('/sessions/sport-types').then(data => {
+      if (!checkDictionary(data) && __DEV__) console.warn('Unsupported sport dictionary')
+    }).catch(() => { /* Local v1 codes remain available offline. */ })
+  }, [])
   const [recordId, setRecordId] = useState<string>()
   const [report, setReport] = useState<{ session: MachineSession; settings?: TrainingSettings }>()
   const profileScroll = useRef(0)
@@ -105,7 +116,15 @@ function MemberApp({ launching, expired, onLogout }: {
       case 'home': return <Home key={home.visit} navigate={navigate} onMode={chooseMode}
         activeMachine={home.machine} onMachine={machine => setHome(previous => ({ ...previous, machine }))}
         onExplore={(machine, kind) => { setExplore({ machine, kind }); navigate('explore') }} onWatch={() => setWatch(true)} />
-      case 'explore': return explore && <Explore {...explore} onClose={back} onWatch={() => setWatch(true)} />
+      case 'explore': {
+        if (!explore) return null
+        const { machine, kind } = explore
+        const start = (content: Pick<TrainingSettings, 'course' | 'scenicUrl'>, duration?: number) =>
+          setInlineWorkout({ machine, settings: { mode: duration ? 'time' : 'free', interval: INTERVAL_PRESETS[0], seconds: duration || 0, distance: 0, ...content } })
+        return kind === 'interval' || kind === 'program'
+          ? <CourseList key={machine + kind} machine={machine} kind={kind} onClose={back} onWatch={() => setWatch(true)} onStart={course => start({ course })}/>
+          : <Explore machine={machine} kind={kind} onClose={back} onWatch={() => setWatch(true)} onStart={(scenicUrl, duration) => start({ scenicUrl }, duration)}/>
+      }
       case 'heart': return <DeviceHub heartOnly onClose={back} />
       case 'devices': return <DeviceHub onClose={back} onOpen={device => {
         if (isSportMachine(device.type)) setInlineWorkout({ machine: device.type })

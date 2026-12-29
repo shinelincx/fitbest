@@ -4,7 +4,7 @@
 
 import { loadJSON, removeKey, saveJSON } from './storage'
 import i18n from '../i18n'
-import { clearTokens, getAccessToken, getAccessUserId, request, setTokens, tokenUserId } from '../api/client'
+import { ApiError, clearTokens, getAccessToken, getAccessUserId, request, setTokens, tokenUserId } from '../api/client'
 import {
   codeLogin, passwordLogin, revokeCloudSession, sendCloudCode, wechatAppLogin, wechatPhoneLogin,
   type CodeDelivery, type CodeScene,
@@ -343,6 +343,52 @@ export async function loginWithEmail(email: string, code: string, existingOnly?:
 }
 
 // —— 移动应用微信授权。绑定票据只交给当前登录页，补绑成功前不建立会话。——
+
+export type SocialLink = { provider: 'apple' | 'google'; bindTicket: string; expiresAt: number }
+const socialFailure = '授权失败，请重试。'
+
+export async function loginWithSocial(provider: SocialLink['provider'], device: string, authorize: (nonce: string) => Promise<string | null>)
+  : Promise<{ account: Account } | SocialLink | null> {
+  const previous = getAccessToken()
+  const options = { method: 'POST', noRefresh: true }
+  const challenge = await request<{ challengeId: string; nonce: string; expiresIn: number }>(`/auth/${provider}/challenge`, options)
+  if (!challenge?.challengeId || typeof challenge.nonce !== 'string' || !challenge.nonce.trim()
+    || !Number.isFinite(challenge.expiresIn) || challenge.expiresIn <= 0) throw new Error(socialFailure)
+  const expiresAt = Date.now() + challenge.expiresIn * 1000
+  const idToken = await authorize(challenge.nonce)
+  if (idToken === null) return null
+  if (!idToken.trim() || Date.now() >= expiresAt || getAccessToken() !== previous) throw new Error(socialFailure)
+  let result: LoginResult
+  try {
+    result = await request<LoginResult>(`/auth/${provider}/login`, {
+      ...options, includeErrorDetails: true, body: { challengeId: challenge.challengeId, [provider === 'apple' ? 'identityToken' : 'idToken']: idToken, device },
+    })
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 409 && error.message === `${provider.toUpperCase()}_ACCOUNT_CONFLICT`
+      && getAccessToken() === previous) {
+      const info = error.details as { bindTicket?: string; expiresIn?: number } | undefined
+      if (typeof info?.bindTicket === 'string' && info.bindTicket.trim() && typeof info.expiresIn === 'number'
+        && Number.isFinite(info.expiresIn) && info.expiresIn > 0) {
+        return { provider, bindTicket: info.bindTicket, expiresAt: Date.now() + info.expiresIn * 1000 }
+      }
+    }
+    throw error
+  }
+  const user = result?.user
+  if (getAccessToken() !== previous || !user?.id || user.id === 'guest' || !user.identities
+    || typeof user.nickname !== 'string' || typeof result.refreshToken !== 'string' || !result.refreshToken.trim()
+    || tokenUserId(result.accessToken) !== user.id || 'bindTicket' in result) throw new Error(socialFailure)
+  return { account: await cloudLogin(result) }
+}
+
+export async function bindSocial(userId: string, link: SocialLink) {
+  if (Date.now() >= link.expiresAt || getAccessUserId() !== userId) throw new Error(socialFailure)
+  // A 401 may mean the single-use ticket expired, not that the session expired.
+  const profile = await request<CloudProfile>(`/auth/${link.provider}/bind`, {
+    method: 'POST', noRefresh: true, userId, body: { bindTicket: link.bindTicket },
+  })
+  return saveCloudProfile(userId, profile)
+}
 
 const invalidWechatResponse = '微信登录返回异常，请重新授权'
 

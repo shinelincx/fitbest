@@ -20,12 +20,13 @@ function search(options: Partial<BluetoothSearchRequest> = {}, previous = Promis
   const finish = vi.fn()
   const onDevices = vi.fn()
   const onTimeout = vi.fn()
+  const onHeartAttempt = vi.fn()
   const round = startSearchRound({
     request: { quickStart: true, matches: device => device.name === 'bike', finish, ...options },
     transport: { startScan, stopScan }, previous, showAll,
-    interacting: () => false, onDevices, onTimeout, onClosing, isForeground,
+    interacting: () => false, onDevices, onTimeout, onHeartAttempt, onClosing, isForeground,
   })
-  return { round, startScan, stopScan, finish, onDevices, onTimeout,
+  return { round, startScan, stopScan, finish, onDevices, onTimeout, onHeartAttempt,
     report: (device: BleDeviceRef, services: string[] = []) => receive(device, services), fail: () => fail(new Error('scan failed')) }
 }
 
@@ -237,4 +238,31 @@ it('retains the ordinary 30s hint and exact label auto-selection', async () => {
   label.report(bike)
   await label.round.dispose()
   expect(label.finish).toHaveBeenCalledExactlyOnceWith(bike, undefined)
+})
+
+it('keeps the heart picker open during setup and retries without another scan', async () => {
+  const band = { id: 'band' }
+  let fail!: () => void
+  const connectHeart = vi.fn().mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    fail = () => reject(new Error('setup failed'))
+  })).mockResolvedValueOnce(undefined)
+  const scan = search({ ...sensors, connectHeart })
+  await vi.advanceTimersByTimeAsync(1)
+  scan.report(band, ['180d'])
+  const first = scan.round.finish(band)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(scan.onHeartAttempt).toHaveBeenCalledWith(band, false)
+  expect(scan.stopScan).toHaveBeenCalledBefore(connectHeart)
+  await scan.round.finish(band)
+  await scan.round.finish(null)
+  expect(connectHeart).toHaveBeenCalledOnce()
+  expect(scan.finish).not.toHaveBeenCalled()
+  fail()
+  await first
+  expect(scan.onHeartAttempt).toHaveBeenLastCalledWith(band, true)
+  expect(scan.finish).not.toHaveBeenCalled()
+  await scan.round.finish(band)
+  expect(scan.startScan).toHaveBeenCalledOnce()
+  expect(connectHeart).toHaveBeenCalledTimes(2)
+  expect(scan.finish).toHaveBeenCalledExactlyOnceWith(band, undefined)
 })

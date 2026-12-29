@@ -31,7 +31,13 @@ export interface IntervalConfig {
   rounds: number
 }
 
-export interface MachineSession {
+export interface SportFields {
+  sportTypeCode?: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  targetType?: 1 | 2 | 3
+  targetValue?: number
+}
+
+export interface MachineSession extends SportFields {
   kind?: 'cardio'
   id: string
   date: string // ISO 开始时间

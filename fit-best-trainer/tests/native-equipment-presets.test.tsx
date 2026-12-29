@@ -7,6 +7,46 @@ import type { DeviceState } from '../src/context/DeviceContext'
 
 type Button = { press?: () => void; longPress?: () => void; release?: () => void; text: string }
 const buttons = new Map<string, Button>()
+
+it('follows explicit levels once per stage and cancels stale writes without a panel', async () => {
+  const write = context.setResistanceTarget
+  const metrics = { resistance: 1 }
+  context.devices.spin = {
+    connected: true, running: true, deviceId: 'bike', name: 'bike',
+    metrics, resistanceRange: { min: 1, max: 16, step: 1 },
+  }
+  function Course({ index, metric, min, paused }: { index: number; metric: string; min: number; paused: boolean }) {
+    useEquipmentAdjustment('spin', paused, false, {
+      cursor: { index, seconds: 0, meters: 0 },
+      stage: { by: 'time', target: 10, phase: 'work', intensity: { metric, min, max: min + 1 } },
+    })
+    return null
+  }
+  async function enter(index: number, min: number, metric = 'level', paused = false) {
+    await act(async () => root.render(<Course index={index} min={min} metric={metric} paused={paused}/>))
+  }
+  const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(60) })
+  await enter(0, 2)
+  await flush()
+  expect(write).toHaveBeenCalledExactlyOnceWith('spin', 2, expect.any(Function))
+  metrics.resistance = 9
+  await enter(0, 2)
+  await flush()
+  await enter(1, 6)
+  await flush()
+  expect(write).toHaveBeenLastCalledWith('spin', 7, expect.any(Function))
+  await enter(2, 2)
+  await enter(3, 4, 'cadence_rpm')
+  await flush()
+  await enter(4, 17)
+  await flush()
+  await enter(5, 8)
+  await flush()
+  await enter(6, 3)
+  await enter(6, 3, 'level', true)
+  await flush()
+  expect(write).toHaveBeenCalledTimes(2)
+})
 const context = {
   devices: {} as Record<string, Partial<DeviceState>>, machineNavigation: null,
   setTreadmillTargets: vi.fn(), setFtmsTreadmillTarget: vi.fn(), setResistanceTarget: vi.fn(),

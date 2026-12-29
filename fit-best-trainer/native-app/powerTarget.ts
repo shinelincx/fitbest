@@ -1,6 +1,10 @@
 import type { MachineType } from '../src/types'
 import { formatTime } from '../src/utils/format'
 
+export function isCyclingMachine(machine?: MachineType): machine is 'spin' | 'bike' | 'upright' {
+  return machine === 'spin' || machine === 'bike' || machine === 'upright'
+}
+
 export function fixedPace(machine: MachineType) {
   return machine === 'treadmill' || machine === 'stair'
 }

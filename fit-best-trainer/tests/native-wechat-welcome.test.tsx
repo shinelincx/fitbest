@@ -71,10 +71,10 @@ vi.mock('../native-app/ServiceUI', () => ({ ServiceSheet: ui.empty }))
 vi.mock('../native-app/VerificationEntry', () => ({ default: ui.empty }))
 vi.mock('../native-app/useCodeCooldown', () => ({ useCodeCooldown: () => ({ seconds: 0 }) }))
 vi.mock('../native-app/accountAccess', () => ({ checkAccount: ui.check }))
-const social = vi.hoisted(() => ({ authorizeSocial: vi.fn(), availableProviders: vi.fn(async (): Promise<string[]> => []) }))
+const social = vi.hoisted(() => ({ updateAccount: vi.fn(), loginWithSocial: vi.fn(), authorizeSocial: vi.fn(), availableProviders: vi.fn(async (): Promise<string[]> => []) }))
 vi.mock('../native-app/socialAuth', () => social)
 vi.mock('../native-app/wechatAuth', () => ({ authorizeWechat: ui.authorize }))
-vi.mock('../src/utils/auth', () => ({ loginWithWechatCode: ui.login, normalizeEmail: (value: string) => value }))
+vi.mock('../src/utils/auth', () => ({ updateAccount: social.updateAccount, loginWithSocial: social.loginWithSocial, loginWithWechatCode: ui.login, normalizeEmail: (value: string) => value }))
 vi.mock('../src/api', () => ({ flushMachineSessions: async () => {} }))
 
 let root: Root
@@ -115,18 +115,59 @@ function expectWelcome() {
   }
 }
 
-it('requires consent and stops after social authorization without signing in', async () => {
-  social.availableProviders.mockResolvedValueOnce(['google', 'apple'])
+it('Android Google 登录经同意后传入挑战，取消不建会话，再次授权成功进入应用', async () => {
+  social.availableProviders.mockResolvedValueOnce(['google'])
   await open()
   await press('登录', '使用 Google 登录')
-  expect(social.authorizeSocial).not.toHaveBeenCalled()
-  social.authorizeSocial.mockResolvedValueOnce('cancelled').mockResolvedValueOnce('authorized')
-  await press('checkbox', '使用 Apple 登录')
-  expect(ui.alert).not.toHaveBeenCalled()
-  await press('使用 Google 登录')
-  expect(ui.alert).toHaveBeenCalledWith('功能仍在完善中')
+  expect(social.loginWithSocial).not.toHaveBeenCalled()
+  social.loginWithSocial.mockImplementation(async (_, __, authorize) =>
+    await authorize('android-nonce') ? { account: { id: 'google-user' } } : null)
+  social.authorizeSocial.mockResolvedValueOnce('cancelled').mockResolvedValueOnce('configuration').mockResolvedValueOnce({ idToken: 'token' })
+  await press('checkbox', '使用 Google 登录')
   expect(ui.signedIn).not.toHaveBeenCalled()
-  expect(ui.login).not.toHaveBeenCalled()
+  await press('使用 Google 登录')
+  expect([...ui.texts].join('')).toContain('Google 登录配置异常，请使用其他方式登录。')
+  await press('使用 Google 登录')
+  expect(social.authorizeSocial).toHaveBeenCalledWith('google', 'android-nonce')
+  expect(ui.alert).not.toHaveBeenCalled()
+  expect(ui.signedIn).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['FitBest 用户', '王小明', true],
+  ['我的昵称', '王小明', false],
+  ['FitBest 用户', undefined, false],
+] as const)('iOS Apple 授权等待及昵称补填 %s %s', async (nickname, name, shouldSave) => {
+  const { Platform } = await import('react-native')
+  const originalOS = Platform.OS
+  try {
+    Object.assign(Platform, { OS: 'ios' })
+    social.availableProviders.mockResolvedValueOnce(['apple'])
+    let finish!: () => void
+    const wait = new Promise<void>(resolve => { finish = resolve })
+    social.updateAccount.mockRejectedValueOnce(Error('profile unavailable'))
+    social.authorizeSocial.mockResolvedValueOnce({ idToken: 'apple-test-token', nickname: name })
+    social.loginWithSocial.mockImplementationOnce(async (_, __, authorize) => {
+      const token = await authorize('test-nonce')
+      if (token !== 'apple-test-token') throw Error('missing token')
+      await wait
+      return { account: { id: 'apple-user', nickname } }
+    })
+    await open('com.testnow.www', expo.version)
+    await press('登录', 'checkbox')
+    await act(async () => { void ui.controls.get('使用 Apple 登录')!.onPress() })
+    expect(ui.texts.has('正在登录…')).toBe(true)
+    await act(async () => { finish() })
+    expect(ui.texts.has('正在登录…')).toBe(false)
+    if (shouldSave) expect(social.updateAccount).toHaveBeenCalledWith('apple-user', { nickname: name })
+    else expect(social.updateAccount).not.toHaveBeenCalled()
+    expect(social.loginWithSocial).toHaveBeenCalledWith('apple', expect.any(String), expect.any(Function))
+    expect(social.authorizeSocial).toHaveBeenCalledWith('apple', 'test-nonce')
+    expect(ui.signedIn).toHaveBeenCalledOnce()
+    expect(ui.alert).not.toHaveBeenCalled()
+  } finally {
+    Object.assign(Platform, { OS: originalOS })
+  }
 })
 
 function expectForm(entry: string, tab: string, wechat = true) {

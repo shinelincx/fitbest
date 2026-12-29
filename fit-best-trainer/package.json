@@ -19,6 +19,7 @@
     "test": "vitest run",
     "lint": "oxlint",
     "preview": "vite preview",
+    "metro:wireless": "node scripts/wireless-metro.mjs",
     "preview:native": "cd native-app && expo start",
     "typecheck:native": "tsc -p native-app/tsconfig.json",
     "prebuild:native:android": "cd native-app && expo prebuild --platform android --no-install",

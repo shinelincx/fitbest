@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { fetchApi } from '../src/api/clientPlatform'
-import { fetchExploreVideos } from '../native-app/exploreCatalog'
+import { fetchTrainingCatalog, fetchExploreVideos } from '../native-app/exploreCatalog'
 import { isSportMachine, recordMachines, selectedSport, sportName } from '../native-app/showMachines'
 import { machineCatalog } from '../src/utils/machineCatalog'
 import type { MachineNavigation } from '../src/api/machineNavigationRules'
@@ -53,6 +53,22 @@ it('已隐藏的器械保留历史筛选，不重新出现在运动侧栏，空�
   expect(catalog).toEqual([])
   expect(recordMachines(machineCatalog(configured, 'zh-CN'), records).map(item => item.type))
     .toEqual(['upright', 'ski', 'bike', 'rower'])
+})
+
+it('按器械拆分风景、程式和间歇，忽略力量和未定义分类', async () => {
+  const stage = { phase: 'work', by: 'time', target: 30 }
+  const template = { mode_type: 'continuous', stages: [stage] }
+  const card = { id: 'p', kind: 'MODE_TEMPLATE', title: 'A', template }
+  transport.mockResolvedValue(Response.json([
+    { id: 's', kind: 'SCENIC', title: 'B' }, card,
+    { ...card, id: 'i', template: { mode_type: 'interval', stages: [stage, stage], repeats: 3 } },
+    { ...card, machineType: 'bike' }, { ...card, template: { ...template, sport: 'strength' } },
+    { ...card, template: { mode_type: 'free', stages: [] } },
+  ]))
+  const result = await fetchTrainingCatalog('treadmill', new AbortController())
+  expect(result.videos.map(v => v.id)).toEqual(['s'])
+  expect(result.courses.map(c => c.kind)).toEqual(['program', 'interval'])
+  expect(transport).toHaveBeenCalledOnce()
 })
 
 it('只接入当前器械课程和风景，忽略训练程序及不匹配的器械内容', async () => {

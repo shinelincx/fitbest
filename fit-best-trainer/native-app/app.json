@@ -18,6 +18,7 @@
     ],
     "plugins": [
       "expo-apple-authentication",
+      "./withGoogleNonce.cjs",
       "./withLaunchBackground.cjs",
       "./withAndroidSigning.cjs",
       ["expo-wechat", { "enablePay": false }],

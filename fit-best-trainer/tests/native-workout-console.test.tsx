@@ -2,6 +2,8 @@ import { act, useLayoutEffect, type ComponentProps, type ReactElement, type Reac
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import WorkoutConsole from '../native-app/WorkoutConsole'
+import { courseProgress, initialStage, type Course } from '../native-app/course'
+vi.mock('../native-app/courseArt', () => ({ courseArt: { program: 1, interval: 2 } }))
 
 const ui = vi.hoisted(() => ({
   buttons: new Map<string, () => void>(),
@@ -11,7 +13,12 @@ const ui = vi.hoisted(() => ({
 }))
 
 // Exercise the console and its actual control and confirmation panels without an Android runtime.
+const player = vi.hoisted(() => ({ duration: 90, status: 'readyToPlay', play: vi.fn(), pause: vi.fn(),
+  addListener: () => ({ remove() {} }) }))
+vi.mock('expo-video', () => ({ VideoView: () => null, useVideoPlayer: () => player }))
 vi.mock('react-native', () => ({
+  Image: () => null,
+  AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   View: ({ children }: { children: ReactNode }) => children,
   Text: () => null, StatusBar: () => null, ActivityIndicator: () => null,
   Platform: { OS: 'android' }, StyleSheet: { create: (value: unknown) => value, absoluteFill: {} },
@@ -84,13 +91,39 @@ afterEach(async () => {
 })
 
 type Props = ComponentProps<typeof WorkoutConsole>
-async function render(changes: Partial<Props['workout']> = {}, connected = true) {
+async function render(changes: Partial<Props['workout']> = {}, connected = true, settings: Partial<Props['settings']> = {}) {
   const workout = { state: 'running', active: true, metrics: { distance: 100 }, elapsed: 60,
     pause: ui.pause, finish: ui.finish, acknowledgeShort: ui.acknowledge, ...changes } as Props['workout']
   await act(async () => root.render(<WorkoutConsole machine="spin" name="bike" workout={workout} connected={connected}
     connecting={false} reconnect={ui.reconnect} settings={{ mode: 'free', seconds: 30, distance: 100,
-      interval: { work: 30, rest: 30, rounds: 8 } }}/>))
+      interval: { work: 30, rest: 30, rounds: 8 }, ...settings }}/>))
 }
+
+it.each(['interval', 'program'] as const)('%s 分段替换跑道，缺测时仍可暂停', async kind => {
+  const course: Course = { kind, id: kind, title: kind, repeats: 1, stages: [
+    { phase: 'work', by: 'time', target: 60, intensity: { metric: 'cadence_rpm', min: 55, max: 75 } },
+    { phase: 'recovery', by: 'distance', target: 100 },
+  ] }
+  await render({ course: courseProgress(course, initialStage, 30, 10) }, true, { course })
+  expect(ui.mounts).toBe(0)
+  await tap('器械调节')
+  expect(ui.buttons.has('结束训练')).toBe(false)
+  await tap('暂停')
+  expect(ui.pause).toHaveBeenCalledOnce()
+})
+
+it('风景视频在运动中播放，暂停和断连时暂停，恢复后继续', async () => {
+  const scenic = { scenicUrl: 'https://example.test/scenic' }
+  await render({}, true, scenic)
+  expect(ui.mounts).toBe(0)
+  expect(player.play).toHaveBeenCalledOnce()
+  await render({ state: 'paused' }, true, scenic)
+  expect(player.pause).toHaveBeenCalledOnce()
+  await render({}, true, scenic)
+  expect(player.play).toHaveBeenCalledTimes(2)
+  await render({}, false, scenic)
+  expect(player.pause).toHaveBeenCalledTimes(2)
+})
 
 async function tap(name: string) {
   expect(ui.buttons.has(name), name).toBe(true)

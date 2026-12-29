@@ -5,7 +5,7 @@ import type { MachineType } from '../src/types'
 import { currentUserId } from '../src/utils/auth'
 import { loadJSON, saveJSON } from '../src/utils/storage'
 import { DetailHeader } from './DetailUI'
-import { fixedPace } from './powerTarget'
+import { fixedPace, isCyclingMachine } from './powerTarget'
 import { goalOptions, goalSettings } from './goalTarget'
 import type { TrainingSettings } from './useMachineWorkout'
 
@@ -20,7 +20,7 @@ export default function PowerSetup(props: Props) {
 
 function PowerForm({ machine, onClose, onStart, storageKey }: Props & { storageKey: string }) {
   const { t } = useTranslation()
-  const cycling = ['spin', 'bike', 'upright'].includes(machine)
+  const cycling = isCyclingMachine(machine)
   const [saved] = useState(() => loadJSON<{ watts: number; minutes: number } | null>(storageKey, null))
   const [watts, setWatts] = useState(saved && Number.isInteger(saved.watts) && saved.watts >= 5 &&
     saved.watts <= 1000 && saved.watts % 5 === 0 ? saved.watts : cycling ? 60 : 150)

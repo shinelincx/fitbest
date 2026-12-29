@@ -24,6 +24,7 @@ vi.mock('../src/context/DeviceContext', () => ({
   }),
 }))
 
+let testCourse: TrainingSettings['course']
 let machine: 'spin' | 'treadmill'
 let root: Root
 let workout: ReturnType<typeof useMachineWorkout>
@@ -31,7 +32,7 @@ const settings: TrainingSettings = {
   mode: 'free', distance: 100, seconds: 30, interval: { work: 30, rest: 30, rounds: 8 },
 }
 function Probe({ expired, mode }: { expired: boolean; mode: TrainingSettings['mode'] }) {
-  const current = useMachineWorkout(machine, { ...settings, mode }, expired)
+  const current = useMachineWorkout(machine, { ...settings, mode, course: testCourse }, expired)
   useLayoutEffect(() => { workout = current })
   return null
 }
@@ -55,6 +56,7 @@ async function start(mode: TrainingSettings['mode'] = 'free', elapsedTime = 20, 
 }
 
 beforeEach(() => {
+  testCourse = undefined
   machine = 'spin'
   vi.resetAllMocks()
   vi.useFakeTimers()
@@ -72,6 +74,19 @@ afterEach(async () => {
   await act(async () => root.unmount())
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it('间歇训练按时间和距离切段，达标后只保存一次开练时的分类', async () => {
+  testCourse = { id: 'c', kind: 'interval', title: 'A', repeats: 1, stages: [
+    { by: 'time', phase: 'work', target: 20 }, { by: 'distance', phase: 'recovery', target: 100 },
+  ] }
+  await start('free', 20, 100)
+  expect(workout.course?.remaining).toBe(100)
+  expect(mocks.save).not.toHaveBeenCalled()
+  mocks.bike.metrics = { elapsedTime: 45, distance: 200 }
+  await render()
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sportTypeCode: 6, completed: true }), mocks.owner)
+  expect(mocks.setTreadmillTargets).not.toHaveBeenCalled()
 })
 
 it('启动、恢复失败保持原状态，等待数据超过 8 秒不报错且可以暂停', async () => {

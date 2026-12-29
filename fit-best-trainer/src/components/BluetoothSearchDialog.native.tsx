@@ -48,6 +48,8 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
   const { t } = useTranslation()
   const quick = !!request.quickStart && !request.autoSelect
   const [devices, setDevices] = useState<BleDeviceRef[]>([])
+  const [attempt, setAttempt] = useState<{ id: string; failed: boolean }>()
+  const connecting = !!attempt && !attempt.failed
   const [timedOut, setTimedOut] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [round, setRound] = useState(0)
@@ -72,6 +74,7 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
       request, transport: nativeBleTransport, previous: stopped.current, showAll,
       isForeground: () => AppState.currentState !== 'background',
       onClosing: quick ? onClosing : undefined,
+      onHeartAttempt: (device, failed) => setAttempt({ id: device.id, failed }),
       interacting: () => interacting.current, onDevices: setDevices, onTimeout: () => setTimedOut(true),
     })
     finish.current = search.finish
@@ -97,6 +100,7 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
   function retry(toggleFilter = false) {
     if (closing.current) return
     if (toggleFilter) setShowAll(current => !current)
+    setAttempt(undefined)
     setDevices([])
     setTimedOut(false)
     setRound(value => value + 1)
@@ -104,12 +108,12 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
   if (request.heartRate) return <Modal visible animationType="fade" statusBarTranslucent navigationBarTranslucent
     onShow={() => setShown(true)} onRequestClose={close}>
     <SafeAreaView style={styles.heartPage} accessibilityViewIsModal onAccessibilityEscape={close}>
-      <Pressable style={styles.back} accessibilityRole="button" accessibilityLabel={t('返回')} onPress={close}>
+      <Pressable style={styles.back} disabled={connecting} accessibilityRole="button" accessibilityLabel={t('返回')} onPress={close}>
         <ArrowLeft size={26} color="#131516"/>
       </Pressable>
       <View style={styles.heartHeader}>
         <Text accessibilityRole="header" style={styles.heartTitle}>{t('心率设备')}</Text>
-        {!empty && !timedOut && <ActivityIndicator color="#fa283a"/>}
+        {!empty && !timedOut && !attempt && <ActivityIndicator color="#fa283a"/>}
       </View>
       {empty && !timedOut ? <View style={styles.heartScan}>
         <ScanningBadge reduced={reduced}/>
@@ -120,18 +124,28 @@ export default function BluetoothSearchDialog({ request }: { request: BluetoothS
           <Text style={styles.device}>{t('未发现设备')}</Text>
           <Text style={styles.hint}>{t('请佩戴心率带或开启手表的心率广播。')}</Text>
           <Text style={styles.hint}>{t('设备需支持标准蓝牙心率服务（HRS）。')}</Text>
-        </View> : devices.map(device => <Pressable key={device.id} accessibilityRole="button"
+        </View> : devices.map(device => <Pressable key={device.id} accessibilityRole="button" disabled={connecting}
+          accessibilityState={{ disabled: connecting, busy: connecting && attempt?.id === device.id }}
           onPressIn={() => { interacting.current = true }} onPressOut={() => { interacting.current = false }}
           onPress={() => finish.current(device)} style={styles.heartRow}>
           <HeartPulse size={29} color="#25262a" strokeWidth={1.6}/>
-          <Text style={[styles.detail, styles.device]} numberOfLines={2}>{device.name || t('未命名设备')}</Text>
-          <View style={styles.connect}><Text style={styles.connectLabel}>{t('连接')}</Text></View>
+          <View style={styles.heartName}>
+            <Text style={styles.device} numberOfLines={2}>{device.name || t('未命名设备')}</Text>
+            {attempt?.id === device.id && attempt.failed &&
+              <Text accessibilityRole="alert" style={styles.heartError}>{t('连接失败，请重试')}</Text>}
+          </View>
+          <View style={[styles.connect, connecting && attempt?.id !== device.id && { opacity: 0.4 }]}>
+            {connecting && attempt?.id === device.id ? <View style={styles.heartProgress}>
+              <ActivityIndicator size="small" color="#fff"/>
+              <Text style={styles.connectLabel}>{t('连接中…')}</Text>
+            </View> : <Text style={styles.connectLabel}>{t('连接')}</Text>}
+          </View>
         </Pressable>)}
       </ScrollView>}
-      {(timedOut || showAll) && <Pressable accessibilityRole="button" onPress={() => retry(true)} style={styles.action}>
+      {!connecting && (timedOut || showAll || attempt?.failed) && <Pressable accessibilityRole="button" onPress={() => retry(true)} style={styles.action}>
         <Text style={styles.hint}>{t(showAll ? '支持标准蓝牙心率服务的设备' : '找不到设备？显示附近全部蓝牙设备')}</Text>
       </Pressable>}
-      {timedOut && <Pressable accessibilityRole="button" onPress={() => retry()} style={styles.heartRetry}>
+      {!connecting && (timedOut || attempt?.failed) && <Pressable accessibilityRole="button" onPress={() => retry()} style={styles.heartRetry}>
         <Text style={styles.device}>{t('重新搜索')}</Text>
       </Pressable>}
     </SafeAreaView>
@@ -215,6 +229,9 @@ const styles = StyleSheet.create({
   heartTitle: { fontSize: 22, color: '#111', fontWeight: '700' },
   heartScan: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: '42%' },
   heartResults: { flexGrow: 1, gap: 14, paddingVertical: 14 },
+  heartName: { flex: 1, gap: 5 },
+  heartError: { color: '#c42230', fontSize: 13 },
+  heartProgress: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   heartRow: { flexDirection: 'row', alignItems: 'center', gap: 19, minHeight: 94, borderRadius: 14, padding: 20, backgroundColor: 'white' },
   noSensor: { flex: 1, gap: 14, justifyContent: 'center', alignItems: 'center', paddingBottom: 38 },
   connect: { minHeight: 30, paddingHorizontal: 21, justifyContent: 'center', backgroundColor: '#fb2637', borderRadius: 19 },

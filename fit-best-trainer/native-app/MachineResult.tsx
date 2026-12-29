@@ -1,3 +1,4 @@
+import { sportGoal, sportLabel } from './sportType'
 import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -38,8 +39,9 @@ export default function MachineResult({ session, settings, onBack, onRecords }: 
   const machine = t(sportName(catalog, session.machine))
   // Calorie goals are stored as free sessions. Keep the local goal and program name for this report.
   const mode = settings?.powerWatts ? t('功率训练') + ' · ' + settings.powerWatts + ' W' : settings?.program?.name
-    ?? t(settings?.calories ? '热量' : session.mode === 'free' ? '快速开始' : MODE_LABELS[session.mode])
-  const target = settings?.calories ? t('目标') + ' ' + settings.calories + ' ' + t('千卡')
+    ?? t(sportLabel(session) ?? (settings?.calories ? '热量' : session.mode === 'free' ? '快速开始' : MODE_LABELS[session.mode]))
+  const target = sportGoal(session) ? t('目标') + ' ' + sportGoal(session)
+    : settings?.calories ? t('目标') + ' ' + settings.calories + ' ' + t('千卡')
     : session.mode === 'free' ? '' : workoutTarget(session, t)
   const delta = history.length ? history[0].durationSec - session.durationSec : 0
   const best = history.reduce((min, entry) => Math.min(min, entry.durationSec), Infinity)

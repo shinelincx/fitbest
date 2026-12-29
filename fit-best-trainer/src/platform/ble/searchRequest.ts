@@ -2,6 +2,7 @@ import type { BleDeviceRef } from './types'
 
 export interface BluetoothSearchRequest {
   heartRate?: boolean
+  connectHeart?: (device: BleDeviceRef) => Promise<void>
   quickStart?: boolean
   allowUnfiltered?: boolean
   autoSelect?: boolean

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
-import { ActivityIndicator, BackHandler, Modal, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { ActivityIndicator, BackHandler, Image, Modal, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import ChevronLeft from 'lucide-react-native/icons/chevron-left'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
+import CourseRide from './CourseRide'
+import { courseArt } from './courseArt'
+import ScenicRide from './ScenicRide'
 import WorkoutControlPanel, { EndWorkoutDialog, ScreenLock, ShortWorkoutDialog } from './WorkoutControlPanel'
 import type { MachineType } from '../src/types'
 import { formatTime } from '../src/utils/format'
@@ -38,7 +41,7 @@ type Props = {
 }
 
 // There is no live opponents feed. This rail shows only the connected machine's own readings.
-function LivePanel({ machine, workout, name }: Pick<Props, 'machine' | 'workout' | 'name'>) {
+function LivePanel({ machine, workout, name, settings }: Pick<Props, 'machine' | 'workout' | 'name' | 'settings'>) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const { metrics } = workout
@@ -48,7 +51,7 @@ function LivePanel({ machine, workout, name }: Pick<Props, 'machine' | 'workout'
     <Pressable style={styles.railToggle} accessibilityRole="button" accessibilityState={{ expanded }}
       accessibilityLabel={t('运动数据')} onPress={() => setExpanded(!expanded)}>
       <View style={styles.handle}><Arrow size={14} color="#d6d8dd"/></View>
-      <View style={styles.railHeader}>
+      <View style={[styles.railHeader, !!settings.scenicUrl && !expanded && styles.glass]}>
         <Text style={styles.railTitle} numberOfLines={1} adjustsFontSizeToFit>{t('正在运动')}</Text>
         {!expanded && <>
           <WorkoutNumber style={styles.railNumber} numberOfLines={1} adjustsFontSizeToFit>{metrics.calories ?? '—'}</WorkoutNumber>
@@ -87,8 +90,9 @@ export default function WorkoutConsole(props: Props) {
   const [selection, setSelection] = useState(() => readReadingSelection(machine))
   const [awake, setAwake] = useState(trainingAwakeEnabled)
   const hasControls = useHasEquipmentControls(machine) && connected
-  const canAdjust = hasControls && state === 'running' && !workout.preparing && !busy && !paused && panel === 'controls'
-  const adjustment = useEquipmentAdjustment(machine, !canAdjust, panel === 'controls')
+  const canAdjust = hasControls && state === 'running' && !workout.preparing && !busy && !paused && phase === 'running'
+  const adjustment = useEquipmentAdjustment(machine, !canAdjust, panel === 'controls',
+    settings.course?.autoResistance ? workout.course : undefined)
   useTrainingAwake((active || starting) && awake)
   const send = useCallback((action: Parameters<typeof workoutPanel>[1]) =>
     setPanel(current => workoutPanel(current, action)), [])
@@ -138,19 +142,29 @@ export default function WorkoutConsole(props: Props) {
   return <View style={styles.screen} accessibilityViewIsModal>
     {workoutStatusBar}
     {active && <View style={styles.fill}>
+      {settings.scenicUrl ? <ScenicRide uri={settings.scenicUrl} paused={paused || workout.preparing || !!workout.ending}/>
+        : settings.course && <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Image source={courseArt[settings.course.kind]} style={styles.cover} resizeMode="cover"/>
+          <View style={styles.tint}/>
+        </View>}
       <SafeAreaView style={styles.fill} {...hidden}>
-        {compact ? <WorkoutTheme {...readings} settings={settings} onControl={openControls} onPick={openReadings}/> : <>
-          <View style={[styles.top, { height: Math.max(66, Math.min(112, short * .27)) }]}>
+        {compact && !settings.scenicUrl && !settings.course ? <WorkoutTheme {...readings} settings={settings} onControl={openControls} onPick={openReadings}/> : <>
+          <View style={[styles.top, { height: Math.max(66, Math.min(112, short * (settings.course || settings.scenicUrl ? .22 : .27))) },
+            !!settings.scenicUrl && styles.glass]}>
             <WorkoutReadings {...readings} onPick={openReadings}/>
           </View>
           <View style={styles.fill}>
             <View style={styles.fill} {...swipe.panHandlers}>
               <Pressable style={styles.fill} accessibilityRole="button" disabled={busy}
                 accessibilityLabel={t(hasControls ? '器械调节' : paused ? '已暂停' : '暂停')} onPress={openControls}>
-                <WorkoutTrackView {...readings} settings={settings}/>
+                {settings.course ? workout.course && !workout.preparing
+                  ? <CourseRide course={settings.course} progress={workout.course} metrics={workout.metrics} machine={machine} imperial={imperial}/>
+                  : <ActivityIndicator style={styles.fill} color="white"/>
+                  : !settings.scenicUrl && <WorkoutTrackView {...readings} settings={settings}/>}
+
               </Pressable>
             </View>
-            {!target && !workout.preparing && width > height && <LivePanel {...props}/>}
+            {!settings.course && !target && !workout.preparing && width > height && <LivePanel {...props}/>}
           </View>
         </>}
       </SafeAreaView>
@@ -225,6 +239,9 @@ export default function WorkoutConsole(props: Props) {
 }
 
 const styles = StyleSheet.create({
+  cover: { width: '100%', height: '100%' },
+  tint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(8,16,42,.62)' },
+  glass: { backgroundColor: 'rgba(6,13,28,.43)' },
   screen: { flex: 1, backgroundColor: workoutColors.screen },
   resuming: { backgroundColor: 'rgba(0,0,0,.5)' },
   stopping: { alignItems: 'center', gap: 10, padding: 22, borderRadius: 10, backgroundColor: 'rgba(66,66,66,.95)' },

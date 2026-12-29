@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react'
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import Check from 'lucide-react-native/icons/check'
@@ -11,16 +10,10 @@ export function SportDrawer({ catalog, selected, choose, onClose }: {
 }) {
   const { t } = useTranslation()
   const inset = useSafeAreaInsets()
-  const [slide] = useState(() => new Animated.Value(0))
-  useEffect(() => {
-    const animation = Animated.timing(slide, { toValue: 1, duration: 210, useNativeDriver: true })
-    animation.start()
-    return () => animation.stop()
-  }, [slide])
-  return <Modal transparent visible onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-    <Animated.View style={[styles.dim, { opacity: slide }]}>
+  return <Modal transparent visible animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <View style={styles.dim}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} style={StyleSheet.absoluteFill} onPress={onClose}/>
-      <Animated.View style={[styles.drawer, { transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: ['-100%', '0%'] }) }] }]}>
+      <View style={styles.drawer}>
         <ScrollView contentContainerStyle={{ paddingTop: inset.top + 31.5, paddingBottom: 26 + inset.bottom, paddingHorizontal: 20, gap: 10 }}>
           <Text accessibilityRole="header" style={styles.heading}>{t('设备类型')}</Text>
           {!catalog.length && <Text style={styles.empty}>{t('暂无可用器械')}</Text>}
@@ -36,8 +29,8 @@ export function SportDrawer({ catalog, selected, choose, onClose }: {
             </Pressable>
           })}
         </ScrollView>
-      </Animated.View>
-    </Animated.View>
+      </View>
+    </View>
   </Modal>
 }
 

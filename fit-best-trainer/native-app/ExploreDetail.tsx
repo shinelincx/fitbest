@@ -15,7 +15,9 @@ import { formatDuration } from '../src/utils/stats'
 import { catalogDuration, levels, targetMetrics, type ExploreVideo } from './exploreCatalog'
 import { detailStyles as ui } from './DetailUI'
 
-const covers = { VOD: require('./art/course.jpg'), SCENIC: require('./art/scenic.jpg') }
+import { courseArt } from './courseArt'
+
+const covers = { VOD: courseArt.program, SCENIC: courseArt.scenic }
 
 function BannerCrop({ source, ratio, focus }: { source: number; ratio: number; focus: number }) {
   const [frame, setFrame] = useState({ width: 0, height: 0 })
@@ -28,10 +30,10 @@ function BannerCrop({ source, ratio, focus }: { source: number; ratio: number; f
   </View>
 }
 
-export function ExploreCover({ entry, expanded }: { entry: ExploreVideo; expanded?: boolean }) {
+export function ExploreCover({ entry, expanded, art }: { entry: Pick<ExploreVideo, 'kind' | 'imageUrl'>; expanded?: boolean; art?: number }) {
   const [failed, setFailed] = useState(false)
   const url = !failed && entry.imageUrl
-  const fallback = covers[entry.kind]
+  const fallback = art ?? covers[entry.kind]
   // The course artwork places the athlete at the right edge.
   if (expanded && !url && entry.kind !== 'SCENIC') {
     const asset = Image.resolveAssetSource(fallback)
@@ -42,6 +44,7 @@ export function ExploreCover({ entry, expanded }: { entry: ExploreVideo; expande
 }
 
 type Props = {
+  course?: { art: number; summary: string; overview: React.ReactNode; start: () => void }
   entry: ExploreVideo
   machine: MachineType
   onBack: () => void
@@ -83,7 +86,7 @@ function Graphic({ entry, machine }: Pick<Props, 'entry' | 'machine'>) {
   </View>
 }
 
-export default function ExploreDetail({ entry, machine, onBack, onWatch, onPreview, marked, onMark }: Props) {
+export default function ExploreDetail({ entry, machine, onBack, onWatch, onPreview, marked, onMark, course }: Props) {
   const { t } = useTranslation()
   const { width, height } = useWindowDimensions()
   const { top, bottom } = useSafeAreaInsets()
@@ -110,7 +113,7 @@ export default function ExploreDetail({ entry, machine, onBack, onWatch, onPrevi
       <View style={[styles.hero, { minHeight: scenic ? height : Math.max(420, Math.min(width * 1.21, 605)),
         paddingTop: top + 88, paddingBottom: scenic ? bottom + 29 : 0 }]}>
         <View style={styles.background} pointerEvents="none">
-          <ExploreCover entry={entry} expanded />
+          <ExploreCover entry={entry} expanded art={course?.art} />
           <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
             <Defs><LinearGradient id="scrim" x1="0%" y1="0%" x2="0%" y2="100%">
               <Stop offset="0%" stopColor="#090b22" stopOpacity=".42"/>
@@ -136,18 +139,19 @@ export default function ExploreDetail({ entry, machine, onBack, onWatch, onPrevi
         </> : <>
           <Text accessibilityRole="header" style={styles.name}>{entry.title}</Text>
           <View style={styles.metadata}>
-            {!!duration && <View style={styles.pair}><Timer size={15} color="white"/><Text style={styles.meta}>{formatDuration(duration)}</Text></View>}
+            {(course || !!duration) && <View style={styles.pair}><Timer size={15} color="white"/><Text style={styles.meta}>{course?.summary ?? formatDuration(duration)}</Text></View>}
             {!!level && <View style={styles.pair}><ChartNoAxesColumnIncreasing size={16} color="white"/>
               <Text style={styles.meta}>{t(level)}</Text>
             </View>}
           </View>
-          <Pressable style={styles.button} accessibilityRole="button" disabled>
-            <Text style={ui.primaryText}>{t('下载')}</Text>
+          <Pressable style={styles.button} accessibilityRole="button" accessibilityLabel={t(course ? '开始运动' : '下载')}
+            disabled={!course} onPress={course?.start}>
+            <Text style={ui.primaryText}>{t(course ? '开始运动' : '下载')}</Text>
           </Pressable>
         </>}
       </View>
       {!scenic && <View style={styles.sections}>
-        <Graphic entry={entry} machine={machine}/>
+        {course?.overview ?? <Graphic entry={entry} machine={machine}/>}
         <Pressable accessibilityRole="button" onPress={onWatch} style={[styles.panel, ui.row]}>
           <Watch color="#929296" size={26} strokeWidth={1.3} />
           <Text style={styles.caption}>{t('心率设备')}</Text>

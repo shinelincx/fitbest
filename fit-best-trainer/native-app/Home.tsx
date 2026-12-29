@@ -7,8 +7,9 @@ import type { MachineType } from '../src/types'
 import { currentUserId } from '../src/utils/auth'
 import { useSportMachines } from './useSportMachines'
 import { loadJSON, saveJSON } from '../src/utils/storage'
+import { isCyclingMachine } from './powerTarget'
 import { selectedSport } from './showMachines'
-import { useExploreCatalog, type ExploreKind } from './exploreCatalog'
+import { useExploreCatalog, type CatalogKind } from './exploreCatalog'
 import { ShowHeader } from './ShowHeader'
 import { ModeIcon, type QuickMode } from './SportIcons'
 import { SportDrawer } from './SportDrawer'
@@ -19,14 +20,14 @@ type Props = {
   onMachine: (machine: MachineType) => void
   navigate: (action: HomeAction) => void
   onMode: (machine: MachineType, mode: QuickMode) => void
-  onExplore: (machine: MachineType, kind: ExploreKind) => void
+  onExplore: (machine: MachineType, kind: CatalogKind) => void
   onWatch: () => void
 }
 
-const modes = [['quick', '快速开始'], ['target', '设定目标'], ['power', '功率训练'], ['custom', '自定义']] as const
-const previewTiles = [
-  { title: '程式模式', art: require('./art/course.jpg') },
-  { title: '间歇训练', art: require('./art/coach.jpg') },
+const modes = [['quick', '快速开始'], ['target', '设定目标'], ['custom', '自定义']] as const
+const courseTiles = [
+  { kind: 'program', title: '程式模式', art: require('./art/course.jpg') },
+  { kind: 'interval', title: '间歇训练', art: require('./art/coach.jpg') },
 ] as const
 
 export default function Home({ activeMachine, onMachine, navigate, onMode, onExplore, onWatch }: Props) {
@@ -41,10 +42,10 @@ export default function Home({ activeMachine, onMachine, navigate, onMode, onExp
   const catalogQuery = useExploreCatalog(machine)
   const scenicCount = catalogQuery.data?.filter(entry => entry.kind === 'SCENIC').length
   const scenicBadge = catalogQuery.error ? t('重新加载') : (scenicCount ?? '—') + ' ' + t('视频')
-  function openScenic() {
+  function openCatalog(kind: CatalogKind) {
     if (!machine) return setOpen(true)
     if (catalogQuery.error) return catalogQuery.refresh()
-    onExplore(machine, 'SCENIC')
+    onExplore(machine, kind)
   }
   const watchColor = devices.heartRate.connected ? '#ff2436' : '#a2a2a2'
 
@@ -66,21 +67,30 @@ export default function Home({ activeMachine, onMachine, navigate, onMode, onExp
         </Pressable>)}</View>
       <Text accessibilityRole="header" style={styles.heading}>{t('运动探索')}</Text>
       <View style={styles.cards}>
+        {isCyclingMachine(machine) && <Pressable accessibilityRole="button" accessibilityLabel={t('功率训练')}
+          onPress={() => onMode(machine, 'power')} style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
+          <ImageBackground style={styles.photo} source={require('./art/plan.jpg')} resizeMode="cover">
+            <View style={styles.shade}/>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.cardTitle}>{t('功率训练')}</Text>
+            <View style={styles.chip}><Text style={styles.chipText}>{t('目标功率')} · W</Text></View>
+          </ImageBackground>
+        </Pressable>}
         <Pressable accessibilityRole="button" accessibilityLabel={t('风景视频') + ' ' + scenicBadge}
-          onPress={openScenic} style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
+          onPress={() => openCatalog('SCENIC')} style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
           <ImageBackground style={styles.photo} source={require('./art/scenic.jpg')} resizeMode="cover">
             <View style={[styles.shade, styles.scenicShade]}/>
             <Text numberOfLines={1} adjustsFontSizeToFit style={styles.cardTitle}>{t('风景视频')}</Text>
             <View style={styles.chip}><Text style={styles.chipText}>{scenicBadge}</Text></View>
           </ImageBackground>
         </Pressable>
-        {previewTiles.map(({ title, art }) => <View key={title} style={styles.cover}>
+        {courseTiles.map(({ kind, title, art }) => <Pressable key={kind} accessibilityRole="button"
+          onPress={() => openCatalog(kind)} style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
           <ImageBackground style={styles.photo} source={art} resizeMode="cover">
             <View style={styles.shade}/>
             <Text numberOfLines={1} adjustsFontSizeToFit style={styles.cardTitle}>{t(title)}</Text>
-            <View style={styles.chip}><Text style={styles.chipText}>0 {t('课程')}</Text></View>
+            <View style={styles.chip}><Text style={styles.chipText}>{catalogQuery.error ? t('重新加载') : (catalogQuery.courses?.filter(c => c.kind === kind).length ?? '—') + ' ' + t('课程')}</Text></View>
           </ImageBackground>
-        </View>)}
+        </Pressable>)}
       </View>
     </ScrollView>
     {open && <SportDrawer catalog={catalog} selected={machine} onClose={() => setOpen(false)}

@@ -6,20 +6,32 @@ import { trackAdjustment, type AdjustmentTarget } from './equipmentAdjustment'
 import { createResistanceQueue } from './resistanceQueue'
 import type { EquipmentHold } from './equipmentHold'
 
-export function useEquipmentAdjustment(machine: MachineType, disabled: boolean, panelOpen: boolean) {
-  const { devices, setResistanceTarget, setTreadmillTargets, setFtmsTreadmillTarget } = useDevices()
+import { controlRanges } from './equipmentRanges'
+import type { courseProgress } from './course'
+
+type Segment = Pick<ReturnType<typeof courseProgress>, 'cursor' | 'stage'>
+
+export function useEquipmentAdjustment(machine: MachineType, disabled: boolean, panelOpen: boolean, segment?: Segment) {
+  const context = useDevices()
+  const { devices, setResistanceTarget, setTreadmillTargets, setFtmsTreadmillTarget } = context
   const { connected, deviceId, metrics, treadmillProtocol, resistanceSample, running } = devices[machine]
   const [pending, setPending] = useState<AdjustmentTarget>()
   const [tracker] = useState(() => trackAdjustment(setPending))
   const [resistance] = useState(() => createResistanceQueue(value =>
     setPending(value === undefined ? undefined : { field: 'resistance', value })))
-  const blocked = disabled || !connected || !running || !deviceId || metrics.privateTreadmillActive === false
+  const blocked = (!panelOpen && !segment) || disabled || !connected || !running || !deviceId || metrics.privateTreadmillActive === false
+  const index = segment?.cursor.index
+  const intensity = segment?.stage?.intensity
+  const applied = useRef<number | undefined>(undefined)
+  const boundDevice = useRef<string | undefined>(undefined)
+  const range = segment && machine !== 'treadmill' ? controlRanges(machine, context).resistance : undefined
   const live = useRef(metrics)
   useLayoutEffect(() => tracker.cancel, [tracker, blocked, machine, deviceId])
   useLayoutEffect(() => {
     live.current = metrics
     tracker.report(metrics)
   }, [tracker, metrics])
+  const manualPanel = panelOpen && !segment
   useLayoutEffect(() => {
     function suspend() {
       tracker.suspend()
@@ -32,10 +44,35 @@ export function useEquipmentAdjustment(machine: MachineType, disabled: boolean, 
       listener.remove()
       suspend()
     }
-  }, [resistance, tracker, blocked, machine, deviceId, panelOpen])
+  }, [resistance, tracker, blocked, machine, deviceId, index, manualPanel])
   useLayoutEffect(() => {
     if (resistanceSample) resistance.report(resistanceSample)
   }, [resistance, resistanceSample])
+
+  useLayoutEffect(() => {
+    if (index === undefined) {
+      applied.current = undefined
+      boundDevice.current = undefined
+      return
+    }
+    if (blocked || !deviceId || AppState.currentState !== 'active') return
+    boundDevice.current ??= deviceId
+    if (boundDevice.current !== deviceId || applied.current === index || intensity?.metric !== 'level' || !range) return
+    const from = metrics.resistance
+    const { min, max } = intensity
+    const step = range.step ?? 1
+    if (from === undefined || ![from, min, max, range.min, range.max, step].every(Number.isFinite)
+      || min > max || step <= 0 || from < range.min || from > range.max) return
+    // Select the nearest supported step inside the prescribed interval, once per absolute stage.
+    const low = Math.max(0, Math.ceil((min - range.min) / step - 1e-6))
+    const high = Math.floor((Math.min(max, range.max) - range.min) / step + 1e-6)
+    if (low > high) return
+    applied.current = index
+    if (from >= min && from <= max) return
+    const value = Number((range.min + (from < min ? low : high) * step).toFixed(2))
+    resistance.request(value, from, (target, current) =>
+      setResistanceTarget(machine, target, () => current() && AppState.currentState === 'active'))
+  }, [index, intensity, range, blocked, deviceId, machine, metrics.resistance, resistance, setResistanceTarget])
 
   function commit(field: AdjustmentTarget['field'], value: number, hold?: EquipmentHold) {
     if (blocked || !panelOpen || AppState.currentState !== 'active') return
