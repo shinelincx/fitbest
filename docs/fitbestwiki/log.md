@@ -2388,3 +2388,7 @@
 ## 2026-12-29 · ingest · 仿 FitShow 前端快捷授权
 
 记录[[wiki/主题/客户端与站点#Google 和 Apple 前端授权|Google 和 Apple 前端授权]]、Android 安装和未验收范围。
+
+## 2026-12-29 · ingest · 开发版 Google 唤起验证
+
+记录[[wiki/主题/客户端与站点#Android Google 授权页唤起修复|真机唤起结果与暂停范围]]。

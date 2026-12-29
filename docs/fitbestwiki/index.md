@@ -383,3 +383,5 @@
 - [[raw/S03-客户端实现#第 39 号需求渠道验收复核|App 登录工单渠道验收进度]]。
 
 - [[wiki/主题/客户端与站点#Google 和 Apple 前端授权|仿 FitShow 快捷授权与真机验证]]。
+
+- [[wiki/主题/客户端与站点#Android Google 授权页唤起修复|Android Google 授权页唤起验证]]。

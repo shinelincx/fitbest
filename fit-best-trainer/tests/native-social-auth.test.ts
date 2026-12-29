@@ -7,10 +7,10 @@ const sdk = vi.hoisted(() => ({
 }))
 vi.mock('expo-application', () => sdk.app)
 vi.mock('react-native', () => ({ Platform: sdk.platform, TurboModuleRegistry: { get: () => ({}) } }))
-vi.mock('@react-native-google-signin/google-signin', () => ({
-  GoogleSignin: { ...sdk, hasPlayServices: async () => true },
+vi.mock('../native-app/socialSdk', () => ({
+  googleSdk: () => ({ GoogleSignin: { ...sdk, hasPlayServices: async () => true } }),
+  appleSdk: () => ({ isAvailableAsync: async () => true, signInAsync: sdk.signInAsync }),
 }))
-vi.mock('expo-apple-authentication', () => ({ isAvailableAsync: async () => true, signInAsync: sdk.signInAsync }))
 
 beforeEach(() => {
   vi.resetModules()
