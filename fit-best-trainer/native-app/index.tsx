@@ -8,6 +8,7 @@ import { isSportMachine } from './showMachines'
 import DeviceHub from './DeviceHub'
 import Challenges from './Challenges'
 import Health from './Health'
+import PowerSetup from './PowerSetup'
 import GoalSetup from './GoalSetup'
 import CustomIntervals from './CustomIntervals'
 import Explore from './Explore'
@@ -43,7 +44,7 @@ const tabs = [
 type Tab = typeof tabs[number]['key']
 // Keep the native route list explicit. A visual placeholder must never lead to a different service.
 type Screen = Tab | 'profile' | 'scan' | 'settings' | 'goals' | 'records'
-  | 'devices' | 'heart' | 'target' | 'custom' | 'explore' | 'myPlans' | 'report'
+  | 'devices' | 'heart' | 'target' | 'power' | 'custom' | 'explore' | 'myPlans' | 'report'
 
 function MemberApp({ launching, expired, onLogout }: {
   launching: boolean; expired: boolean; onLogout: () => void
@@ -109,6 +110,8 @@ function MemberApp({ launching, expired, onLogout }: {
       case 'devices': return <DeviceHub onClose={back} onOpen={device => {
         if (isSportMachine(device.type)) setInlineWorkout({ machine: device.type })
       }} />
+      case 'power': return <PowerSetup machine={workoutMachine} onClose={back}
+        onStart={settings => setInlineWorkout({ machine: workoutMachine, settings })} />
       case 'target': return <GoalSetup machine={workoutMachine} onClose={back} onWatch={() => setWatch(true)}
         onStart={settings => setInlineWorkout({ machine: workoutMachine, settings })} />
       case 'custom': return <CustomIntervals machine={workoutMachine} onClose={back}

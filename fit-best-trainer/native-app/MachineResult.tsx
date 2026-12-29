@@ -37,7 +37,7 @@ export default function MachineResult({ session, settings, onBack, onRecords }: 
   const catalog = useSportMachines()
   const machine = t(sportName(catalog, session.machine))
   // Calorie goals are stored as free sessions. Keep the local goal and program name for this report.
-  const mode = settings?.program?.name
+  const mode = settings?.powerWatts ? t('功率训练') + ' · ' + settings.powerWatts + ' W' : settings?.program?.name
     ?? t(settings?.calories ? '热量' : session.mode === 'free' ? '快速开始' : MODE_LABELS[session.mode])
   const target = settings?.calories ? t('目标') + ' ' + settings.calories + ' ' + t('千卡')
     : session.mode === 'free' ? '' : workoutTarget(session, t)

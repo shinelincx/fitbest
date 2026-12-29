@@ -1,0 +1,36 @@
+{
+  "status": "draft",
+  "dictionaryVersion": 1,
+  "field": "sportTypeCode",
+  "description": "按实际开练方式编号，每次运动只记录一个值。缺少分类依据的历史记录保持空值。",
+  "items": [
+    {"sportTypeCode":1,"key":"quick","label":"快速开始"},
+    {"sportTypeCode":2,"key":"target","label":"设定目标"},
+    {"sportTypeCode":3,"key":"power","label":"功率训练"},
+    {"sportTypeCode":4,"key":"scenic","label":"风景视频"},
+    {"sportTypeCode":5,"key":"program","label":"程式模式"},
+    {"sportTypeCode":6,"key":"interval","label":"间歇模式"},
+    {"sportTypeCode":7,"key":"map","label":"地图跑"}
+  ],
+  "targetTypeAppliesTo": 2,
+  "targetTypes": [
+    {
+      "targetType": 1,
+      "key": "distance",
+      "label": "距离",
+      "unit": "km"
+    },
+    {
+      "targetType": 2,
+      "key": "time",
+      "label": "时长",
+      "unit": "min"
+    },
+    {
+      "targetType": 3,
+      "key": "calories",
+      "label": "热量",
+      "unit": "kcal"
+    }
+  ]
+}

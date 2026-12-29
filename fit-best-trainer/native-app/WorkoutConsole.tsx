@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
-import { ActivityIndicator, BackHandler, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { ActivityIndicator, BackHandler, Modal, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import ChevronLeft from 'lucide-react-native/icons/chevron-left'
@@ -208,6 +208,11 @@ export default function WorkoutConsole(props: Props) {
     {locked && <ScreenLock onUnlock={() => send('unlock')}/>}
     {confirming && <EndWorkoutDialog onCancel={close} onEnd={end} disabled={busy || connecting}
       canSave={canSaveCardioWorkout(machine, workout.elapsed, workout.metrics.distance ?? 0, workout.metrics, nativeCardioMinimum)}/>}
+    {workout.powerDue && <Modal transparent visible supportedOrientations={['landscape', 'landscape-left', 'landscape-right']}
+      onRequestClose={workout.continuePower}>
+      <EndWorkoutDialog power onCancel={workout.continuePower} onEnd={workout.endPower} disabled={busy}
+        canSave={canSaveCardioWorkout(machine, workout.elapsed, workout.metrics.distance ?? 0, workout.metrics, nativeCardioMinimum)}/>
+    </Modal>}
     {workout.ending === 'stopping' && <View style={[StyleSheet.absoluteFill, styles.centered]} accessibilityViewIsModal>
       <View style={styles.stopping}>
         <ActivityIndicator color="#fff" size="large"/>

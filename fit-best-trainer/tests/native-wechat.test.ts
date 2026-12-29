@@ -33,6 +33,11 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('仿 FitShow 的 iOS 正式包与 Android 使用同一商店标识', () => {
+  expect(expo.ios.bundleIdentifier).toBe('com.fitbest.www')
+  expect(expo.android.package).toBe('com.fitbest.www')
+})
+
 it('移动配置与 iOS 回调一致，收到当前授权成功回调后才返回授权码', async () => {
   const { appId, universalLink } = expo.extra.wechat
   expect(expo.ios.scheme).toBe(appId)

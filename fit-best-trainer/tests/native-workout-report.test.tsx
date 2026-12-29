@@ -79,6 +79,10 @@ vi.mock('../native-app/Home', () => ({ default: function Home({ onMode, navigate
   return null
 } }))
 vi.mock('../native-app/Profile', () => ({ default: ({ navigate }: Navigate) => { ui.navigate.mockImplementation(navigate); return null } }))
+vi.mock('../native-app/PowerSetup', () => ({ default: ({ onStart }: Setup) => {
+  ui.open = () => onStart({ ...ui.settings('time'), powerWatts: 150 })
+  return null
+} }))
 vi.mock('../native-app/GoalSetup', () => ({ default: ({ onStart }: Setup) => { ui.open = () => onStart(ui.settings('time')); return null } }))
 vi.mock('../native-app/CustomIntervals', () => ({ default: ({ onStart }: Setup) => { ui.open = () => onStart(ui.settings('interval')); return null } }))
 vi.mock('../native-app/DeviceHub', () => ({ default: ({ onOpen }: { onOpen: (device: { type: MachineType }) => void }) => {
@@ -198,6 +202,25 @@ it.each(routes)('%s 过短训练不展示报告，确认后回到运动首页', 
   expect(ui.save).not.toHaveBeenCalled()
   expect(ui.opened).not.toHaveBeenCalled()
   expect(ui.home).toHaveBeenLastCalledWith(machineFor(route))
+})
+
+it('功率到时保持运行，继续后不会重复提示', async () => {
+  await train('power', 100, 60)
+  expect(ui.workout?.powerDue).toBe(true)
+  expect(ui.stop).not.toHaveBeenCalled()
+  await act(ui.workout!.continuePower)
+  ui.device.metrics = { elapsedTime: 85, distance: 125 }
+  await render()
+  expect(ui.workout).toMatchObject({ powerDue: false, state: 'running', elapsed: 85 })
+  expect(ui.stop).not.toHaveBeenCalled()
+  expect(ui.save).not.toHaveBeenCalled()
+})
+
+it('功率到时等待选择，结束保存实际时间', async () => {
+  await train('power', 100, 62)
+  await act(() => ui.workout!.endPower())
+  expect(ui.stop).toHaveBeenCalledOnce()
+  expect(ui.save).toHaveBeenCalledOnce()
 })
 
 it('时间目标达成自动结束，直接显示本次已保存报告', async () => {

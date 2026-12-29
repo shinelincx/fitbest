@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
+import PowerDashboard from '../native-app/PowerDashboard'
 import WorkoutTheme from '../native-app/WorkoutTheme'
 import { readCompact, readImperial, saveCompact, saveImperial } from '../native-app/workoutPreferences'
 import { localData } from '../src/platform/localData'
@@ -10,7 +11,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('../src/utils/auth', () => ({ currentUserId: vi.fn() }))
 vi.mock('lucide-react-native/icons/heart-pulse', () => ({ default: () => null }))
 vi.mock('react-native-svg', () => ({ default: () => null, Defs: () => null, Rect: () => null,
-  LinearGradient: () => null, Stop: () => null }))
+  Circle: () => null, Path: () => null, RadialGradient: () => null, LinearGradient: () => null, Stop: () => null }))
 vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
   StyleSheet: { create: (styles: object) => styles },
@@ -54,6 +55,15 @@ function render(settings: Partial<Props['settings']>, extras: Partial<Omit<Props
     settings={{ mode: 'free', seconds: 60, distance: 1609.344, interval: { work: 30, rest: 10, rounds: 4 }, ...settings }}
     {...extras}/>)
 }
+
+it('独立展示剩余时间、偏差和目标区间，超出后继续计时', () => {
+  const show = (elapsed: number, power?: number) => renderToStaticMarkup(<PowerDashboard
+    machine="spin" seconds={1200} watts={400} width={800} height={275}
+    workout={{ elapsed, state: 'running', goal: { progress: 80 }, metrics: { power, cadence: 82 } } as ComponentProps<typeof PowerDashboard>['workout']}/>)
+  expect(show(932, 410)).toMatch(/剩余时间.*04:28.*15:32.*20:00.*功率偏差.*\+10 W.*390–410 W.*实时功率.*410.*踏频/)
+  expect(show(1205)).toMatch(/超出时间.*\+00:05.*暂无功率/)
+  expect(render({ mode: 'time', powerWatts: 150 })).toContain('150 W')
+})
 
 it('retains five selectable readings, live heart rate and controls in the compact layout', () => {
   const onPick = vi.fn()

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { ImageBackground, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
-import GraduationCap from 'lucide-react-native/icons/graduation-cap'
 import Svg, { Circle, Path } from 'react-native-svg'
 import { useDevices } from '../src/context/DeviceContext'
 import type { MachineType } from '../src/types'
@@ -13,7 +12,6 @@ import { useExploreCatalog, type ExploreKind } from './exploreCatalog'
 import { ShowHeader } from './ShowHeader'
 import { ModeIcon, type QuickMode } from './SportIcons'
 import { SportDrawer } from './SportDrawer'
-import { SportPreview } from './SportPreview'
 
 export type HomeAction = 'profile'
 type Props = {
@@ -25,11 +23,10 @@ type Props = {
   onWatch: () => void
 }
 
-const modes = [['quick', '快速开始'], ['target', '设定目标'], ['custom', '自定义']] as const
-const tiles = [
-  { kind: 'VOD', title: '课程训练', unit: '课程', art: require('./art/course.jpg') },
-  { kind: 'SCENIC', title: '风景视频', unit: '视频', art: require('./art/scenic.jpg') },
-  { kind: null, title: '教练指导', unit: '课程', art: require('./art/coach.jpg') },
+const modes = [['quick', '快速开始'], ['target', '设定目标'], ['power', '功率训练'], ['custom', '自定义']] as const
+const previewTiles = [
+  { title: '程式模式', art: require('./art/course.jpg') },
+  { title: '间歇训练', art: require('./art/coach.jpg') },
 ] as const
 
 export default function Home({ activeMachine, onMachine, navigate, onMode, onExplore, onWatch }: Props) {
@@ -38,11 +35,17 @@ export default function Home({ activeMachine, onMachine, navigate, onMode, onExp
   const [key] = useState(() => 'fitbest:sport-machine:' + currentUserId())
   const [savedChoice] = useState(() => loadJSON<MachineType>(key, 'spin'))
   const [open, setOpen] = useState(false)
-  const [coaching, setCoaching] = useState(false)
   const catalog = useSportMachines()
   const selected = selectedSport(catalog, activeMachine ?? savedChoice)
   const machine = selected?.type
   const catalogQuery = useExploreCatalog(machine)
+  const scenicCount = catalogQuery.data?.filter(entry => entry.kind === 'SCENIC').length
+  const scenicBadge = catalogQuery.error ? t('重新加载') : (scenicCount ?? '—') + ' ' + t('视频')
+  function openScenic() {
+    if (!machine) return setOpen(true)
+    if (catalogQuery.error) return catalogQuery.refresh()
+    onExplore(machine, 'SCENIC')
+  }
   const watchColor = devices.heartRate.connected ? '#ff2436' : '#a2a2a2'
 
   return <>
@@ -59,48 +62,35 @@ export default function Home({ activeMachine, onMachine, navigate, onMode, onExp
       <View style={styles.actions}>{modes.map(([mode, label]) =>
         <Pressable key={mode} accessibilityRole="button" style={styles.mode}
           onPress={() => machine ? onMode(machine, mode) : setOpen(true)}>
-          <ModeIcon mode={mode}/><Text style={styles.actionLabel}>{t(label)}</Text>
+          <ModeIcon mode={mode}/><Text numberOfLines={2} adjustsFontSizeToFit style={styles.actionLabel}>{t(label)}</Text>
         </Pressable>)}</View>
       <Text accessibilityRole="header" style={styles.heading}>{t('运动探索')}</Text>
       <View style={styles.cards}>
-        {tiles.map(({ kind, title, unit, art }) => {
-          const count = kind ? catalogQuery.data?.filter(entry => entry.kind === kind).length : undefined
-          const badge = kind && catalogQuery.error ? t('重新加载') : (count ?? '—') + ' ' + t(unit)
-          const openTile = !kind ? () => setCoaching(true) : !machine ? () => setOpen(true)
-            : catalogQuery.error ? catalogQuery.refresh : () => onExplore(machine, kind)
-          return <Pressable key={title} accessibilityRole="button" accessibilityLabel={t(title) + ' ' + badge}
-            onPress={openTile} style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
-            <ImageBackground style={styles.photo} source={art} resizeMode="cover">
-              <View style={[styles.shade, kind === 'SCENIC' && styles.scenicShade]}/>
-              <Text style={styles.cardTitle}>{t(title)}</Text>
-              <View style={styles.chip}><Text style={styles.chipText}>{badge}</Text></View>
-            </ImageBackground>
-          </Pressable>
-        })}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('风景视频') + ' ' + scenicBadge}
+          onPress={openScenic} style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
+          <ImageBackground style={styles.photo} source={require('./art/scenic.jpg')} resizeMode="cover">
+            <View style={[styles.shade, styles.scenicShade]}/>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.cardTitle}>{t('风景视频')}</Text>
+            <View style={styles.chip}><Text style={styles.chipText}>{scenicBadge}</Text></View>
+          </ImageBackground>
+        </Pressable>
+        {previewTiles.map(({ title, art }) => <View key={title} style={styles.cover}>
+          <ImageBackground style={styles.photo} source={art} resizeMode="cover">
+            <View style={styles.shade}/>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.cardTitle}>{t(title)}</Text>
+            <View style={styles.chip}><Text style={styles.chipText}>0 {t('课程')}</Text></View>
+          </ImageBackground>
+        </View>)}
       </View>
     </ScrollView>
     {open && <SportDrawer catalog={catalog} selected={machine} onClose={() => setOpen(false)}
       choose={machine => { saveJSON(key, machine); onMachine(machine); setOpen(false) }}/>}
-    {coaching && <SportPreview title={t('教练指导')} onBack={() => setCoaching(false)}>
-      <ScrollView contentContainerStyle={styles.coaching}>
-        <View style={styles.cover}>
-          <ImageBackground style={styles.photo} source={require('./art/coach.jpg')} resizeMode="cover">
-            <View style={styles.shade}/>
-            <Text style={styles.cardTitle}>{t('教练指导')}</Text>
-            {selected && <View style={styles.chip}><Text style={styles.chipText}>{t(selected.name)}</Text></View>}
-          </ImageBackground>
-        </View>
-        <View style={styles.emptyCoach}><GraduationCap size={48} strokeWidth={1.6} color="#cbcbce"/></View>
-      </ScrollView>
-    </SportPreview>}
   </>
 }
 
 const styles = StyleSheet.create({
   watch: { width: 39, height: 39, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: '#f1f1f1' },
   page: { paddingBottom: 28 },
-  coaching: { padding: 15 },
-  emptyCoach: { minHeight: 250, alignItems: 'center', justifyContent: 'center' },
   actions: { marginTop: 69.5, marginBottom: 50, flexDirection: 'row' },
   mode: { flex: 1, alignItems: 'center', gap: 11 },
   actionLabel: { fontSize: 13, lineHeight: 19, textAlign: 'center', color: '#16191b', fontWeight: '500' },

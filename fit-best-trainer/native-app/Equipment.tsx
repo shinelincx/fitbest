@@ -275,7 +275,7 @@ export default function Equipment({ autoSearch, quickStart, onClose, onFinished,
   </View>
 
   const stateText = connected ? t('已连接') : t(connecting ? '连接中…' : device?.status === 'failed' ? '连接失败，请重试' : '未连接')
-  const modeLabel = settings.program?.name
+  const modeLabel = settings.powerWatts ? t('功率训练') + ' · ' + settings.powerWatts + ' W' : settings.program?.name
     ?? t(settings.calories ? '热量' : settings.mode === 'free' ? '快速开始' : MODE_LABELS[settings.mode])
   const canDisconnect = connected && !hasWorkout && !pending && !allScanning
   const showGoal = settings.mode !== 'free' || !!settings.calories

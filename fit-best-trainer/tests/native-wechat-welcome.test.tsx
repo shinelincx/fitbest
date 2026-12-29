@@ -71,6 +71,8 @@ vi.mock('../native-app/ServiceUI', () => ({ ServiceSheet: ui.empty }))
 vi.mock('../native-app/VerificationEntry', () => ({ default: ui.empty }))
 vi.mock('../native-app/useCodeCooldown', () => ({ useCodeCooldown: () => ({ seconds: 0 }) }))
 vi.mock('../native-app/accountAccess', () => ({ checkAccount: ui.check }))
+const social = vi.hoisted(() => ({ authorizeSocial: vi.fn(), availableProviders: vi.fn(async (): Promise<string[]> => []) }))
+vi.mock('../native-app/socialAuth', () => social)
 vi.mock('../native-app/wechatAuth', () => ({ authorizeWechat: ui.authorize }))
 vi.mock('../src/utils/auth', () => ({ loginWithWechatCode: ui.login, normalizeEmail: (value: string) => value }))
 vi.mock('../src/api', () => ({ flushMachineSessions: async () => {} }))
@@ -112,6 +114,20 @@ function expectWelcome() {
     expect(ui.texts.has(label)).toBe(false)
   }
 }
+
+it('requires consent and stops after social authorization without signing in', async () => {
+  social.availableProviders.mockResolvedValueOnce(['google', 'apple'])
+  await open()
+  await press('登录', '使用 Google 登录')
+  expect(social.authorizeSocial).not.toHaveBeenCalled()
+  social.authorizeSocial.mockResolvedValueOnce('cancelled').mockResolvedValueOnce('authorized')
+  await press('checkbox', '使用 Apple 登录')
+  expect(ui.alert).not.toHaveBeenCalled()
+  await press('使用 Google 登录')
+  expect(ui.alert).toHaveBeenCalledWith('功能仍在完善中')
+  expect(ui.signedIn).not.toHaveBeenCalled()
+  expect(ui.login).not.toHaveBeenCalled()
+})
 
 function expectForm(entry: string, tab: string, wechat = true) {
   expect(ui.texts.has(entry === '账号注册' ? '注册' : '登录')).toBe(true)

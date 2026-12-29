@@ -15,6 +15,8 @@ import { loginWithWechatCode, normalizeEmail, sendEmailCode, sendSmsCode, sendWe
 import { legalSections } from '../src/utils/legalSections'
 import { checkAccount, contactError, signInTrainer } from './accountAccess'
 import { authorizeWechat } from './wechatAuth'
+import { authorizeSocial, availableProviders, type Provider } from './socialAuth'
+import SocialMark from './SocialMark'
 import { isWechatTestBuild, loginFlow, type LoginStep } from './loginFlow'
 import LoginFeedback from './LoginFeedback'
 import LoginWelcome, { WechatMark, type AccountEntry } from './LoginWelcome'
@@ -51,7 +53,13 @@ export default function Account({ onSignedIn, onRecover }: {
   const [region, setRegion] = useState(false)
   const target = phone ? account.trim() : normalizeEmail(account)
   const cooldown = useCodeCooldown(`${binding ? 'bind' : 'login'}:${contact}:${target}`)
-  const [pendingAction, setPendingAction] = useState<'form' | 'wechat'>()
+  const [providers, setProviders] = useState<Provider[]>([])
+  useEffect(() => {
+    let active = true
+    void availableProviders().then(items => { if (active) setProviders(items) })
+    return () => { active = false }
+  }, [])
+  const [pendingAction, setPendingAction] = useState<'form' | 'wechat' | Provider>()
   const pending = !!pendingAction
   const [error, setError] = useState<{ field: ErrorField; message: string }>()
   const inFlight = useRef(false)
@@ -113,6 +121,23 @@ export default function Account({ onSignedIn, onRecover }: {
     setBindingInfo(undefined)
     if (recovery) onRecover()
     else onSignedIn()
+  }
+
+  async function startSocial(provider: Provider) {
+    if (pending || inFlight.current) return
+    Keyboard.dismiss()
+    if (!agreed) return setError({ field: 'agreement', message: '请先阅读并同意用户协议与隐私政策' })
+    setError(undefined)
+    inFlight.current = true
+    setPendingAction(provider)
+    try {
+      const result = await authorizeSocial(provider)
+      if (result === 'authorized') Alert.alert(t('功能仍在完善中'))
+      if (result === 'failed') Alert.alert(t('授权失败，请重试。'))
+    } finally {
+      inFlight.current = false
+      setPendingAction(undefined)
+    }
   }
 
   async function startWechat() {
@@ -330,14 +355,23 @@ export default function Account({ onSignedIn, onRecover }: {
         </View>
         <View style={[styles.footer, { paddingBottom: Math.max(16, 59 - insets.bottom) }]}>
           {agreement}
-          {showOtherMethods && <>
+          {(showOtherMethods || (providers.length > 0 && (step === 'phone' || step === 'email'))) && <>
             <Text style={styles.other}>{t('其他登录方式')}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '微信一键登录')}
+            <View style={styles.methods}>
+            {showOtherMethods && <Pressable accessibilityRole="button" accessibilityLabel={t(authorization ? '取消微信授权' : '微信一键登录')}
               accessibilityState={{ busy: pendingAction === 'wechat' }} disabled={pending && !authorization}
               onPress={() => authorization ? authorization.abort() : void startWechat()}
               style={({ pressed }) => [styles.method, pressed && styles.pressed]}>
               {pendingAction === 'wechat' ? <ActivityIndicator color="#07c160"/> : <WechatMark/>}
-            </Pressable>
+            </Pressable>}
+            {providers.map(provider => <Pressable key={provider} accessibilityRole="button"
+              accessibilityLabel={provider === 'google' ? t('使用 Google 登录') : t('使用 Apple 登录')}
+              accessibilityState={{ busy: pendingAction === provider }} disabled={pending}
+              onPress={() => void startSocial(provider)}
+              style={({ pressed }) => [styles.method, pressed && styles.pressed]}>
+              {pendingAction === provider ? <ActivityIndicator color="#555"/> : <SocialMark provider={provider}/>}
+            </Pressable>)}
+            </View>
           </>}
         </View>
       </>}
@@ -402,6 +436,7 @@ const styles = StyleSheet.create({
   caption: { fontSize: 14, color: '#68696e', lineHeight: 20 },
   legal: { justifyContent: 'center', minHeight: 36 },
   link: { fontSize: 14, color: '#ed2335', lineHeight: 20, fontWeight: '500' },
+  methods: { flexDirection: 'row', justifyContent: 'center', gap: 22 },
   other: { marginTop: 18, fontSize: 15, lineHeight: 21, color: '#8f9094', textAlign: 'center' },
   method: { alignSelf: 'center', marginTop: 16, width: 45, height: 45, borderRadius: 23, backgroundColor: '#f5f5f6',
     justifyContent: 'center', alignItems: 'center' },

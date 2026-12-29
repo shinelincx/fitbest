@@ -1,3 +1,4 @@
+import PowerDashboard from './PowerDashboard'
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Animated, Easing, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -181,7 +182,8 @@ export default function WorkoutTrackView(props: Props) {
     onLayout={({ nativeEvent: { layout } }) => {
       setSize(previous => trackSize(previous, layout.width, layout.height))
     }}>
-    {scale > 0 && (goal ? <GoalView {...props} scale={scale}/> : <View style={{ marginBottom: height * .1 }}>
+    {scale > 0 && (props.settings.powerWatts ? <PowerDashboard machine={props.machine} workout={props.workout}
+      watts={props.settings.powerWatts} seconds={props.settings.seconds} width={width} height={height}/> : goal ? <GoalView {...props} scale={scale}/> : <View style={{ marginBottom: height * .1 }}>
       <LapView scale={scale} distance={props.workout.metrics.distance} running={props.workout.state === 'running'}
         machine={props.machine} imperial={props.imperial}/>
     </View>)}

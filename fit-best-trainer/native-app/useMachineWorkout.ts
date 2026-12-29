@@ -16,6 +16,7 @@ import { intervalProgress, nativeCardioMinimum, trainingGoal } from '../src/util
 import { emptySamples, finishCardioWorkout, sampleCardio } from '../src/utils/cardioWorkout'
 
 export interface TrainingSettings {
+  powerWatts?: number
   mode: TrainMode
   /** Guidance targets only. Program steps do not send commands to the machine. */
   program?: CustomProgram
@@ -86,6 +87,7 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
   const command = useRef(false)
   const starting = useRef<AbortController | undefined>(undefined)
   const autoFinishAttempted = useRef(false)
+  const [extended, setExtended] = useState(false)
   const samples = useRef(emptySamples())
   const device = machine ? devices[machine] : undefined
   const liveHeartRate = workoutHeartRate(devices.heartRate, device)
@@ -194,6 +196,7 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
       if (!resume) {
         setResult(undefined)
         autoFinishAttempted.current = false
+        setExtended(false)
         setLocalElapsed(0)
         setSnapshot({})
         lastLive.current = {}
@@ -314,14 +317,18 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
 
   const finishGoal = useEffectEvent(() => finish('goal'))
   useEffect(() => {
-    if (phase === latestPhase.current && !sessionExpired && active && state === 'running' && !baseline && goal.reached
+    if (!config.powerWatts && phase === latestPhase.current && !sessionExpired && active && state === 'running' && !baseline && goal.reached
       && !command.current && !autoFinishAttempted.current && isCloudAuthed()) {
       autoFinishAttempted.current = true
       void finishGoal()
     }
-  }, [phase, active, state, goal.reached, baseline, busy, sessionExpired])
+  }, [phase, active, state, goal.reached, baseline, busy, sessionExpired, config.powerWatts])
 
   return {
+    powerDue: !!config.powerWatts && !!active && !sessionExpired && !extended && state === 'running'
+      && !baseline && goal.reached && !busy,
+    continuePower: () => setExtended(true),
+    endPower: () => finish('goal'),
     active: Boolean(active), deviceId: active?.deviceId, state, busy, preparing: Boolean(baseline),
     ending: phase.ending, acknowledgeShort,
     countdown, waitingForStart, cancelStart: () => starting.current?.abort(), retrySave: Boolean(pendingRecord),

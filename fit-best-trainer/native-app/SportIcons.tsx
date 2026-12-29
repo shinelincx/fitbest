@@ -25,6 +25,7 @@ export function TabIcon({ name, active }: { name: SportTab; active: boolean }) {
 const gradients = {
   quick: ['#00c784', '#45e3a9'],
   target: ['#00d0c3', '#21dec6'],
+  power: ['#ff873d', '#ffbd59'],
   custom: ['#5684fe', '#9caeff'],
 }
 export type QuickMode = keyof typeof gradients
@@ -40,6 +41,7 @@ export function ModeIcon({ mode }: { mode: QuickMode }) {
       {mode === 'quick' && <Path fill="white" d="M19 18q0-3 2.8-1.3l12 7q2.4 1.5 0 3l-12 7.4q-2.8 1.5-2.8-1.5Z"/>}
       {mode === 'target' && [11.6, 6, 1.5].map(r => <Circle key={r} cx={25} cy={25} r={r}
         stroke="white" strokeWidth={r === 1.5 ? 0 : 2.6} fill={r === 1.5 ? 'white' : 'none'}/>)}
+      {mode === 'power' && <Path fill="white" d="M27 10 13 28h10l-2 12 16-20H27l3-10Z"/>}
       {mode === 'custom' && [11, 6, 13, 6].map((h, i) => <ViewBar key={i} x={12 + 7 * i} h={h}/>)}
     </Svg>
   </View>

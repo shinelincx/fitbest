@@ -15,6 +15,8 @@
 
 ### 仿 FitShow iOS 测试包
 
+仿 FitShow 的 iOS 正式包使用 `com.fitbest.www`（Expo 默认值），临时测试包仅使用 `com.testnow.www`。按最终签名包的 Bundle ID 核对登录配置和回调。
+
 本项目在 Windows 向 USB iPhone 安装仿 FitShow 版 FitBest 时，优先按 [iOS 测试包复用流程](docs/fitbestwiki/wiki/主题/客户端与站点.md#ios-测试包复用流程)检查本机缓存 `%LOCALAPPDATA%\FitBest\ios-native-51743930099`。纯 JS、TS、TSX、样式及随 JS 导出的资源改动，原生兼容时复用未签名 iPhoneOS 包，在本机重新导出 Hermes、组包、签名和安装。无需重跑 Xcode。原生模块、配置、权限、原生资源或运行时变更时重新核对并按需用 macOS 编译。
 
 - 使用 `261216` 测试资料和 `com.testnow.www` 之前核对描述文件、目标真机及同标识应用。发现其他应用占用时，不能沿用以前单次覆盖的许可。安装后回读名称和版本。不卸载、不清数据。

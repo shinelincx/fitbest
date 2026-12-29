@@ -1,3 +1,4 @@
+import { powerReading } from './powerTarget'
 import { memo, useMemo, type ComponentProps } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -21,7 +22,18 @@ function Goal({ workout, settings, imperial }: Pick<Props, 'workout' | 'settings
   const { goal, elapsed, interval, metrics } = workout
   const percent = Number.isFinite(goal.progress) ? Math.max(0, Math.min(100, goal.progress)) : 0
   let value: string
-  if (settings.mode === 'time' && settings.program) {
+  if (settings.powerWatts) {
+    const reading = powerReading(settings.powerWatts, metrics.power, settings.seconds, elapsed)
+    return <>
+      <WorkoutNumber style={[styles.amount, { fontSize: 26 }]}>{reading.clock}</WorkoutNumber>
+      <View style={styles.progress}><View style={[styles.fill, { width: `${percent}%`, backgroundColor: reading.color }]}/></View>
+      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.goal, { maxWidth: '43%' }]}>
+        {t('目标')} {settings.powerWatts} W　<Text style={[styles.amount, { color: reading.color }]}>
+          {reading.amount} W · {t(reading.label)}
+        </Text>
+      </Text>
+    </>
+  } else if (settings.mode === 'time' && settings.program) {
     const step = programProgress(settings.program, elapsed)
     value = (step.index + 1) + ' / ' + step.count + '  '
       + programTargetText(settings.program.machine, step.segment, imperial, t) + ' ' + formatTime(step.remaining)

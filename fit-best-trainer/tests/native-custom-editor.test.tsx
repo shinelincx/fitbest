@@ -1,6 +1,7 @@
 import { act, Children, isValidElement, useLayoutEffect, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import PowerSetup from '../native-app/PowerSetup'
 import CustomIntervals from '../native-app/CustomIntervals'
 import { customProgramKey, loadPrograms } from '../native-app/customProgram'
 
@@ -89,6 +90,39 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount())
   vi.unstubAllGlobals()
+})
+
+it('跑步机功率训练可取消，只有仍要运动才传递更新后的目标', async () => {
+  await act(async () => root.render(<PowerSetup machine="treadmill" onStart={onStart} onClose={vi.fn()} />))
+  await press('目标功率 +5 W', '训练时长 −1 分钟', '开始运动')
+  const choices = ui.alert.mock.calls[0][2]
+  expect(choices[0]).toMatchObject({ text: '取消', style: 'cancel' })
+  expect(onStart).not.toHaveBeenCalled()
+  expect(choices[1].text).toBe('仍要运动')
+  choices[1].onPress()
+  expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ mode: 'time', seconds: 1140, powerWatts: 155 }))
+})
+
+it('单车功率训练可按默认目标直接进入器械流程', async () => {
+  await act(async () => root.render(<PowerSetup machine="spin" onStart={onStart} onClose={vi.fn()} />))
+  await press('开始运动')
+  expect(ui.alert).not.toHaveBeenCalled()
+  expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ mode: 'time', seconds: 1200, powerWatts: 60 }))
+})
+
+it('功率和时间按器械回读，未确认的更改不覆盖已保存值', async () => {
+  const open = (machine: 'spin' | 'bike' | 'upright') => act(async () =>
+    root.render(<PowerSetup machine={machine} onStart={onStart} onClose={vi.fn()} />))
+  await open('spin')
+  await press('目标功率 +5 W', '训练时长 −1 分钟', '开始运动', '目标功率 +5 W')
+  for (const type of ['bike', 'upright'] as const) {
+    await open(type)
+    await press('开始运动')
+    expect(onStart).toHaveBeenLastCalledWith(expect.objectContaining({ seconds: 1200, powerWatts: 60 }))
+  }
+  await open('spin')
+  await press('开始运动')
+  expect(onStart).toHaveBeenLastCalledWith(expect.objectContaining({ seconds: 1140, powerWatts: 65 }))
 })
 
 it('添加、复制和修改单车分段后命名保存，重新打开时按实际总时长开始训练', async () => {
