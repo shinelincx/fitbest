@@ -248,6 +248,17 @@ public class AuthService {
         return user;
     }
 
+    UUID createNativeUser(IdentityType type, String subject) {
+        return createUser("FitBest 用户", List.of(newIdentity(type, subject)), null).getId();
+    }
+
+    void attachNativeIdentity(UUID owner, IdentityType type, String subject) {
+        UserIdentity identity = newIdentity(type, subject);
+        identity.setUserId(owner);
+        identity.setCreatedAt(Times.nowUtc());
+        identities.save(identity);
+    }
+
     private UserIdentity newIdentity(IdentityType type, String identifier) {
         UserIdentity identity = new UserIdentity();
         identity.setId(UUID.randomUUID());

@@ -214,6 +214,7 @@ public class UsersService {
             case phone -> Masks.phone(identifier);
             case email -> Masks.email(identifier);
             case wechat -> Masks.wechat(identifier);
+            case google, apple -> "已关联";
         };
     }
 
@@ -374,6 +375,26 @@ public class UsersService {
         } else {
             verifySecurityCode(userId, verification);
         }
+        return deactivate(user);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteNativeAccount(UUID userId, IdentityType provider, String subject) {
+        User user = lockActiveUser(userId);
+        if (provider != IdentityType.apple && provider != IdentityType.google) throw BizException.badRequest("登录方式无效");
+        var methods = identities.findByUserIdOrderByCreatedAtAsc(userId);
+        if (credentials.existsById(userId) || methods.stream().anyMatch(i ->
+                i.getType() == IdentityType.phone || i.getType() == IdentityType.email)) {
+            throw BizException.conflict("请通过账号密码或验证码注销");
+        }
+        if (methods.stream().noneMatch(i -> i.getType() == provider && i.getIdentifier().equals(subject))) {
+            throw BizException.unauthorized("登录身份与账号不匹配");
+        }
+        return deactivate(user);
+    }
+
+    private Map<String, Object> deactivate(User user) {
+        UUID userId = user.getId();
         user.setStatus("deleted");
         user.setDeletedAt(Times.nowUtc());
         user.setUpdatedAt(Times.nowUtc());

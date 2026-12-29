@@ -38,6 +38,8 @@ public final class Profiles {
         ids.put("email", email == null ? null : Masks.email(email));
         ids.put("wechat", wechat == null ? null : Masks.wechat(wechat));
         out.put("identities", ids);
+        out.put("appleBound", firstIdentifier(identities, IdentityType.apple) != null);
+        out.put("googleBound", firstIdentifier(identities, IdentityType.google) != null);
         out.put("hasPassword", hasPassword);
         Map<String, Object> goals = new LinkedHashMap<>();
         goals.put("weeklySessions", goal == null ? 0 : goal.getWeeklySessions());

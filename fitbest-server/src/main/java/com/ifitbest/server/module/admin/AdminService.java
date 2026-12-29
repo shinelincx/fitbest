@@ -277,6 +277,7 @@ public class AdminService {
         return switch (type) {
             case "phone" -> Masks.phone(identifier);
             case "email" -> Masks.email(identifier);
+            case "google", "apple" -> "已关联";
             default -> Masks.wechat(identifier);
         };
     }
