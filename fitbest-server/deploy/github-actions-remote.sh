@@ -18,7 +18,15 @@ locker_env="$path/.fitbest-locker-broker/app.env"
 vendor_env="$path/.fitbest-locker-broker/vendor.env"
 # The host-only overlay is created after the app network proves the vendor TLS route.
 locker_protocol=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?FITBEST_LOCKER_MQTT_PROTOCOL[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\2/p' "$release/.env" | tail -n 1)
-if [[ ${10:-false} == true ]]; then
+if [[ ${10:-false} == google ]]; then
+  current="$path/.fitbest-current/.env"
+  [[ -L $path/.fitbest-current && -s $current ]] || exit 1
+  google_setting=$(cat "$release/.env")
+  [[ $google_setting =~ ^GOOGLE_WEB_CLIENT_ID=[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$ ]] || exit 1
+  sed -E '/^[[:space:]]*(export[[:space:]]+)?GOOGLE_WEB_CLIENT_ID[[:space:]]*=/d' "$current" > "$release/.env"
+  if [[ -n $(tail -c 1 "$release/.env") ]]; then printf '\n' >> "$release/.env"; fi
+  printf '%s\n' "$google_setting" >> "$release/.env"
+elif [[ ${10:-false} == true ]]; then
   # Use the complete active file including its existing host-only overlays.
   [[ -L $path/.fitbest-current && -s $path/.fitbest-current/.env ]] || exit 1
   install -m 600 "$path/.fitbest-current/.env" "$release/.env"

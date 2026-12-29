@@ -3,6 +3,10 @@ name: FITBEST CI/CD
 on:
   workflow_dispatch:
     inputs:
+      sync_google_client:
+        description: Only update GOOGLE_WEB_CLIENT_ID from FITBEST_PRODUCTION_ENV on the active host configuration
+        type: boolean
+        default: false
       reuse_current_env:
         description: Reuse the active host configuration unchanged for a code-only release
         type: boolean
@@ -163,6 +167,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 32
     env:
+      FITBEST_SYNC_GOOGLE_CLIENT: ${{ inputs.sync_google_client || false }}
       FITBEST_REUSE_CURRENT_ENV: ${{ inputs.reuse_current_env || false }}
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
       DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}

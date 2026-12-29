@@ -139,6 +139,24 @@ class DeploymentTest(unittest.TestCase):
             self.assertEqual((path / ".fitbest-current/.env").read_text(), released_env)
 
 
+            setting = "GOOGLE_WEB_CLIENT_ID=test-id.apps.googleusercontent.com"
+            for run, value in [("6", setting + "\nPOSTGRES_PASSWORD=changed"), ("7", setting), ("8", setting)]:
+                config.write_text(value + "\n")
+                archive = path / f"upload-{run}.tar"
+                with tarfile.open(archive, "w") as tar:
+                    tar.add(config, arcname=".env")
+                result = subprocess.run(
+                    ["bash", str(REMOTE), str(path), str(archive), "server", "ghcr.io/example/test",
+                     "sha-test", run, "1", "server-digest", "web-digest", "google"],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode == 0, run != "6", result.stderr)
+                active = (path / ".fitbest-current/.env").read_text()
+                self.assertTrue(active.startswith(released_env))
+                self.assertEqual(active.count(setting), int(run != "6"))
+                self.assertNotIn(setting, result.stdout + result.stderr)
+
+
 class ImageRelayTest(unittest.TestCase):
     def test_manifest_index_selects_and_verifies_platform_manifest(self):
         manifest = json.dumps({

@@ -16,7 +16,21 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$work/key"
 printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
-if [[ ${FITBEST_REUSE_CURRENT_ENV:-false} == true ]]; then
+mode=${FITBEST_REUSE_CURRENT_ENV:-false}
+if [[ ${FITBEST_SYNC_GOOGLE_CLIENT:-false} == true ]]; then
+  [[ $mode == false ]] || { echo 'Select only one configuration mode.' >&2; exit 1; }
+  mode=google
+  python3 - > "$work/.env" <<'PY'
+import os, re
+lines = [line for line in os.environ["FITBEST_PRODUCTION_ENV"].splitlines()
+         if re.match(r'^\s*(?:export\s+)?GOOGLE_WEB_CLIENT_ID\s*=', line)]
+match = re.fullmatch(r'''\s*(?:export\s+)?GOOGLE_WEB_CLIENT_ID\s*=\s*(["']?)([A-Za-z0-9_-]+\.apps\.googleusercontent\.com)\1\s*(?:#.*)?''',
+                     lines[0]) if len(lines) == 1 else None
+if not match:
+    raise SystemExit("Expected one valid GOOGLE_WEB_CLIENT_ID in FITBEST_PRODUCTION_ENV")
+print("GOOGLE_WEB_CLIENT_ID=" + match.group(2))
+PY
+elif [[ $mode == true ]]; then
   : > "$work/.env"
 else
   printf '%s' "$FITBEST_PRODUCTION_ENV" > "$work/.env"
@@ -32,7 +46,7 @@ if [[ ${FITBEST_LOCKER_BROKER_ENABLED:-} == true ]]; then
 fi
 tar -C "$work" -cf - .env docker-compose.yml docker-compose.release.yml docker-compose.registry.yml pull-ghcr-images.py |
   ssh "${ssh_options[@]}" "$target" "umask 077; mkdir -p '$DEPLOY_PATH'; cat > '$archive'"
-ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$archive" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_IMAGE_NAMESPACE" "$FITBEST_RELEASE_TAG" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$FITBEST_SERVER_DIGEST" "$FITBEST_WEB_DIGEST" "${FITBEST_REUSE_CURRENT_ENV:-false}" < fitbest-server/deploy/github-actions-remote.sh
+ssh "${ssh_options[@]}" "$target" bash -s -- "$DEPLOY_PATH" "$archive" "$DEPLOY_COMPOSE_PROJECT" "$FITBEST_IMAGE_NAMESPACE" "$FITBEST_RELEASE_TAG" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$FITBEST_SERVER_DIGEST" "$FITBEST_WEB_DIGEST" "$mode" < fitbest-server/deploy/github-actions-remote.sh
 
 if [[ -n ${FITBEST_LOCKER_PILOT_GYM_CODE:-} ]]; then
   [[ $FITBEST_LOCKER_PILOT_GYM_CODE =~ ^[A-Za-z0-9_-]{1,24}$ ]]
