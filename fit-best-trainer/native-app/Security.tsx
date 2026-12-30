@@ -1,5 +1,6 @@
+import { themedStyles, usePalette } from './appTheme'
 import ShieldCheck from 'lucide-react-native/icons/shield-check'
-import { detailStyles as d } from './DetailUI'
+import { detailStylesFor } from './DetailUI'
 import { ServicePage, ServiceButton, ServiceRow, ServiceState } from './ServiceUI'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
@@ -30,15 +31,19 @@ type Props = {
 type Page = 'menu' | 'password' | 'recover' | 'delete'
 
 export default function Security(props: Props) {
+  const palette = usePalette()
   const { t } = useTranslation()
   const user = isCloudAuthed() ? getSessionUser() : null
-  if (!user) return <ServicePage title={t('账号与安全')} onBack={props.onClose}>
-    <ServiceState icon={<ShieldCheck color="#fb2637" size={36} />} title={t('账号与安全')} onLogin={props.onLogin} />
+  if (!user) return <ServicePage dark={palette.dark} title={t('账号与安全')} onBack={props.onClose}>
+    <ServiceState dark={palette.dark} icon={<ShieldCheck color="#fb2637" size={36} />} title={t('账号与安全')} onLogin={props.onLogin} />
   </ServicePage>
   return <SecurityForm key={user.id} user={user} {...props} />
 }
 
 function SecurityForm({ user, recovery, deletion, onClose, onLogin, onLogout, onIdentities, onData }: Props & { user: Account }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const d = detailStylesFor(palette)
   const { t } = useTranslation()
   const [view, setView] = useState<Page>(recovery ? 'recover' : deletion ? 'delete' : 'menu')
   const [old, setOld] = useState('')
@@ -132,12 +137,12 @@ function SecurityForm({ user, recovery, deletion, onClose, onLogin, onLogout, on
 
   function passwordField(label: string, value: string, change: (value: string) => void, current = false) {
     return <View style={styles.field}><Text style={styles.label}>{t(label)}</Text>
-      <TextInput accessibilityLabel={t(label)} value={value} editable={!busy} onChangeText={change}
+      <TextInput placeholderTextColor={palette.muted} keyboardAppearance={palette.dark ? 'dark' : 'light'} accessibilityLabel={t(label)} value={value} editable={!busy} onChangeText={change}
         autoComplete={current ? 'current-password' : 'new-password'} maxLength={32} secureTextEntry style={d.input} />
     </View>
   }
 
-  return <ServicePage key={view} title={t(view === 'menu' ? '账号与安全' : view === 'delete' ? '注销账号' : passwordTitle)}
+  return <ServicePage dark={palette.dark} key={view} title={t(view === 'menu' ? '账号与安全' : view === 'delete' ? '注销账号' : passwordTitle)}
     disabled={busy} onBack={leaveScreen ? onClose : () => open('menu')}>
     {!recovery && view === 'menu' ? <>
       <View style={styles.group}>
@@ -145,15 +150,15 @@ function SecurityForm({ user, recovery, deletion, onClose, onLogin, onLogout, on
           <ShieldCheck size={23} color="#20bf84" />
           <Text style={d.section}>{user.nickname}</Text>
         </View>
-        {!!phone && <ServiceRow border label={t('手机号')} value={phone} />}
-        {!!email && <ServiceRow border label={t('邮箱')} value={email} />}
+        {!!phone && <ServiceRow dark={palette.dark} border label={t('手机号')} value={phone} />}
+        {!!email && <ServiceRow dark={palette.dark} border label={t('邮箱')} value={email} />}
       </View>
       <View style={styles.group}>
-        <ServiceRow label={t('登录方式')} disabled={busy} onPress={onIdentities} />
-        <ServiceRow border label={t(passwordTitle)} disabled={busy} onPress={() => open('password')} />
-        <ServiceRow border label={t('注销账号')} disabled={busy} onPress={() => open('delete')} />
+        <ServiceRow dark={palette.dark} label={t('登录方式')} disabled={busy} onPress={onIdentities} />
+        <ServiceRow dark={palette.dark} border label={t(passwordTitle)} disabled={busy} onPress={() => open('password')} />
+        <ServiceRow dark={palette.dark} border label={t('注销账号')} disabled={busy} onPress={() => open('delete')} />
       </View>
-      <ServiceButton label={t('退出登录')} kind="destructive" disabled={busy}
+      <ServiceButton dark={palette.dark} label={t('退出登录')} kind="destructive" disabled={busy}
         onPress={() => Alert.alert(t('退出登录？'), undefined, [
           { text: t('取消'), style: 'cancel' },
           { text: t('退出登录'), style: 'destructive', onPress: () => void perform(async () => { await logoutAccount(); onLogout() }) },
@@ -161,7 +166,7 @@ function SecurityForm({ user, recovery, deletion, onClose, onLogin, onLogout, on
     </> : <View style={d.card}>
       {view === 'delete' ? <>
         <Text style={d.error}>{t('注销后账号停止使用，云端训练记录将无法访问。本机数据和已分享的记录可能仍会保留。')}</Text>
-        <ServiceRow border label={t('数据管理')} value={t('导出备份')} disabled={busy} onPress={onData} />
+        <ServiceRow dark={palette.dark} border label={t('数据管理')} value={t('导出备份')} disabled={busy} onPress={onData} />
         {!!user.passwordHash && passwordField('当前密码', old, setOld, true)}
       </> : <>
         {recovering && <Text style={d.muted}>{t('请重新获取身份验证码。重设密码后需要重新登录。')}</Text>}
@@ -172,45 +177,48 @@ function SecurityForm({ user, recovery, deletion, onClose, onLogin, onLogout, on
       </>}
       {needsCode && <>
         <Text style={d.section}>{t('验证已有登录方式')}</Text>
-        {!phone && !email && <Text style={d.error}>{t('该账号没有可验证的联系方式')}</Text>}
+        {!phone && !email && <>
+          <Text style={d.error}>{t('该账号没有可验证的联系方式')}</Text>
+          {!recovery && <ServiceRow dark={palette.dark} label={t('登录方式')} value={t('去绑定')} onPress={onIdentities} disabled={busy}/>}
+        </>}
         {(['phone', 'email'] as const).filter(item => user[item]).map(item =>
           <Pressable key={item} accessibilityRole="radio" accessibilityState={{ checked: channel === item }}
             disabled={busy} style={[styles.action, channel === item && styles.selected]}
             onPress={() => { if (item !== channel) { setChannel(item); setCode(''); setNotice(''); setError('') } }}>
-            <Text>{channel === item ? '●' : '○'} {item === 'phone' ? phone : email}</Text>
+            <Text style={styles.label}>{channel === item ? '●' : '○'} {item === 'phone' ? phone : email}</Text>
           </Pressable>)}
-        <View style={styles.row}>
-          <TextInput accessibilityLabel={t('身份验证码')} keyboardType="number-pad" value={code}
+        {!!contact && <View style={styles.row}>
+          <TextInput placeholderTextColor={palette.muted} keyboardAppearance={palette.dark ? 'dark' : 'light'} accessibilityLabel={t('身份验证码')} keyboardType="number-pad" value={code}
             onChangeText={value => setCode(value.replace(/\D/g, ''))} autoComplete="one-time-code"
             editable={!busy} maxLength={6} style={[d.input, styles.code]} placeholder={t('6 位验证码')} />
           <Pressable accessibilityRole="button" disabled={busy || !contact || cooldown.seconds > 0}
             onPress={() => void perform(send)} style={styles.send}>
             <Text style={styles.link}>{cooldown.seconds ? t('{{count}} 秒后重发', { count: cooldown.seconds }) : t('发送身份验证码')}</Text>
           </Pressable>
-        </View>
+        </View>}
       </>}
     </View>}
     {!!notice && <Text accessibilityLiveRegion="polite" style={d.muted}>{notice}</Text>}
     {!!error && <Text accessibilityLiveRegion="polite" style={d.error}>{t(error)}</Text>}
-    {view === 'delete' ? <ServiceButton label={t('注销账号')}
+    {view === 'delete' ? <ServiceButton dark={palette.dark} label={t('注销账号')}
       disabled={busy || (user.passwordHash ? !old : !contact || !/^\d{6}$/.test(code))} onPress={confirmDelete} />
       : view !== 'menu' && <>
-        <ServiceButton disabled={busy} label={t(recovering ? '确认重设密码' : '保存密码')} onPress={() => void perform(save)} />
-        {!recovery && !!user.passwordHash && <ServiceButton disabled={busy} kind="link" onPress={() => open(recovering ? 'password' : 'recover')}
+        <ServiceButton dark={palette.dark} disabled={busy} label={t(recovering ? '确认重设密码' : '保存密码')} onPress={() => void perform(save)} />
+        {!recovery && !!user.passwordHash && <ServiceButton dark={palette.dark} disabled={busy} kind="link" onPress={() => open(recovering ? 'password' : 'recover')}
           label={t(recovering ? '返回修改密码' : '忘记原密码')} />}
       </>}
   </ServicePage>
 }
 
-const styles = StyleSheet.create({
-  group: { borderRadius: 14, paddingHorizontal: 15, backgroundColor: '#fff' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  group: { borderRadius: 14, paddingHorizontal: 15, backgroundColor: palette.card },
   identity: { flexDirection: 'row', alignItems: 'center', minHeight: 66, gap: 12 },
   field: { gap: 7 },
-  label: { fontSize: 14, fontWeight: '500', color: '#18191c' },
-  action: { minHeight: 46, borderRadius: 10, justifyContent: 'center', paddingHorizontal: 13, backgroundColor: '#f5f6f7' },
-  selected: { backgroundColor: '#ffedf0' },
+  label: { fontSize: 14, fontWeight: '500', color: palette.text },
+  action: { minHeight: 46, borderRadius: 10, justifyContent: 'center', paddingHorizontal: 13, backgroundColor: palette.subtle },
+  selected: { backgroundColor: palette.selected },
   row: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   send: { minHeight: 44, justifyContent: 'center', maxWidth: '50%' },
-  link: { fontSize: 14, color: '#ed2236', fontWeight: '600' },
+  link: { fontSize: 14, color: palette.accent, fontWeight: '600' },
   code: { flex: 1 },
-})
+}))

@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { ImageBackground, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg'
@@ -8,6 +9,8 @@ const modes = [['quick', '快速开始'], ['target', '设定目标'], ['custom',
 const bluetooth = 'M-13-13 12 11 0 23V-23L12-11-13 13'
 
 function BluetoothDiagram() {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   return <View accessible={false} style={[styles.figure, { aspectRatio: 447 / 488 }]}>
     <Svg width="100%" height="100%" viewBox="0 0 447 488">
       <Defs>
@@ -71,6 +74,8 @@ function BluetoothDiagram() {
 }
 
 function PowerDiagram() {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   return <View accessible={false} style={[styles.figure, { aspectRatio: 447 / 291 }]}>
     <Svg width="100%" height="100%" viewBox="0 0 447 291">
       <Circle cx={228} cy={146} r={120} fill="#f0f3f7"/>
@@ -87,6 +92,8 @@ function PowerDiagram() {
 }
 
 function HomeDiagram() {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   return <View style={[styles.figure, styles.preview]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
     <View style={styles.phone}>
@@ -126,6 +133,8 @@ function HomeDiagram() {
 }
 
 function Guide() {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   return <>
     <Text style={styles.body}>{t('FitBest 可以记录器械训练、查看计划和挑战，并按周、月、年回顾运动数据。')}</Text>
@@ -145,6 +154,8 @@ function Guide() {
 }
 
 function Questions() {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   return <>
     <Text accessibilityRole="header" style={styles.subhead}>1.{t('如何将设备与 FitBest 连接？')}</Text>
@@ -161,6 +172,8 @@ function Questions() {
 }
 
 export default function ProfileHelp({ topic }: { topic: '新手指南' | '常见问题' }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   return <ScrollView key={topic} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
     <Text accessibilityRole="header" style={styles.heading}>{t(topic)}</Text>
@@ -168,29 +181,29 @@ export default function ProfileHelp({ topic }: { topic: '新手指南' | '常见
   </ScrollView>
 }
 
-const styles = StyleSheet.create({
+const stylesFor = themedStyles(palette => StyleSheet.create({
   content: { paddingHorizontal: 15, paddingBottom: 36, gap: 9 },
-  heading: { fontSize: 28, fontWeight: '600', lineHeight: 36, color: '#030303', marginBottom: 4 },
-  subhead: { fontSize: 18, lineHeight: 24, fontWeight: '800', color: '#1e1e1f' },
-  body: { fontSize: 16, lineHeight: 19.5, color: '#1d1d1f' },
-  figure: { width: '95%', maxWidth: 490, backgroundColor: '#f8f8fa', borderRadius: 12, overflow: 'hidden' },
+  heading: { fontSize: 28, fontWeight: '600', lineHeight: 36, color: palette.text, marginBottom: 4 },
+  subhead: { fontSize: 18, lineHeight: 24, fontWeight: '800', color: palette.text },
+  body: { fontSize: 16, lineHeight: 19.5, color: palette.text },
+  figure: { width: '95%', maxWidth: 490, backgroundColor: palette.subtle, borderRadius: 12, overflow: 'hidden' },
   preview: { paddingVertical: 44, alignItems: 'center' },
   phone: { width: '72%', paddingHorizontal: '4%', borderRadius: 37, paddingVertical: 16, alignItems: 'center',
-    backgroundColor: '#fff', borderWidth: 3, borderColor: '#f2f4f6', boxShadow: '2px 3px 10px #59708644' },
-  speaker: { width: 36, height: 4, borderRadius: 3, backgroundColor: '#edf0f4', marginBottom: 18 },
-  screen: { backgroundColor: '#f8f8f8', width: '100%', borderWidth: 1, borderColor: '#eee' },
+    backgroundColor: palette.card, borderWidth: 3, borderColor: palette.line, boxShadow: '2px 3px 10px #59708644' },
+  speaker: { width: 36, height: 4, borderRadius: 3, backgroundColor: palette.subtle, marginBottom: 18 },
+  screen: { backgroundColor: palette.page, width: '100%', borderWidth: 1, borderColor: palette.line },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 9, gap: 6 },
-  selector: { color: '#101214', fontSize: 14, fontWeight: '800', flexShrink: 1 },
+  selector: { color: palette.text, fontSize: 14, fontWeight: '800', flexShrink: 1 },
   avatar: { width: 21, height: 21, borderRadius: 12, backgroundColor: '#bef8fa', alignItems: 'center', justifyContent: 'center' },
   banner: { aspectRatio: 1.9, justifyContent: 'center', paddingLeft: 12 },
   brand: { fontSize: 20, color: 'white', fontStyle: 'italic', fontWeight: '900' },
   actions: { flexDirection: 'row', marginVertical: 15, alignItems: 'center' },
   action: { flex: 1, alignItems: 'center' },
   mode: { transform: [{ scale: .57 }], marginVertical: -9 },
-  caption: { fontSize: 9, textAlign: 'center', color: '#18181a', marginTop: 4 },
-  explore: { fontSize: 12, fontWeight: '700', color: '#151516', marginLeft: 9 },
+  caption: { fontSize: 9, textAlign: 'center', color: palette.text, marginTop: 4 },
+  explore: { fontSize: 12, fontWeight: '700', color: palette.text, marginLeft: 9 },
   photos: { flexDirection: 'row', gap: 5, padding: 8 },
   photo: { flex: 1, aspectRatio: .82, justifyContent: 'flex-end', padding: 6, borderRadius: 6, overflow: 'hidden' },
   photoTitle: { fontSize: 10, fontWeight: '700', color: 'white' },
-  handle: { width: '36%', height: 3, marginTop: 12, borderRadius: 2, backgroundColor: '#202028' },
-})
+  handle: { width: '36%', height: 3, marginTop: 12, borderRadius: 2, backgroundColor: palette.text },
+}))

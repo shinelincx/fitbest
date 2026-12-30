@@ -1,12 +1,14 @@
+import { paletteFor } from './appTheme'
 import { useEffect, type ReactNode } from 'react'
 import { BackHandler, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { BottomSheet } from './BottomSheet'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import X from 'lucide-react-native/icons/x'
 import { useTranslation } from 'react-i18next'
-import { DetailHeader, detailStyles as d } from './DetailUI'
+import { DetailHeader, detailStylesFor } from './DetailUI'
 
 type PageProps = {
+  dark?: boolean
   title: string
   children: ReactNode
   onBack: () => void
@@ -17,7 +19,9 @@ type PageProps = {
   onRefresh?: () => void
 }
 
-export function ServicePage({ title, children, onBack, nested, disabled, right, refreshing, onRefresh }: PageProps) {
+export function ServicePage({ dark = false, title, children, onBack, nested, disabled, right, refreshing, onRefresh }: PageProps) {
+  const palette = paletteFor(dark)
+  const d = detailStylesFor(palette)
   useEffect(() => {
     if (!nested && !disabled) return
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -27,57 +31,65 @@ export function ServicePage({ title, children, onBack, nested, disabled, right, 
     return () => handler.remove()
   }, [nested, disabled, onBack])
   return <View style={d.screen}>
-    <DetailHeader title={title} onBack={onBack} right={right} disabled={disabled} />
+    <DetailHeader dark={dark} title={title} onBack={onBack} right={right} disabled={disabled} />
     <ScrollView contentContainerStyle={d.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-      refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} /> : undefined}>
+      refreshControl={onRefresh ? <RefreshControl tintColor={palette.muted} refreshing={!!refreshing} onRefresh={onRefresh} /> : undefined}>
       {children}
     </ScrollView>
   </View>
 }
 
 type ActionProps = {
+  dark?: boolean
   label: string
   disabled?: boolean
   onPress: () => void
   kind?: 'primary' | 'secondary' | 'destructive' | 'link'
 }
 
-export function ServiceButton({ label, onPress, disabled, kind = 'primary' }: ActionProps) {
+export function ServiceButton({ dark = false, label, onPress, disabled, kind = 'primary' }: ActionProps) {
+  const palette = paletteFor(dark)
+  const d = detailStylesFor(palette)
   const link = kind === 'link'
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
     style={({ pressed }) => [link ? s.link : kind === 'primary' ? d.primary : d.secondary,
       disabled && s.disabled, pressed && s.pressed]}>
-    <Text style={link ? s.linkText : kind === 'primary' ? d.primaryText : kind === 'destructive' ? s.danger : d.secondaryText}>
+    <Text style={link ? [s.linkText, { color: palette.text }] : kind === 'primary' ? d.primaryText : kind === 'destructive' ? [s.danger, { color: palette.accent }] : d.secondaryText}>
       {label}
     </Text>
   </Pressable>
 }
 
-export function ServiceRow({ label, value, icon, onPress, disabled, border }: {
-  label: string; value?: string; icon?: ReactNode; onPress?: () => void; disabled?: boolean; border?: boolean
+export function ServiceRow({ label, value, icon, onPress, disabled, border, dark = false }: {
+  label: string; value?: string; icon?: ReactNode; onPress?: () => void; disabled?: boolean; border?: boolean; dark?: boolean
 }) {
+  const palette = paletteFor(dark)
+  const divider = border && [s.border, { borderTopColor: palette.line }]
   const content = <>
     {icon && <View style={s.badge}>{icon}</View>}
-    <Text style={s.label}>{label}</Text>
-    {!!value && <Text style={s.value}>{value}</Text>}
-    {onPress && <ChevronRight color="#999" size={18} strokeWidth={2} />}
+    <Text style={[s.label, { color: palette.text }]}>{label}</Text>
+    {!!value && <Text style={[s.value, { color: palette.muted }]}>{value}</Text>}
+    {onPress && <ChevronRight color={palette.muted} size={18} strokeWidth={2} />}
   </>
-  if (!onPress) return <View style={[s.row, border && s.border]}>{content}</View>
+  if (!onPress) return <View style={[s.row, divider]}>{content}</View>
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [s.row, border && s.border, disabled && s.disabled, pressed && s.pressed]}>
+    style={({ pressed }) => [s.row, divider, disabled && s.disabled, pressed && s.pressed]}>
     {content}
   </Pressable>
 }
 
-export function ServiceState({ icon, title, onLogin, description }: {
+export function ServiceState({ dark = false, icon, title, onLogin, description }: {
+  dark?: boolean
   icon: ReactNode; title: string; onLogin?: () => void; description?: string
 }) {
   const { t } = useTranslation()
+  const palette = paletteFor(dark)
+  const d = detailStylesFor(palette)
   return <View style={s.empty}>
-    <View style={s.ring}><View style={s.symbol}>{icon}</View></View>
+    <View style={[s.ring, { backgroundColor: palette.selected }]}><View style={[s.symbol, { backgroundColor: palette.card }]}>{icon}</View></View>
     <Text style={[d.section, s.center]}>{title}</Text>
     {!!description && <Text style={[d.muted, s.center]}>{description}</Text>}
-    {onLogin && <View style={s.login}><ServiceButton label={t('去登录')} onPress={onLogin} /></View>}
+    {onLogin && <View style={s.login}><ServiceButton dark={dark} label={t('去登录')} onPress={onLogin} /></View>}
   </View>
 }
 
@@ -88,21 +100,24 @@ export function ServiceBrand() {
   </View>
 }
 
-export function ServiceSheet({ title, children, footer, onClose, disabled, refreshing, onRefresh }: {
+export function ServiceSheet({ title, children, footer, onClose, disabled, refreshing, onRefresh, dark = false, avoidKeyboard }: {
   title: string; children: ReactNode; footer?: ReactNode; onClose: () => void; disabled?: boolean
-  refreshing?: boolean; onRefresh?: () => void
+  refreshing?: boolean; onRefresh?: () => void; dark?: boolean; avoidKeyboard?: boolean
 }) {
   const { t } = useTranslation()
-  return <BottomSheet onClose={onClose} disabled={disabled} style={s.sheet}>{close => <>
-        <View style={s.handle} />
+  const palette = paletteFor(dark)
+  const d = detailStylesFor(palette)
+  return <BottomSheet onClose={onClose} disabled={disabled} avoidKeyboard={avoidKeyboard}
+    style={[s.sheet, { backgroundColor: palette.page }]}>{close => <>
+        <View style={[s.handle, { backgroundColor: palette.line }]} />
         <View style={s.heading}>
           <Text numberOfLines={2} accessibilityRole="header" style={[d.section, s.center]}>{title}</Text>
           <Pressable disabled={disabled} onPress={() => close()} style={s.close} accessibilityLabel={t('关闭')} accessibilityRole="button">
-            <X size={21} color="#555" />
+            <X size={21} color={palette.muted} />
           </Pressable>
         </View>
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.sheetContent}
-          refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} /> : undefined}>
+        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={s.sheetContent}
+          refreshControl={onRefresh ? <RefreshControl tintColor={palette.muted} refreshing={!!refreshing} onRefresh={onRefresh} /> : undefined}>
           {children}
         </ScrollView>
         {footer}
@@ -111,18 +126,18 @@ export function ServiceSheet({ title, children, footer, onClose, disabled, refre
 
 const s = StyleSheet.create({
   link: { minHeight: 44, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'center' },
-  linkText: { color: '#171719', fontWeight: '500', fontSize: 14, textAlign: 'center' },
-  danger: { fontSize: 16, color: '#fb2637', fontWeight: '500' },
+  linkText: { fontWeight: '500', fontSize: 14, textAlign: 'center' },
+  danger: { fontSize: 16, fontWeight: '500' },
   disabled: { opacity: 0.4 },
   pressed: { opacity: 0.62 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 60, paddingVertical: 8, gap: 6 },
-  label: { flex: 1, color: '#0c0c0e', fontSize: 15, fontWeight: '500' },
-  value: { maxWidth: '58%', color: '#85868a', fontSize: 14, textAlign: 'right' },
-  border: { borderTopWidth: 1, borderTopColor: '#ededef' },
+  label: { flex: 1, fontSize: 15, fontWeight: '500' },
+  value: { maxWidth: '58%', fontSize: 14, textAlign: 'right' },
+  border: { borderTopWidth: 1 },
   badge: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
   empty: { alignItems: 'center', paddingVertical: 55, paddingHorizontal: 16, gap: 13 },
-  ring: { padding: 10, borderRadius: 56, backgroundColor: '#fff0f1', marginBottom: 6 },
-  symbol: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  ring: { padding: 10, borderRadius: 56, marginBottom: 6 },
+  symbol: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' },
   center: { textAlign: 'center' },
   login: { alignSelf: 'stretch', paddingHorizontal: 26, marginTop: 12 },
   brand: { alignItems: 'center', paddingBottom: 14 },

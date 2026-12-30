@@ -1,8 +1,9 @@
+import { themedStyles, usePalette } from './appTheme'
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
-import { DetailHeader, detailStyles as ui } from './DetailUI'
+import { DetailHeader, detailStylesFor } from './DetailUI'
 import ProfileIdentity from './ProfileIdentity'
 import ProfileAwards from './ProfileAwards'
 import ProfileFeedback from './ProfileFeedback'
@@ -20,6 +21,9 @@ type Overview = ReturnType<typeof useSportOverview>
 export default function ProfilePreview({ page, overview, days, onClose }: {
   page: ProfilePage; overview: Overview; days: number; onClose: () => void
 }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   if (page === 'report') return <ProfileReport overview={overview} onClose={onClose}/>
   if (page === 'feedback') return <ProfileFeedback onClose={onClose}/>
@@ -32,10 +36,10 @@ export default function ProfilePreview({ page, overview, days, onClose }: {
     <SafeAreaView style={[ui.screen, page === 'identity' && styles.identity]}>
       {page === 'awards' ? <View style={styles.bar}>
         <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} onPress={onClose} style={styles.back}>
-          <ArrowLeft size={25} color="#111"/>
+          <ArrowLeft size={25} color={palette.text}/>
         </Pressable>
         <Text style={styles.heading} accessibilityRole="header">{title}</Text>
-      </View> : <DetailHeader title={title} onBack={onClose}/>}
+      </View> : <DetailHeader dark={palette.dark} title={title} onBack={onClose}/>}
       <ScrollView style={ui.screen} contentContainerStyle={page === 'identity' ? styles.identityContent : ui.content}
         showsVerticalScrollIndicator={false}>
         {page === 'identity' && <ProfileIdentity/>}
@@ -50,11 +54,11 @@ export default function ProfilePreview({ page, overview, days, onClose }: {
   </Modal>
 }
 
-const styles = StyleSheet.create({
-  identity: { backgroundColor: 'white' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  identity: { backgroundColor: palette.card },
   identityContent: { paddingHorizontal: 15, paddingTop: 68, paddingBottom: 32 },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 5, paddingRight: 14, height: 56 },
   back: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
-  heading: { color: '#101113', fontSize: 17, fontWeight: '600', flexShrink: 1 },
-  caption: { ...ui.muted, textAlign: 'center', paddingHorizontal: 8 },
-})
+  heading: { color: palette.text, fontSize: 17, fontWeight: '600', flexShrink: 1 },
+  caption: { ...detailStylesFor(palette).muted, textAlign: 'center', paddingHorizontal: 8 },
+}))

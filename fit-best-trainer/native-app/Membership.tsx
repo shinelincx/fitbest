@@ -1,3 +1,4 @@
+import { localDateTime } from './localDateTime'
 import CreditCard from 'lucide-react-native/icons/credit-card'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import { useTranslation } from 'react-i18next'
@@ -53,7 +54,7 @@ function Transaction({ entry }: { entry: Entry }) {
     </View>
     {amount && <Text style={styles.state}>{t(amount.label)} {amount.balance} {t(amount.unit)}</Text>}
     {!!note && <Text style={styles.note}>{note}</Text>}
-    <Text style={d.muted}>{[new Date(entry.created_at).toLocaleString(i18n.language), entry.gym_name].filter(Boolean).join(' · ')}</Text>
+    <Text style={d.muted}>{[localDateTime(new Date(entry.created_at), i18n.language), entry.gym_name].filter(Boolean).join(' · ')}</Text>
   </View>
 }
 
@@ -119,7 +120,7 @@ function MembershipList({ onClose, onLogin, userId }: Props & { userId: string |
         <Text style={[d.section, styles.info]}>{change.card_name} · {t(changes[change.kind] ?? change.kind)}</Text>
         <Text style={styles.state}>{t(decisions[change.state] ?? change.state)}</Text>
       </View>
-      <Text style={d.muted}>{new Date(change.requested_at).toLocaleString()}</Text>
+      <Text style={d.muted}>{localDateTime(new Date(change.requested_at))}</Text>
       {!!change.reason && <Text>{change.reason}</Text>}
       {change.new_ends_on && <Text>{change.old_ends_on ?? t('长期')} → {change.new_ends_on}</Text>}
     </View>)}

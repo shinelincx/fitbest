@@ -14,8 +14,10 @@ export function readCompact(): boolean {
 
 export function saveImperial(value: boolean) {
   saveJSON(unitsKey, value)
+  return loadJSON<unknown>(unitsKey, null) === value
 }
 
 export function saveCompact(value: boolean) {
   saveJSON(themeKey, value)
+  return loadJSON<unknown>(themeKey, null) === value
 }

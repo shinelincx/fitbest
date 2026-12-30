@@ -11,7 +11,7 @@
     },
     "icon": "../native-assets/icon-only.png",
     "slug": "fitbest-native",
-    "version": "1.0.6",
+    "version": "2.2.51",
     "platforms": [
       "android",
       "ios"
@@ -41,7 +41,7 @@
         "backgroundImage": "../native-assets/icon-background.png"
       },
       "package": "com.fitbest.www",
-      "versionCode": 1006
+      "versionCode": 2251
     },
     "ios": {
       "usesAppleSignIn": true,
@@ -55,7 +55,7 @@
       "scheme": "wx4ac364bafa3330a5",
       "associatedDomains": ["applinks:fitbest.thinkfiter.com"],
       "bundleIdentifier": "com.fitbest.www",
-      "buildNumber": "1006"
+      "buildNumber": "2251"
     }
   }
 }

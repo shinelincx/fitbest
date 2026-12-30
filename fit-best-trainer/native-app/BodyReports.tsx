@@ -1,3 +1,4 @@
+import { localDateTime } from './localDateTime'
 import { type ComponentRef, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import ClipboardList from 'lucide-react-native/icons/clipboard-list'
@@ -38,7 +39,7 @@ function ReportSummary({ summary }: { summary: Summary }) {
       <View style={styles.icon}><HeartPulse size={21} color="#fff" /></View>
       <View style={styles.info}>
         <Text style={ui.section}>{t(status[summary.resultType])}</Text>
-        <Text style={ui.muted}>{new Date(summary.measuredAt ?? summary.receivedAt).toLocaleString(i18n.language)}
+        <Text style={ui.muted}>{localDateTime(new Date(summary.measuredAt ?? summary.receivedAt), i18n.language)}
           {!summary.measuredAt && ` · ${t('上传时间')}`}</Text>
       </View>
     </View>

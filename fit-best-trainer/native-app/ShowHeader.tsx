@@ -1,3 +1,4 @@
+import { usePalette } from './appTheme'
 import type { ReactNode } from 'react'
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import Svg, { Circle, Path } from 'react-native-svg'
@@ -14,14 +15,15 @@ interface Props {
 
 export function ShowHeader({ title, onProfile, onTitle, accessory, unread }: Props) {
   const { t } = useTranslation()
+  const palette = usePalette()
   const user = getSessionUser()
-  const heading = <Text numberOfLines={1} style={[styles.title, !!onTitle && styles.deviceTitle]} accessibilityRole="header">{title}</Text>
+  const heading = <Text numberOfLines={1} style={[styles.title, { color: palette.text }, !!onTitle && styles.deviceTitle]} accessibilityRole="header">{title}</Text>
   return <View style={styles.header}>
     {onTitle ? <Pressable accessibilityRole="button" accessibilityLabel={t('选择器械') + ' ' + title}
       onPress={onTitle} style={styles.picker} hitSlop={6}>
       <Svg width={20} height={20} viewBox="0 0 20 20">
         <Path d="M6 3.5h13M6 10h13M6 16.5h13M1.5 3.5h.1M1.5 10h.1M1.5 16.5h.1"
-          stroke="#141719" strokeWidth={2} strokeLinecap="round"/>
+          stroke={palette.text} strokeWidth={2} strokeLinecap="round"/>
       </Svg>
       {heading}
     </Pressable> : <View style={styles.picker}>{heading}</View>}

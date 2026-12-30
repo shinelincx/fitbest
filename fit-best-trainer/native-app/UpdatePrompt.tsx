@@ -1,7 +1,8 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ArrowUpFromLine from 'lucide-react-native/icons/arrow-up-from-line'
-import { detailStyles as ui } from './DetailUI'
+import { detailStylesFor } from './DetailUI'
 import { ActivityIndicator, AppState, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { checkForAppUpdate, dismissAppUpdate, useAppUpdates, type AppUpdate } from '../src/platform/appUpdates'
 
@@ -21,6 +22,9 @@ export function AutomaticUpdate({ idle }: { idle: boolean }) {
 }
 
 export function UpdatePrompt({ update, onClose }: { update: AppUpdate; onClose?: () => void }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const ui = detailStylesFor(palette)
   const { t, i18n } = useTranslation()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -62,16 +66,16 @@ export function UpdatePrompt({ update, onClose }: { update: AppUpdate; onClose?:
   </Modal>
 }
 
-const styles = StyleSheet.create({
+const stylesFor = themedStyles(palette => StyleSheet.create({
   shade: { flex: 1, backgroundColor: '#0008', alignItems: 'center', justifyContent: 'center', padding: 26 },
-  card: { width: '100%', maxWidth: 405, maxHeight: '85%', gap: 17, borderRadius: 21, backgroundColor: '#fff',
+  card: { width: '100%', maxWidth: 405, maxHeight: '85%', gap: 17, borderRadius: 21, backgroundColor: palette.card,
     paddingHorizontal: 20, paddingTop: 26, paddingBottom: 10 },
-  icon: { alignSelf: 'center', width: 68, height: 68, backgroundColor: '#ffedf0', borderRadius: 34, justifyContent: 'center', alignItems: 'center' },
-  title: { fontWeight: '700', fontSize: 20, color: '#0e0f11', textAlign: 'center' },
-  noteBox: { backgroundColor: '#f8f8f8', borderRadius: 12 },
+  icon: { alignSelf: 'center', width: 68, height: 68, backgroundColor: palette.selected, borderRadius: 34, justifyContent: 'center', alignItems: 'center' },
+  title: { fontWeight: '700', fontSize: 20, color: palette.text, textAlign: 'center' },
+  noteBox: { backgroundColor: palette.page, borderRadius: 12 },
   copy: { padding: 14 },
-  notes: { color: '#585b5d', lineHeight: 23, fontSize: 14 },
+  notes: { color: palette.muted, lineHeight: 23, fontSize: 14 },
   actions: { gap: 3 },
-  disabled: { backgroundColor: '#d9dfe5' },
-  later: { color: '#777b7e', textAlign: 'center', fontSize: 15 },
-})
+  disabled: { backgroundColor: palette.subtle },
+  later: { color: palette.muted, textAlign: 'center', fontSize: 15 },
+}))

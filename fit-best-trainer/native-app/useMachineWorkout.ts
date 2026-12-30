@@ -20,6 +20,7 @@ import { emptySamples, finishCardioWorkout, sampleCardio } from '../src/utils/ca
 export interface TrainingSettings {
   course?: Course
   scenicUrl?: string
+  scenicSegments?: import('./exploreCatalog').Segment[]
   powerWatts?: number
   mode: TrainMode
   /** Guidance targets only. Program steps do not send commands to the machine. */
@@ -75,6 +76,7 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
     latestPhase.current = next
     setPhase(next)
   }, [])
+  const [stopConfirmed, setStopConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [countdown, setCountdown] = useState(0)
   const [waitingForStart, setWaitingForStart] = useState(false)
@@ -207,6 +209,7 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
       await startDevice(machine, !resume, setCountdown)
       suppressPauseUntil.current = resume ? Date.now() + 3000 : 0
       if (!resume) {
+        setStopConfirmed(false)
         setResult(undefined)
         autoFinishAttempted.current = false
         setExtended(false)
@@ -287,6 +290,7 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
         ...finished, ...active.classification,
         completed: config.course ? finalGoal.reached : finished.completed,
       })
+      if (!pendingRecord && !stopUnconfirmed) setStopConfirmed(true)
       if (stopUnconfirmed) Alert.alert(i18n.t('未能确认器械停止，请使用器械面板停止'))
       if (!record) {
         transition({ state: 'paused', active, ending: 'short' })
@@ -334,20 +338,23 @@ export function useMachineWorkout(machine: MachineType | undefined, settings: Tr
   }, [phase, active, device?.statusSample, device?.connected, device?.deviceId, machine, baseline,
     live, pendingRecord, sessionExpired, snapshot, state, transition, busy])
 
+  const askAtGoal = active?.classification.sportTypeCode === 2 || !!config.powerWatts
   const finishGoal = useEffectEvent(() => finish('goal'))
   useEffect(() => {
-    if (!config.powerWatts && phase === latestPhase.current && !sessionExpired && active && state === 'running' && !baseline && goal.reached
+    if (!askAtGoal && phase === latestPhase.current && !sessionExpired && active && state === 'running' && !baseline && goal.reached
       && !command.current && !autoFinishAttempted.current && isCloudAuthed()) {
       autoFinishAttempted.current = true
       void finishGoal()
     }
-  }, [phase, active, state, goal.reached, baseline, busy, sessionExpired, config.powerWatts])
+  }, [phase, active, state, goal.reached, baseline, busy, sessionExpired, askAtGoal])
 
   return {
-    powerDue: !!config.powerWatts && !!active && !sessionExpired && !extended && state === 'running'
+    voiceState: sessionExpired ? 'idle' : stopConfirmed ? 'end'
+      : phase.ending || pendingRecord || error === lostConnection ? 'waiting' : state,
+    goalDue: askAtGoal && !!active && !sessionExpired && !extended && state === 'running'
       && !baseline && goal.reached && !busy,
-    continuePower: () => setExtended(true),
-    endPower: () => finish('goal'),
+    continueGoal: () => setExtended(true),
+    endGoal: () => finish('goal'),
     active: Boolean(active), deviceId: active?.deviceId, state, busy, preparing: Boolean(baseline),
     ending: phase.ending, acknowledgeShort,
     countdown, waitingForStart, cancelStart: () => starting.current?.abort(), retrySave: Boolean(pendingRecord),

@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useEffect, useState } from 'react'
 import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { randomUUID } from 'expo-crypto'
@@ -44,6 +45,8 @@ export default function CustomIntervals(props: Props) {
 }
 
 function CustomPrograms({ machine, onClose, onStart, storageKey }: Props & { storageKey: string }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const [programs, setPrograms] = useState(() => loadPrograms(storageKey, machine))
   const [editing, setEditing] = useState<CustomProgram>()
@@ -74,7 +77,7 @@ function CustomPrograms({ machine, onClose, onStart, storageKey }: Props & { sto
   }
 
   return <View style={styles.page}>
-    <DetailHeader title={t('自定义')} onBack={onClose} />
+    <DetailHeader dark={palette.dark} title={t('自定义')} onBack={onClose} />
     {programs.length === 0 ? <View style={styles.empty}>
       <Pressable accessibilityRole="button" onPress={() => edit()} style={styles.emptyAction}>
         <EmptyIcon /><Text style={styles.hint}>{t('创建你的第一个程序')}</Text>
@@ -87,7 +90,7 @@ function CustomPrograms({ machine, onClose, onStart, storageKey }: Props & { sto
             <Text style={styles.subtitle}>{formatTime(totalSeconds(item.segments))}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={t('更多')} style={styles.textButton}
-            onPress={() => setSelected(item)}><Ellipsis color="#36363c" size={24}/></Pressable>
+            onPress={() => setSelected(item)}><Ellipsis color={palette.text} size={24}/></Pressable>
         </View>
         <View style={styles.row}>
           <Pressable accessibilityRole="button" accessibilityLabel={t('编辑程序')} style={styles.summary}
@@ -102,7 +105,7 @@ function CustomPrograms({ machine, onClose, onStart, storageKey }: Props & { sto
       <Plus size={35} color="#fff" strokeWidth={2.5} />
     </Pressable>
     {editing && <CustomEditor program={editing} onClose={() => setEditing(undefined)} onSave={save} />}
-    {selected && <BottomSheet onClose={() => setSelected(undefined)}>
+    {selected && <BottomSheet style={{ backgroundColor: palette.card }} onClose={() => setSelected(undefined)}>
       {close => <View style={styles.card}>
         <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => close(() => edit(selected))}>
           <Text style={styles.label}>{t('编辑')}</Text>
@@ -115,7 +118,7 @@ function CustomPrograms({ machine, onClose, onStart, storageKey }: Props & { sto
         </Pressable>
       </View>}
     </BottomSheet>}
-    {presets && <BottomSheet onClose={() => setPresets(false)}>
+    {presets && <BottomSheet style={{ backgroundColor: palette.card }} onClose={() => setPresets(false)}>
       {close => <ScrollView contentContainerStyle={styles.card}>
         <Text style={styles.name} accessibilityRole="header">{t('间歇方案')}</Text>
         {INTERVAL_PRESETS.map(interval => <Pressable key={interval.work} style={styles.field} accessibilityRole="button"
@@ -135,6 +138,8 @@ export function IntervalEditor(props: Props) {
 }
 
 function ProgramList({ storageKey, machine, onClose, onStart }: Props & { storageKey: string }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const [items, setItems] = useState<Program[]>(() => {
     const saved = loadJSON<unknown>(storageKey, [])
@@ -170,8 +175,8 @@ function ProgramList({ storageKey, machine, onClose, onStart }: Props & { storag
   function save() {
     if (!draft) return
     const name = draft.name.trim()
-    if (!name) return setError(t('请输入程序名称'))
-    if (!interval) return setError(t('运动秒数和轮数需为正整数，休息秒数可为 0，总时长不能超过 24 小时。'))
+    if (!name) return setError('请输入程序名称')
+    if (!interval) return setError('运动秒数和轮数需为正整数，休息秒数可为 0，总时长不能超过 24 小时。')
     const next: Program = { id: draft.id ?? randomUUID(), name, interval }
     persist(draft.id ? items.map(item => item.id === draft.id ? next : item) : [...items, next])
   }
@@ -187,7 +192,7 @@ function ProgramList({ storageKey, machine, onClose, onStart }: Props & { storag
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.back}
         onPress={() => draft ? edit() : onClose()}>
-        <ArrowLeft size={27} strokeWidth={2.3} color="#141719" />
+        <ArrowLeft size={27} strokeWidth={2.3} color={palette.text} />
       </Pressable>
       <Text accessibilityRole="header" style={styles.title}>{t(!draft ? '自定义' : draft.id ? '编辑程序' : '新建程序')}</Text>
     </View>
@@ -195,13 +200,13 @@ function ProgramList({ storageKey, machine, onClose, onStart }: Props & { storag
       <View style={styles.card}>
         {fields.map(([field, label]) => <View key={field} style={styles.field}>
           <Text style={styles.label}>{t(label)}</Text>
-          <TextInput value={draft[field]} accessibilityLabel={t(label)} placeholder={field === 'name' ? t('请输入程序名称') : undefined}
-            keyboardType={field === 'name' ? 'default' : 'number-pad'} placeholderTextColor="#959595"
+          <TextInput keyboardAppearance={palette.dark ? "dark" : "light"} value={draft[field]} accessibilityLabel={t(label)} placeholder={field === 'name' ? t('请输入程序名称') : undefined}
+            keyboardType={field === 'name' ? 'default' : 'number-pad'} placeholderTextColor={palette.muted}
             onChangeText={value => edit({ ...draft, [field]: field === 'name' ? value : value.normalize('NFKC') })}
             style={styles.input} />
         </View>)}
         <Text style={styles.subtitle}>{t('总时长')}　{interval ? formatTime(intervalProgress(0, interval).total) : '—'}</Text>
-        {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {!!error && <Text accessibilityRole="alert" style={styles.error}>{t(error)}</Text>}
       </View>
       <Pressable accessibilityRole="button" style={styles.primary} onPress={save}>
         <Text style={styles.primaryText}>{t('保存')}</Text>
@@ -240,14 +245,14 @@ function ProgramList({ storageKey, machine, onClose, onStart }: Props & { storag
   </View>
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#f8f8f8' },
-  header: { backgroundColor: '#fff', height: 56, justifyContent: 'center', alignItems: 'center' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.page },
+  header: { backgroundColor: palette.card, height: 56, justifyContent: 'center', alignItems: 'center' },
   back: { position: 'absolute', left: 5, width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
-  title: { color: '#111', fontSize: 18, fontWeight: '500' },
+  title: { color: palette.text, fontSize: 18, fontWeight: '500' },
   empty: { flex: 1, alignItems: 'center' },
   emptyAction: { position: 'absolute', top: '25%', gap: 28, alignItems: 'center' },
-  hint: { fontSize: 15, color: '#999' },
+  hint: { fontSize: 15, color: palette.muted },
   row: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   summary: { flex: 1, gap: 6 },
   play: { width: 44, height: 44, paddingLeft: 2, borderRadius: 22, backgroundColor: '#ff2635', alignItems: 'center', justifyContent: 'center' },
@@ -255,17 +260,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center', backgroundColor: '#ff2635', elevation: 9, shadowOffset: { width: 0, height: 5 },
     shadowRadius: 12, shadowColor: '#000', shadowOpacity: 0.15 },
   content: { padding: 15, gap: 14, paddingBottom: 115 },
-  card: { backgroundColor: '#fff', borderRadius: 16, padding: 18, gap: 12 },
-  name: { color: '#141719', fontSize: 19, fontWeight: '700' },
-  subtitle: { color: '#737373', fontSize: 14, fontVariant: ['tabular-nums'] },
-  label: { fontSize: 15, color: '#141719', flexShrink: 1 },
-  field: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomColor: '#ececec',
+  card: { backgroundColor: palette.card, borderRadius: 16, padding: 18, gap: 12 },
+  name: { color: palette.text, fontSize: 19, fontWeight: '700' },
+  subtitle: { color: palette.muted, fontSize: 14, fontVariant: ['tabular-nums'] },
+  label: { fontSize: 15, color: palette.text, flexShrink: 1 },
+  field: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomColor: palette.line,
     borderBottomWidth: StyleSheet.hairlineWidth },
-  input: { flex: 1, minHeight: 46, textAlign: 'right', color: '#141719', fontSize: 15 },
+  input: { flex: 1, minHeight: 46, textAlign: 'right', color: palette.text, fontSize: 15 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
   textButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   primary: { alignItems: 'center', justifyContent: 'center', minHeight: 46, backgroundColor: '#ff2635', borderRadius: 24 },
   primaryText: { fontSize: 16, fontWeight: '700', color: '#fff' },
   start: { flex: 1, marginLeft: 12 },
-  error: { color: '#d32431', fontSize: 14 },
-})
+  error: { color: palette.accent, fontSize: 14 },
+}))

@@ -1,3 +1,6 @@
+import { themedStyles, usePalette } from './appTheme'
+import { kilometresPerMile } from './measurement'
+import { readImperial } from './workoutPreferences'
 import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from 'react'
 import { Animated, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View,
   type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
@@ -78,6 +81,7 @@ function StageGlyph({ kind }: { kind: string }) {
 const StagePicker = memo(function StagePicker({ kinds, kind, select }: {
   kinds: ProgramProfile['kinds']; kind: string; select: (value: string) => void
 }) {
+  const styles = stylesFor(usePalette())
   const { t } = useTranslation()
   const { width } = useWindowDimensions()
   const list = useRef<ComponentRef<typeof ScrollView>>(null)
@@ -118,6 +122,8 @@ const StagePicker = memo(function StagePicker({ kinds, kind, select }: {
 function StepButton({ label, plus, disabled, change }: {
   label: string; plus: boolean; disabled: boolean; change: () => void
 }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const repeat = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
   const stop = useCallback(() => {
@@ -130,7 +136,7 @@ function StepButton({ label, plus, disabled, change }: {
     return () => { listener.remove(); stop() }
   }, [disabled, stop])
 
-  const stroke = disabled ? '#bcbdbe' : '#181b1d'
+  const stroke = disabled ? palette.line : palette.text
   return <Pressable accessibilityRole="button" accessibilityLabel={t(plus ? '提高' : '降低') + ' ' + t(label)}
     disabled={disabled} accessibilityState={{ disabled }} style={styles.button}
     onPress={change} onPressOut={stop} delayLongPress={350} onLongPress={() => {
@@ -146,6 +152,7 @@ function StepButton({ label, plus, disabled, change }: {
 }
 
 export default function ProgramStepEditor({ profile, initial, onClose, onDone }: Props) {
+  const styles = stylesFor(usePalette())
   const { t } = useTranslation()
   const [segment, setSegment] = useState(initial)
   const select = useCallback((kind: string) => {
@@ -154,6 +161,7 @@ export default function ProgramStepEditor({ profile, initial, onClose, onDone }:
 
   function row(field: 'seconds' | 'primary' | 'secondary', range: ProgramProfile['primary']) {
     const { label, unit, min, max, step } = range
+    const miles = unit === 'km/h' && readImperial()
     const value = segment[field]
     function adjust(delta: number) {
       setSegment(prev => {
@@ -163,12 +171,12 @@ export default function ProgramStepEditor({ profile, initial, onClose, onDone }:
     }
     return <View style={styles.row}>
       <Text style={styles.label} numberOfLines={2} adjustsFontSizeToFit>{t(label)}
-        {!!unit && <Text style={styles.unit}> ({t(unit)})</Text>}
+        {!!unit && <Text style={styles.unit}> ({miles ? 'mph' : t(unit)})</Text>}
       </Text>
       <StepButton label={label} plus={false} disabled={value <= min} change={() => adjust(-step)}/>
       <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit>
         {field === 'seconds' ? String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0')
-          : step < 1 ? value.toFixed(1) : value}
+          : miles ? (value / kilometresPerMile).toFixed(2) : step < 1 ? value.toFixed(1) : value}
       </Text>
       <StepButton label={label} plus disabled={value >= max} change={() => adjust(step)}/>
     </View>
@@ -194,21 +202,21 @@ export default function ProgramStepEditor({ profile, initial, onClose, onDone }:
   </View>
 }
 
-const styles = StyleSheet.create({
-  sheet: { flex: 1, backgroundColor: '#f8f8f8', borderTopLeftRadius: 12, borderTopRightRadius: 12, overflow: 'hidden' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  sheet: { flex: 1, backgroundColor: palette.page, borderTopLeftRadius: 12, borderTopRightRadius: 12, overflow: 'hidden' },
   header: { height: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#efeff0' },
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   action: { justifyContent: 'center', paddingHorizontal: 20, height: 66 },
-  text: { fontSize: 17, color: '#141719' },
-  done: { color: '#007aff' },
+  text: { fontSize: 17, color: palette.text },
+  done: { color: palette.dark ? '#7bbcff' : '#0066ce' },
   scroll: { paddingTop: 38, paddingBottom: 40 },
   picker: { height: 160, marginBottom: 50 },
-  card: { width: CARD, height: 160, borderRadius: 10, backgroundColor: 'white', alignItems: 'center', paddingTop: 25, paddingHorizontal: 8 },
-  stageName: { color: '#080808', fontSize: 18, fontWeight: '500', marginTop: 36, lineHeight: 24, textAlign: 'center' },
+  card: { width: CARD, height: 160, borderRadius: 10, backgroundColor: palette.card, alignItems: 'center', paddingTop: 25, paddingHorizontal: 8 },
+  stageName: { color: palette.text, fontSize: 18, fontWeight: '500', marginTop: 36, lineHeight: 24, textAlign: 'center' },
   rows: { paddingHorizontal: 15, gap: 30 },
-  row: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, backgroundColor: 'white', paddingHorizontal: 17, minHeight: 72 },
-  label: { flex: 1, fontSize: 15, fontWeight: '700', color: '#141719' },
-  unit: { color: '#999' },
+  row: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, backgroundColor: palette.card, paddingHorizontal: 17, minHeight: 72 },
+  label: { flex: 1, fontSize: 15, fontWeight: '700', color: palette.text },
+  unit: { color: palette.muted },
   button: { width: 44, height: 56, justifyContent: 'center', alignItems: 'center' },
-  value: { width: 84, textAlign: 'center', fontSize: 22, fontWeight: '900', color: 'black', fontVariant: ['tabular-nums'] },
-})
+  value: { width: 84, textAlign: 'center', fontSize: 22, fontWeight: '900', color: palette.text, fontVariant: ['tabular-nums'] },
+}))

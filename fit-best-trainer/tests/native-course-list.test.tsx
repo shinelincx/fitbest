@@ -3,13 +3,14 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import CourseList from '../native-app/CourseList'
 import type { Course } from '../native-app/course'
+import { paletteFor, PaletteContext } from '../native-app/appTheme'
 
 const ui = vi.hoisted(() => {
   const buttons = new Map<string, () => void>()
   const texts = new Set<string>()
   const empty = () => null
   return { empty, icon: { default: empty }, wrap: ({ children }: { children: ReactNode }) => children,
-    buttons, texts, courses: [] as Course[], save: vi.fn() }
+    buttons, texts, courses: [] as Course[], save: vi.fn(), imperial: false, sheetColor: '' }
 })
 vi.mock('../native-app/courseArt', () => ({ courseArt: { program: 1, interval: 2, scenic: 3 } }))
 vi.mock('react-native', () => ({
@@ -31,11 +32,16 @@ vi.mock('react-native-svg', () => ({ default: ui.empty, Defs: ui.empty, G: ui.em
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (s: string) => s }) }))
 vi.mock('../src/context/DeviceContext', () => ({ useDevices: () => ({ devices: { heartRate: {} } }) }))
 vi.mock('../src/utils/auth', () => ({ currentUserId: () => 'tester' }))
-vi.mock('../src/utils/storage', () => ({ loadJSON: () => [], saveJSON: ui.save }))
+vi.mock('../src/utils/storage', () => ({ loadJSON: (key: string) => key === 'fitbest:workout-imperial' ? ui.imperial : [], saveJSON: ui.save }))
 vi.mock('../src/utils/stats', () => ({ formatDuration: String }))
 vi.mock('../native-app/DetailUI', () => ({ detailStyles: {} }))
 vi.mock('../native-app/Explore', () => ({ ExploreFilter: ui.empty }))
-vi.mock('../native-app/BottomSheet', () => ({ BottomSheet: ui.empty }))
+vi.mock('../native-app/BottomSheet', () => ({ BottomSheet: ({ children, style, onClose }: {
+  children: (close: () => void) => ReactNode; style: { backgroundColor: string }; onClose: () => void
+}) => {
+  ui.sheetColor = style.backgroundColor
+  return children(onClose)
+} }))
 vi.mock('../native-app/exploreCatalog', () => ({
   useExploreCatalog: () => ({ courses: ui.courses }), levels: [], catalogDuration: () => 0,
 }))
@@ -49,8 +55,11 @@ vi.mock('lucide-react-native/icons/chart-no-axes-column-increasing', () => ui.ic
 
 it.each(['program', 'interval'] as const)('%s 课程详情直接开练，返回后可以查看收藏', kind => {
   const start = vi.fn()
+  ui.imperial = kind === 'interval'
+  const palette = paletteFor(ui.imperial)
   const course: Course = { kind, title: '测试训练', id: kind, repeats: 2, stages: [
-    { phase: 'work', by: 'time', target: 60 }, { phase: 'recovery', by: 'distance', target: 100 },
+    { phase: 'work', by: 'time', target: 60, intensity: { metric: 'speed_kmh', min: 8, max: 16 } },
+    { phase: 'recovery', by: 'distance', target: 100 },
   ] }
   ui.courses = [course, { ...course, id: 'other', title: '其他类型', kind: kind === 'program' ? 'interval' : 'program' }]
   const ownerDocument = { nodeType: 9, addEventListener() {} }
@@ -69,11 +78,20 @@ it.each(['program', 'interval'] as const)('%s 课程详情直接开练，返回�
     button![1]()
   })
   try {
-    act(() => root.render(<CourseList kind={kind} machine="treadmill" onStart={start} onClose={vi.fn()} onWatch={vi.fn()}/>))
+    act(() => root.render(<PaletteContext.Provider value={palette}>
+      <CourseList kind={kind} machine="treadmill" onStart={start} onClose={vi.fn()} onWatch={vi.fn()}/>
+    </PaletteContext.Provider>))
     expect(ui.texts.has('其他类型')).toBe(false)
     tap('测试训练')
     expect(ui.texts.has('概览')).toBe(true)
     expect(ui.texts.has('下载')).toBe(false)
+    tap('更多')
+    expect(ui.sheetColor).toBe(palette.card)
+    const description = Array.from(ui.texts).join(' ')
+    expect(description).toContain(ui.imperial ? '0.124 mi' : '0.2 km')
+    expect(description).toContain(ui.imperial ? '329 ft' : '100 m')
+    expect(description).toContain(ui.imperial ? '5–9.9 mph' : '8–16 km/h')
+    tap('关闭')
     tap('收藏')
     expect(ui.save).toHaveBeenCalledWith('fitbest:course-favorites:tester:treadmill:' + kind, [kind])
     tap('开始运动')

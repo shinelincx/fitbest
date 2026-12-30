@@ -1,5 +1,8 @@
+import { CoverPhoto } from './CoverPhoto'
+import { readImperial } from './workoutPreferences'
+import { themedStyles, usePalette } from './appTheme'
 import { useEffect, useState } from 'react'
-import { BackHandler, ImageBackground, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
@@ -33,6 +36,8 @@ const allTemplates = [
 ] as const
 
 function PlanDetail({ plan, overview: fromOverview, onBack }: { plan: Template; overview: boolean; onBack: () => void }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const insets = useSafeAreaInsets()
   const [overview, setOverview] = useState(fromOverview)
@@ -45,21 +50,21 @@ function PlanDetail({ plan, overview: fromOverview, onBack }: { plan: Template; 
   return <Modal visible animationType="slide" onRequestClose={back} statusBarTranslucent navigationBarTranslucent>
     <View style={styles.screen}>
       <ScrollView key={day ?? String(overview)} contentInsetAdjustmentBehavior="never" showsVerticalScrollIndicator={false}>
-        <ImageBackground source={require('./art/plan.jpg')} style={styles.hero}>
+        <CoverPhoto source={require('./art/plan.jpg')} style={styles.hero}>
           <View style={[styles.cover, { backgroundColor: plan.tint }, overview && day === undefined && styles.raised]}>
             <Text style={[styles.title, styles.detailTitle]} numberOfLines={2} adjustsFontSizeToFit>{t(plan.title)}</Text>
           </View>
-        </ImageBackground>
+        </CoverPhoto>
         {day !== undefined ? <View style={styles.description}>
           <Text style={styles.label}>{t('第 {{day}} 天', { day: day + 1 })}</Text>
-          <View style={styles.row}><CalendarDays size={18} color="#171717"/>
+          <View style={styles.row}><CalendarDays size={18} color={palette.text}/>
             <Text style={styles.text}>{sampleDurations[day]} {t('分钟')}</Text></View>
-          <View style={styles.row}><TriangleRight size={18} color="#171717"/>
+          <View style={styles.row}><TriangleRight size={18} color={palette.text}/>
             <Text style={styles.text}>{t('训练强度')} · {t(plan.level)}</Text></View>
         </View> : overview ? <View style={[styles.overview, { paddingBottom: insets.bottom + 30 }]}>
           <View style={styles.panel}>
             <View style={styles.metrics}>
-              {([['时间', ''], ['距离', '公里'], ['热量', '千卡']] as const).map(([caption, unit]) =>
+              {([['时间', ''], ['距离', readImperial() ? '英里' : '公里'], ['热量', '千卡']] as const).map(([caption, unit]) =>
                 <View key={caption} style={styles.metric}>
                   <Text style={styles.amount}>— <Text style={styles.unit}>{unit && t(unit)}</Text></Text>
                   <Text style={styles.gray}>{t(caption)}</Text>
@@ -78,11 +83,11 @@ function PlanDetail({ plan, overview: fromOverview, onBack }: { plan: Template; 
               <Text style={styles.label}>{t('第 {{day}} 天', { day: index + 1 })}</Text>
               <Text style={styles.gray}>{minutes}{t('分钟')} · {t(plan.level)}</Text>
             </View>
-            <ChevronRight size={18} color="#999"/>
+            <ChevronRight size={18} color={palette.muted}/>
           </Pressable>)}
         </View> : <View style={styles.description}>
-          <View style={styles.row}><CalendarDays size={18} color="#171717"/><Text style={styles.text}>{t('24 天')}</Text></View>
-          <View style={styles.row}><TriangleRight size={18} color="#171717"/><Text style={styles.text}>{t(plan.level)}</Text></View>
+          <View style={styles.row}><CalendarDays size={18} color={palette.text}/><Text style={styles.text}>{t('24 天')}</Text></View>
+          <View style={styles.row}><TriangleRight size={18} color={palette.text}/><Text style={styles.text}>{t(plan.level)}</Text></View>
           <Text style={styles.gray}>{t('通过不同强度的骑行练习，逐步提高骑行能力。')}</Text>
         </View>}
       </ScrollView>
@@ -98,6 +103,8 @@ function PlanDetail({ plan, overview: fromOverview, onBack }: { plan: Template; 
 }
 
 export default function CyclingPlans({ onProfile, onClose }: { onProfile: () => void; onClose?: () => void }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const [choices, setChoices] = useState(false)
   const [detail, setDetail] = useState<Template | 'overview'>()
@@ -110,27 +117,27 @@ export default function CyclingPlans({ onProfile, onClose }: { onProfile: () => 
   const featured = templates[1]
   return <View style={styles.screen}>
     <ScrollView key={String(choices)} showsVerticalScrollIndicator={false}>
-      {choices ? <DetailHeader surface="page" title={t('选择计划')} onBack={() => setChoices(false)}/>
+      {choices ? <DetailHeader dark={palette.dark} surface="page" title={t('选择计划')} onBack={() => setChoices(false)}/>
         : <ShowHeader title={t('计划')} onProfile={onProfile} />}
       {choices ? <View style={styles.choices}>
         {templates.map(plan => <Pressable key={plan.title} onPress={() => setDetail(plan)} style={styles.card} accessibilityRole="button">
-          <ImageBackground source={plan.image} style={[styles.choice, { backgroundColor: plan.tint }]}>
+          <CoverPhoto source={plan.image} style={[styles.choice, { backgroundColor: plan.tint }]}>
             <View style={[styles.caption, { backgroundColor: plan.tint }]}>
               <Text style={styles.white}>{t('24 天')} · {t(plan.level)}</Text>
               <Text style={styles.choiceTitle}>{t(plan.title)}</Text>
             </View>
-          </ImageBackground>
+          </CoverPhoto>
         </Pressable>)}
       </View> : <View style={styles.landing}>
         <Pressable accessibilityRole="button" onPress={() => setDetail('overview')} style={styles.card}>
-          <ImageBackground source={featured.image} style={styles.hero}>
+          <CoverPhoto source={featured.image} style={styles.hero}>
             <View style={[styles.cover, { backgroundColor: featured.tint }]}>
               <View style={styles.chip}><CalendarDays color="#fff" size={14}/>
                 <Text style={styles.white}>{t('24 天')}</Text>
               </View>
               <Text style={styles.title}>{t(featured.title)}</Text>
             </View>
-          </ImageBackground>
+          </CoverPhoto>
         </Pressable>
         <Pressable accessibilityRole="button" onPress={() => setDetail('overview')} style={styles.action}>
           <Text style={styles.label}>{t('概览')}</Text>
@@ -145,16 +152,16 @@ export default function CyclingPlans({ onProfile, onClose }: { onProfile: () => 
   </View>
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#f8f8f8' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.page },
   landing: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
   card: { borderRadius: 10, overflow: 'hidden', backgroundColor: '#232533' },
   cover: { flex: 1, justifyContent: 'flex-end', alignItems: 'flex-start', paddingHorizontal: 25, paddingBottom: 32, gap: 9 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ffffff33', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 5 },
   title: { color: '#fff', fontSize: 27, lineHeight: 34, fontWeight: '800', letterSpacing: 1 },
   detailTitle: { fontSize: 34, lineHeight: 42, fontWeight: '900' },
-  action: { backgroundColor: '#fff', minHeight: 60, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  label: { color: '#080808', fontSize: 16, fontWeight: '800' },
+  action: { backgroundColor: palette.card, minHeight: 60, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  label: { color: palette.text, fontSize: 16, fontWeight: '800' },
   choices: { padding: 10, gap: 10 },
   choice: { width: '100%', aspectRatio: 2.5 },
   caption: { flex: 1, justifyContent: 'center', paddingHorizontal: 22, gap: 9 },
@@ -164,19 +171,19 @@ const styles = StyleSheet.create({
   hero: { width: '100%', aspectRatio: 1 },
   raised: { paddingBottom: 100 },
   overview: { paddingHorizontal: 15, marginTop: -73, paddingBottom: 32, gap: 10 },
-  panel: { backgroundColor: 'white', borderRadius: 12 },
-  metrics: { flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 24, borderBottomWidth: 1, borderColor: '#f1f1f1' },
+  panel: { backgroundColor: palette.card, borderRadius: 12 },
+  metrics: { flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 24, borderBottomWidth: 1, borderColor: palette.line },
   metric: { flexShrink: 1 },
-  amount: { fontWeight: '800', fontSize: 20, color: '#101010' },
+  amount: { fontWeight: '800', fontSize: 20, color: palette.text },
   unit: { fontSize: 12, fontWeight: '500' },
   progress: { paddingHorizontal: 24, paddingBottom: 25, paddingTop: 12, gap: 10 },
-  track: { height: 7, borderRadius: 4, backgroundColor: '#f2f2f2' },
+  track: { height: 7, borderRadius: 4, backgroundColor: palette.subtle },
   day: { flexDirection: 'row', alignItems: 'center', minHeight: 80, paddingRight: 18 },
-  date: { width: 80, textAlign: 'center', fontSize: 17, color: '#212121' },
-  slot: { flex: 1, gap: 4, borderLeftWidth: 1, borderColor: '#eee', paddingHorizontal: 16 },
+  date: { width: 80, textAlign: 'center', fontSize: 17, color: palette.text },
+  slot: { flex: 1, gap: 4, borderLeftWidth: 1, borderColor: palette.line, paddingHorizontal: 16 },
   description: { padding: 22, gap: 18 },
   row: { flexDirection: 'row', gap: 12, alignItems: 'center' },
-  text: { color: '#121212', fontWeight: '600', fontSize: 15 },
-  gray: { color: '#888', fontSize: 13, lineHeight: 20 },
+  text: { color: palette.text, fontWeight: '600', fontSize: 15 },
+  gray: { color: palette.muted, fontSize: 13, lineHeight: 20 },
   start: { backgroundColor: '#fc2535', marginHorizontal: 20, minHeight: 60, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-})
+}))

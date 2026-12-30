@@ -1,3 +1,4 @@
+import { localDateTime } from './localDateTime'
 import Bell from 'lucide-react-native/icons/bell'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import { useTranslation } from 'react-i18next'
@@ -14,7 +15,7 @@ const reservationLink = /^\/profile\/store-reservations\?reservation=([0-9a-f]{8
 type Message = { id: string; title: string; body: string | null; type: string; link: string | null; createdAt: string; readAt: string | null }
 
 function formatTime(iso: string) {
-  return new Date(/(?:Z|[+-]\d{2}:\d{2})$/.test(iso) ? iso : iso + 'Z').toLocaleString()
+  return localDateTime(new Date(/(?:Z|[+-]\d{2}:\d{2})$/.test(iso) ? iso : iso + 'Z'))
 }
 
 export default function Messages({ onClose, onLogin, onMembership, onReservation }: {

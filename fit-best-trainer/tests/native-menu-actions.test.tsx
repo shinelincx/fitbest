@@ -26,7 +26,7 @@ vi.mock('lucide-react-native/icons/scan-line', () => ({ default: () => null }))
 vi.mock('lucide-react-native/icons/settings', () => ({ default: () => null }))
 vi.mock('lucide-react-native/icons/target', () => ({ default: () => null }))
 vi.mock('../native-app/useTrainingAwake', () => ({ trainingAwakeEnabled: () => true }))
-vi.mock('../native-app/DetailUI', () => ({ DetailHeader: () => null, detailStyles: {} }))
+vi.mock('../native-app/DetailUI', () => ({ DetailHeader: () => null, detailStyles: {}, detailStylesFor: () => ({}) }))
 vi.mock('../native-app/ServiceUI', () => ({}))
 vi.mock('lucide-react-native/icons/check', () => ({ default: () => null }))
 vi.mock('lucide-react-native/icons/heart-pulse', () => ({ default: () => null }))
@@ -74,12 +74,9 @@ it('暂无排名时仍可切换器械和周期并返回', () => {
   }
 })
 
-it('设置保留已有面板和开关，只清理原本仅弹提示的操作', () => {
-  const html = renderToStaticMarkup(<Settings onClose={vi.fn()} onLogout={vi.fn()} />)
-  for (const label of ['清除缓存', '注销账号']) {
-    expect(html).toContain(`<button disabled="" data-action="false">${label}`)
-  }
-  for (const label of ['测量单位', '语音播报', '背景音乐', '时间格式', '主题色', '语言', '屏幕常亮', '心率设置', '退出登录']) {
+it('设置提供缓存清理、注销确认入口及偏好操作', () => {
+  const html = renderToStaticMarkup(<Settings onDelete={vi.fn()} onHeart={vi.fn()} onTheme={vi.fn()} onClose={vi.fn()} onLogout={vi.fn()} />)
+  for (const label of ['清除缓存', '注销账号', '测量单位', '语音播报', '背景音乐', '时间格式', '主题色', '语言', '屏幕常亮', '心率设置', '退出登录']) {
     expect(html).toContain(`<button data-action="true">${label}`)
   }
   expect(html).not.toMatch(/仅供预览|暂未开放|功能未提供/)

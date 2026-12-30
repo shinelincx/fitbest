@@ -10,15 +10,20 @@ import type { MachineSession, MachineType } from '../src/types'
 type Workout = ReturnType<typeof useMachineWorkout>
 type Report = { session: MachineSession; onBack: () => void }
 type Route = QuickMode | 'devices' | 'scan'
-type Navigate = { navigate: (screen: 'profile' | 'devices' | 'scan') => void }
+type Navigate = { navigate: (screen: 'settings' | 'profile' | 'devices' | 'scan') => void }
 type Setup = { onStart: (settings: TrainingSettings) => void }
 
 // Mount the real Root, Equipment, orientation and workout hooks. Only the native
 // boundaries, persistence and the child screens that supply actions are replaced.
 const ui = vi.hoisted(() => ({
+  refreshLanguage: vi.fn(async () => {}),
+  appState: new Set<(state: string) => void>(),
+  closeChild: () => {}, backup: () => {}, identities: () => {}, activeScreen: '',
   wrap: ({ children }: { children: ReactNode }) => children, empty: () => null,
   listen: () => ({ remove() {} }), back: new Set<() => boolean>(), expire: () => {},
   owner: { userId: 'user-1', cloud: true }, landscape: false,
+  screen: { width: 407, height: 904 },
+  rootEdges: undefined as readonly string[] | undefined,
   device: { connected: true, deviceId: 'original', bluetoothName: 'Test Machine', metrics: {} as DeviceMetrics },
   save: vi.fn<(session: MachineSession, owner: { userId: string }) => Promise<MachineSession>>(),
   stop: vi.fn(), login: vi.fn(() => null), home: vi.fn<(machine?: MachineType) => void>(),
@@ -34,12 +39,15 @@ vi.mock('../native-app/WorkoutFontProvider', () => ({ default: ui.wrap }))
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'local-session' }))
 vi.mock('expo-screen-orientation', () => ({ OrientationLock: {}, lockAsync: async () => {} }))
 vi.mock('react-native', () => ({
-  AppState: { currentState: 'active', addEventListener: ui.listen }, Platform: { OS: 'android' },
+  AppState: { currentState: 'active', addEventListener: (_: string, callback: (state: string) => void) => {
+    ui.appState.add(callback)
+    return { remove: () => ui.appState.delete(callback) }
+  } }, Platform: { OS: 'android' },
   BackHandler: { addEventListener: (_: string, callback: () => boolean) => {
     ui.back.add(callback)
     return { remove: () => ui.back.delete(callback) }
   } },
-  Dimensions: { get: () => ({ width: 407, height: 904 }), addEventListener: ui.listen },
+  Dimensions: { get: () => ui.screen, addEventListener: ui.listen },
   useWindowDimensions: () => ui.landscape ? { width: 904, height: 407 } : { width: 407, height: 904 },
   KeyboardAvoidingView: ui.wrap, ActivityIndicator: ui.empty, Text: ui.empty, View: ui.wrap, StatusBar: ui.empty,
   ScrollView: ui.wrap, StyleSheet: { create: (value: object) => value, absoluteFill: {} },
@@ -48,9 +56,17 @@ vi.mock('react-native', () => ({
     return children
   },
 }))
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: ui.wrap, SafeAreaView: ui.wrap }))
+vi.mock('react-native-safe-area-context', () => ({
+  SafeAreaProvider: ui.wrap,
+  SafeAreaView({ children, edges, importantForAccessibility }: {
+    children: ReactNode; edges?: readonly string[]; importantForAccessibility?: string
+  }) {
+    if (importantForAccessibility) ui.rootEdges = edges
+    return children
+  },
+}))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('../src/i18n', () => ({ default: { t: (key: string) => key } }))
+vi.mock('../src/i18n', () => ({ refreshSystemLanguage: ui.refreshLanguage, default: { t: (key: string) => key } }))
 vi.mock('../native-app/LaunchScreen', () => ({ default: function Launch({ onFinish }: { onFinish: () => void }) {
   useLayoutEffect(onFinish, [onFinish])
   return null
@@ -108,8 +124,27 @@ vi.mock('../native-app/Account', () => ({ default: ui.login }))
 vi.mock('../native-app/CyclingPlans', () => ({ default: ui.empty }))
 vi.mock('../native-app/DailyGoals', () => ({ default: ui.empty }))
 vi.mock('../native-app/Records', () => ({ default: ui.empty }))
-vi.mock('../native-app/Security', () => ({ default: ui.empty }))
-vi.mock('../native-app/Settings', () => ({ default: ui.empty }))
+vi.mock('../native-app/DataManagement', () => ({ default: ({ onClose }: { onClose: () => void }) => {
+  ui.activeScreen = 'backup'
+  ui.closeChild = onClose
+  return null
+} }))
+vi.mock('../native-app/Identities', () => ({ default: ({ onClose }: { onClose: () => void }) => {
+  ui.activeScreen = 'loginMethods'
+  ui.closeChild = onClose
+  return null
+} }))
+vi.mock('../native-app/Security', () => ({ default: ({ onData, onIdentities }: { onData: () => void; onIdentities: () => void }) => {
+  ui.activeScreen = 'security'
+  ui.backup = onData
+  ui.identities = onIdentities
+  return null
+} }))
+vi.mock('../native-app/Settings', () => ({ default: ({ onDelete }: { onDelete: () => void }) => {
+  ui.activeScreen = 'settings'
+  ui.open = onDelete
+  return null
+} }))
 vi.mock('lucide-react-native/icons/bluetooth', () => ({ default: ui.empty }))
 vi.mock('lucide-react-native/icons/heart-pulse', () => ({ default: ui.empty }))
 vi.mock('lucide-react-native/icons/play', () => ({ default: ui.empty }))
@@ -132,6 +167,8 @@ beforeEach(async () => {
   vi.resetAllMocks()
   vi.useFakeTimers()
   ui.landscape = false
+  ui.screen = { width: 407, height: 904 }
+  ui.rootEdges = undefined
   ui.device.metrics = {}
   ui.save.mockImplementation(async record => ({ ...record, syncState: 'pending' }))
   const ownerDocument = { nodeType: 9, addEventListener() {} }
@@ -172,6 +209,19 @@ async function pause(route: Route, distance = 10) {
 
 const routes = ['quick', 'target', 'custom', 'devices', 'scan'] as const
 const machineFor = (route: Route) => route === 'devices' || route === 'scan' ? 'rower' : 'spin'
+it('横屏保留两侧安全区，手机竖屏不沿用横屏挖孔边距，平板窄窗仍处理四边', async () => {
+  expect(ui.rootEdges).toEqual(['top', 'bottom'])
+  ui.landscape = true
+  await render()
+  expect(ui.rootEdges).toBeUndefined()
+  ui.landscape = false
+  await render()
+  expect(ui.rootEdges).toEqual(['top', 'bottom'])
+  ui.screen = { width: 800, height: 1280 }
+  await render()
+  expect(ui.rootEdges).toBeUndefined()
+})
+
 it.each(routes)('%s 本机写入并恢复竖屏后直接展示本次报告，返回同器械运动首页', async route => {
   await pause(route)
   await act(() => ui.workout!.finish(false))
@@ -186,9 +236,11 @@ it.each(routes)('%s 本机写入并恢复竖屏后直接展示本次报告，返
     bluetoothName: ui.device.bluetoothName, durationSec: 20, distanceM: 10, syncState: 'pending',
   }))
   expect(ui.home).toHaveBeenCalledOnce()
+  expect(ui.rootEdges).toEqual(['top', 'bottom'])
   if (route === 'quick' || route === 'devices') await act(() => { expect(back()).toBe(true) })
   else await act(ui.report!.onBack)
   expect(ui.report).toBeUndefined()
+  expect(ui.rootEdges).toEqual(['top', 'bottom'])
   expect(ui.home).toHaveBeenLastCalledWith(machineFor(route))
   expect(back()).toBe(false)
 })
@@ -203,30 +255,35 @@ it.each(routes)('%s 过短训练不展示报告，确认后回到运动首页', 
   await render()
   expect(ui.save).not.toHaveBeenCalled()
   expect(ui.opened).not.toHaveBeenCalled()
+  expect(ui.rootEdges).toEqual(['top', 'bottom'])
   expect(ui.home).toHaveBeenLastCalledWith(machineFor(route))
 })
 
-it('功率到时保持运行，继续后不会重复提示', async () => {
-  await train('power', 100, 60)
-  expect(ui.workout?.powerDue).toBe(true)
+it.each(['power', 'target'] as const)('%s 达标保持运行，继续后不会重复提示', async route => {
+  await train(route, 100, 60)
+  expect(ui.workout?.goalDue).toBe(true)
   expect(ui.stop).not.toHaveBeenCalled()
-  await act(ui.workout!.continuePower)
+  await act(ui.workout!.continueGoal)
   ui.device.metrics = { elapsedTime: 85, distance: 125 }
   await render()
-  expect(ui.workout).toMatchObject({ powerDue: false, state: 'running', elapsed: 85 })
+  expect(ui.workout).toMatchObject({ goalDue: false, state: 'running', elapsed: 85 })
   expect(ui.stop).not.toHaveBeenCalled()
   expect(ui.save).not.toHaveBeenCalled()
 })
 
 it('功率到时等待选择，结束保存实际时间', async () => {
   await train('power', 100, 62)
-  await act(() => ui.workout!.endPower())
+  await act(() => ui.workout!.endGoal())
   expect(ui.stop).toHaveBeenCalledOnce()
   expect(ui.save).toHaveBeenCalledOnce()
 })
 
-it('时间目标达成自动结束，直接显示本次已保存报告', async () => {
+it('时间目标达成等待确认，结束后显示本次报告', async () => {
   await train('target', 100, 60)
+  expect(ui.workout?.goalDue).toBe(true)
+  expect(ui.stop).not.toHaveBeenCalled()
+  expect(ui.save).not.toHaveBeenCalled()
+  await act(() => ui.workout!.endGoal())
   ui.landscape = false
   await render()
   expect(ui.stop).toHaveBeenCalledExactlyOnceWith('spin', false, 'original')
@@ -259,4 +316,33 @@ it('保存后等待竖屏时登录过期，直接退出且不展示原账号报�
   expect(ui.save).toHaveBeenCalledOnce()
   expect(ui.opened).not.toHaveBeenCalled()
   expect(ui.login).toHaveBeenCalled()
+})
+
+it('设置的注销确认页可以进入备份与登录方式，逐级返回不退出', async () => {
+  await act(() => ui.navigate('settings'))
+  expect(ui.activeScreen).toBe('settings')
+  await act(() => ui.open())
+  expect(ui.activeScreen).toBe('security')
+  await act(() => ui.backup())
+  expect(ui.activeScreen).toBe('backup')
+  await act(() => ui.closeChild())
+  expect(ui.activeScreen).toBe('security')
+  await act(() => ui.identities())
+  expect(ui.activeScreen).toBe('loginMethods')
+  await act(() => ui.closeChild())
+  expect(ui.activeScreen).toBe('security')
+  await act(() => { back() })
+  expect(ui.activeScreen).toBe('settings')
+  expect(ui.login).not.toHaveBeenCalled()
+})
+
+it('恢复前台时重新检查系统语言，失败不会退出当前页面', async () => {
+  ui.refreshLanguage.mockRejectedValueOnce(Error('offline'))
+  await act(() => ui.navigate('settings'))
+  await act(() => ui.appState.forEach(listener => listener('background')))
+  expect(ui.refreshLanguage).not.toHaveBeenCalled()
+  await act(() => ui.appState.forEach(listener => listener('active')))
+  expect(ui.refreshLanguage).toHaveBeenCalledOnce()
+  expect(ui.activeScreen).toBe('settings')
+  expect(ui.login).not.toHaveBeenCalled()
 })

@@ -1,3 +1,6 @@
+import { localRideCourse, localRideProgress } from '../native-app/localRide'
+import { courseWindow } from '../native-app/course'
+import { intervalProgress } from '../src/utils/trainingGoals'
 import type { TFunction } from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { localData } from '../src/platform/localData'
@@ -119,4 +122,54 @@ it('训练目标与器械参数列对应，跑步机可显示英制速度', () =
   expect(programTargetText('stair', { ...run, secondary: 40 }, false, t)).toBe('训练 · 倾斜 10 · 40 rpm')
   expect(programTargetText('rower', { ...run, kind: '划行', primary: 20, secondary: 10 }, false, t))
     .toBe('划行 · 20 spm · 阻力 10%')
+})
+
+it('共用课程时间轴仍按本机各动作的时长切换，保留下一段，结束不循环', () => {
+  const course = localRideCourse(program)!
+  expect(course.stages.map(item => [item.phase, item.target, item.intensity?.max]))
+    .toEqual([['warmup', 20, 50], ['work', 25, 95], ['cooldown', 15, 55]])
+  for (const elapsed of [0, 15, 19.9, 20, 22, 44, 45, 59]) {
+    const before = programProgress(program, elapsed)
+    const now = localRideProgress(course, elapsed)
+    expect(now.cursor.index).toBe(before.index)
+    expect(Math.ceil(now.remaining)).toBe(before.remaining)
+    expect(courseWindow(course, now.cursor.index, now.remaining).next?.target)
+      .toBe(program.segments[before.index + 1]?.seconds)
+  }
+  expect(localRideProgress(course, 60)).toMatchObject({ reached: true, remaining: 0, stage: undefined })
+  expect(localRideProgress(course, 70).stage).toBeUndefined()
+  expect(programSettings(program)).not.toHaveProperty('course')
+})
+
+it.each([
+  ['spin','cadence_rpm'], ['bike','cadence_rpm'], ['upright','cadence_rpm'], ['elliptical','cadence_rpm'],
+  ['treadmill','speed_kmh'], ['stair','cadence_rpm'], ['rower','stroke_rate'], ['ski','stroke_rate'],
+] as const)('%s 自定义仪表使用对应实时读数，阻力百分比和倾斜不转档位指令', (machine, metric) => {
+  const segment = firstSegment(programProfiles[machine])
+  const target = machine === 'stair' ? segment.secondary : segment.primary
+  const course = localRideCourse({ ...program, machine, segments: [segment] })!
+  expect(course.stages[0].intensity).toEqual({ metric, min: target, max: target })
+  expect(localRideProgress(course, segment.seconds).reached).toBe(true)
+})
+
+it.each([0, 10])('休息 %i 秒的本机间歇与计时器对齐，单轮末尾不插入额外步骤', rest => {
+  const interval = { work: 20, rest, rounds: 3 }
+  const course = localRideCourse(undefined, interval)!
+  expect(course.stages).toHaveLength(rest === 0 ? 1 : 2)
+  for (let elapsed = 0; elapsed <= (20 + rest) * interval.rounds; elapsed++) {
+    const clock = intervalProgress(elapsed, interval)
+    const now = localRideProgress(course, elapsed)
+    expect(now.remaining).toBe(clock.remain)
+    if (elapsed < clock.total) {
+      expect(Math.floor(now.cursor.index / course.stages.length) + 1).toBe(clock.round)
+      expect(now.stage?.phase).toBe(clock.phase === 'work' ? 'work' : 'recovery')
+    } else expect(now.reached).toBe(true)
+  }
+})
+it('长间歇仅生成一轮，最后一秒仍展示正确窗口', () => {
+  const course = localRideCourse(undefined, { work: 1, rest: 0, rounds: 86400 })!
+  const last = localRideProgress(course, 86399)
+  expect(last.cursor.index).toBe(86399)
+  expect(courseWindow(course, last.cursor.index, last.remaining).bars).toHaveLength(32)
+  expect(localRideProgress(course, 86400).reached).toBe(true)
 })

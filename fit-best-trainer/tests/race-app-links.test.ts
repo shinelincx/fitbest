@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { EXTERNAL_APPS } from '../src/mock/data'
-import { challenges, challengeUrl } from '../native-app/challengeCatalog'
+import { challengeDistances, challenges, challengeUrl } from '../native-app/challengeCatalog'
 import { EXERCISES as hyroxExercises, HYROX_MODULES } from '../../hyrox-trainer/src/mock/data'
 import { EXERCISES as btweExercises, BTWE_MODULES } from '../../btwe-trainer/src/mock/data'
 
@@ -34,4 +34,13 @@ it('挑战详情的跑步距离、动作及顺序与两个训练端的标准赛�
     btweExercises.find(item => item.id === group.cardioExerciseId)?.name,
     btweExercises.find(item => item.id === group.strengthExerciseId)?.name,
   ]))
+})
+
+it('挑战卡片、详细赛程和分段都按当前单位显示，原始距离保持为米', () => {
+  const race = challenges.find(c => c.id === 'hyrox')!
+  const coach = challenges.find(c => c.id === 'btwe')!
+  expect(challengeDistances(race, true)).toEqual({ distance: '4.97 mi', perRound: '0.62 mi' })
+  expect(challengeDistances(coach, true)).toEqual({ distance: '1.99 mi', perRound: '0.50 mi' })
+  expect(challengeDistances(coach, false)).toEqual({ distance: '3.2 km', perRound: '800 m' })
+  expect(challengeDistances(race, false)).toEqual({ distance: '8 km', perRound: '1000 m' })
 })

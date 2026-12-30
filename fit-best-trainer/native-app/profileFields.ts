@@ -69,3 +69,18 @@ export function identityChange(account: Account, field: IdentityField, draft: st
   }
   return number === account[field] ? {} : { patch: { [field]: number } }
 }
+
+type BodyField = 'heightCm' | 'weightKg'
+const metricPerUnit = { heightCm: 30.48, weightKg: 0.45359237 } as const
+
+// Keep profile changes in cm and kg. Only convert at the picker and label boundaries.
+export function profileUnitValue(field: BodyField, metric: number, imperial: boolean) {
+  if (imperial) return (metric / metricPerUnit[field]).toFixed(1)
+  return field === 'weightKg' ? metric.toFixed(1) : String(metric)
+}
+
+export function profileMetricValue(field: BodyField, display: number, imperial: boolean) {
+  const value = imperial ? display * metricPerUnit[field] : display
+  const rule = bodyNumbers.find(item => item.id === field)!
+  return Math.min(rule.max, Math.max(rule.min, Math.round(value * 10) / 10))
+}

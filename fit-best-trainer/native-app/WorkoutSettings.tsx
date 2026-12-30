@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native'
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native'
+import type { HeartRange } from './displayPrefs'
 import { useTranslation } from 'react-i18next'
 import { workoutColors } from './workoutColors'
 import ChevronDown from 'lucide-react-native/icons/chevron-down'
@@ -10,6 +11,9 @@ import { saveCompact, saveImperial } from './workoutPreferences'
 
 type Props = {
   awake: boolean
+  range?: HeartRange
+  alerts?: boolean
+  onAlerts?: (next: boolean) => void
   imperial: boolean
   compact: boolean
   onAwake: (next: boolean) => void
@@ -47,7 +51,7 @@ function ThemeChoices({ compact, onCompact }: Pick<Props, 'compact' | 'onCompact
   </View>
 }
 
-export default function WorkoutSettings({ awake, imperial, compact, onAwake, onUnits, onCompact, onMusic, onClose }: Props) {
+export default function WorkoutSettings({ awake, range, alerts, onAlerts, imperial, compact, onAwake, onUnits, onCompact, onMusic, onClose }: Props) {
   const { t } = useTranslation()
   const { height } = useWindowDimensions()
   const [section, setSection] = useState<'units' | 'theme'>()
@@ -60,12 +64,12 @@ export default function WorkoutSettings({ awake, imperial, compact, onAwake, onU
     </Pressable>
     <ScrollView key={section ?? 'settings'} contentContainerStyle={styles.list}>
       {section === 'theme' ? <ThemeChoices compact={compact} onCompact={value => {
-        saveCompact(value)
+        if (!saveCompact(value)) return Alert.alert(t('保存失败，请重试。'))
         onCompact(value)
         setSection(undefined)
       }}/> : section === 'units' ? [false, true].map(value => <Pressable key={String(value)} accessibilityRole="radio"
         accessibilityState={{ checked: imperial === value }} style={row} onPress={() => {
-          saveImperial(value)
+          if (!saveImperial(value)) return Alert.alert(t('保存失败，请重试。'))
           onUnits(value)
           setSection(undefined)
         }}>
@@ -75,7 +79,18 @@ export default function WorkoutSettings({ awake, imperial, compact, onAwake, onU
         <View style={row}>
           <Text style={styles.label}>{t('屏幕常亮')}</Text>
           <Switch accessibilityLabel={t('屏幕常亮')} value={awake} trackColor={{ true: workoutColors.accent }} thumbColor="white"
-            onValueChange={next => { setTrainingAwakeEnabled(next); onAwake(next) }}/>
+            onValueChange={next => {
+              try { setTrainingAwakeEnabled(next); onAwake(next) }
+              catch { Alert.alert(t('保存失败，请重试。')) }
+            }}/>
+        </View>
+        <View style={row}>
+          <Text style={[styles.label, styles.grow]}>{t('心率区间提醒')}</Text>
+          <Text style={styles.secondary}>{range ? `${range.low}–${range.high} bpm` : t('设置') + ' › ' + t('心率设置')}</Text>
+          <Switch accessibilityLabel={t('心率区间提醒')} disabled={!range || !onAlerts} value={!!range && !!alerts}
+            trackColor={{ true: workoutColors.accent }} thumbColor="white" onValueChange={next => {
+              try { onAlerts?.(next) } catch { Alert.alert(t('保存失败，请重试。')) }
+            }}/>
         </View>
         <Pressable style={row} accessibilityRole="button" onPress={() => setSection('theme')}>
           <Text style={[styles.label, styles.grow]}>{t('主题切换')}</Text>
@@ -91,10 +106,10 @@ export default function WorkoutSettings({ awake, imperial, compact, onAwake, onU
           <Text style={[styles.label, styles.grow]}>{t('背景音乐')}</Text>
           <ChevronRight color="#c4c6cb" size={19}/>
         </Pressable>
-        {['极限心率预警', '显示对手'].map(label => <View key={label} style={row}>
-          <Text style={[styles.label, styles.grow]}>{t(label)}</Text>
-          <Switch disabled value={false} accessibilityLabel={t(label)}/>
-        </View>)}
+        <View style={row}>
+          <Text style={[styles.label, styles.grow]}>{t('显示对手')}</Text>
+          <Switch disabled value={false} accessibilityLabel={t('显示对手')}/>
+        </View>
       </>}
     </ScrollView>
   </View>

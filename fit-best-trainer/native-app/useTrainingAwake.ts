@@ -1,4 +1,4 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { AppState } from 'react-native'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { localData } from '../src/platform/localData'
@@ -12,16 +12,18 @@ export function trainingAwakeEnabled() {
 
 export function setTrainingAwakeEnabled(enabled: boolean) {
   localData.setItem(AWAKE_KEY, enabled ? 'on' : 'off')
+  if (localData.getItem(AWAKE_KEY) !== (enabled ? 'on' : 'off')) throw Error('storage')
 }
 
 export function useTrainingAwake(active: boolean) {
   const tag = useId()
+  // Keep the queue across effect restarts. A slow release from a previous
+  // switch position must finish before the next activation of this tag.
+  const pending = useRef(Promise.resolve())
   useEffect(() => {
     if (!active || !trainingAwakeEnabled()) return
-    // Serialize native calls so a late activation cannot outlive its workout.
-    let pending = Promise.resolve()
     function update(awake: boolean) {
-      pending = pending.then(() => awake ? activateKeepAwakeAsync(tag) : deactivateKeepAwake(tag))
+      pending.current = pending.current.then(() => awake ? activateKeepAwakeAsync(tag) : deactivateKeepAwake(tag))
         .catch(() => undefined)
     }
     update(AppState.currentState === 'active')

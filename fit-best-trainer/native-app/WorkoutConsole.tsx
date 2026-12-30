@@ -1,11 +1,15 @@
+import { readRange, heartDirection, readHeartAlert, setHeartAlert } from './displayPrefs'
+import { getSessionUser } from '../src/utils/auth'
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
-import { ActivityIndicator, BackHandler, Image, Modal, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { ActivityIndicator, Animated, BackHandler, Image, Modal, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import ChevronLeft from 'lucide-react-native/icons/chevron-left'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import CourseRide from './CourseRide'
+import { localRideCourse, localRideProgress } from './localRide'
 import { courseArt } from './courseArt'
+import { scenicStage } from './scenicPlan'
 import ScenicRide from './ScenicRide'
 import WorkoutControlPanel, { EndWorkoutDialog, ScreenLock, ShortWorkoutDialog } from './WorkoutControlPanel'
 import type { MachineType } from '../src/types'
@@ -50,7 +54,7 @@ function LivePanel({ machine, workout, name, settings }: Pick<Props, 'machine' |
   return <View style={[styles.rail, expanded && styles.wideRail]}>
     <Pressable style={styles.railToggle} accessibilityRole="button" accessibilityState={{ expanded }}
       accessibilityLabel={t('运动数据')} onPress={() => setExpanded(!expanded)}>
-      <View style={styles.handle}><Arrow size={14} color="#d6d8dd"/></View>
+      <View style={[styles.handle, !!settings.scenicUrl && !expanded && styles.glass]}><Arrow size={14} color="#d6d8dd"/></View>
       <View style={[styles.railHeader, !!settings.scenicUrl && !expanded && styles.glass]}>
         <Text style={styles.railTitle} numberOfLines={1} adjustsFontSizeToFit>{t('正在运动')}</Text>
         {!expanded && <>
@@ -79,9 +83,32 @@ export default function WorkoutConsole(props: Props) {
   const { busy, countdown, waitingForStart, state, retrySave, error, active } = workout
   const { width, height } = useWindowDimensions()
   const short = Math.min(width, height)
+  const localInterval = settings.mode === 'interval' ? settings.interval : undefined
+  const program = settings.mode === 'time' ? settings.program : undefined
+  const localCourse = useMemo(() => settings.course || settings.scenicUrl
+    ? undefined : localRideCourse(program, localInterval), [settings.course, settings.scenicUrl, program, localInterval])
+  const ride = settings.course ?? localCourse
+  const rideProgress = useMemo(() => localCourse && !workout.preparing
+    ? localRideProgress(localCourse, workout.elapsed) : workout.course, [localCourse, workout.preparing, workout.elapsed, workout.course])
+  const topHeight = Math.max(66, Math.min(112, short * (ride || settings.scenicUrl ? .22 : .27)))
+  const insets = useSafeAreaInsets()
+  const landscapeVideo = !!settings.scenicUrl && width > height
+  const side = Math.max(insets.left, insets.right)
+  const [showStage, setShowStage] = useState(true)
+  const stageWidth = Math.max(112, Math.min(150, width * .17))
+  const [slide] = useState(() => new Animated.Value(1))
+  function revealStage(open: boolean) {
+    setShowStage(open)
+    Animated.timing(slide, { toValue: open ? 1 : 0, duration: open ? 210 : 165, useNativeDriver: true }).start()
+  }
+  const StageArrow = showStage ? ChevronLeft : ChevronRight
   const paused = state === 'paused' || !connected || retrySave
   const starting = countdown > 0 || waitingForStart
   const phase = starting ? 'starting' : workout.ending ?? (retrySave ? 'retry' : !connected ? 'offline' : paused ? 'paused' : 'running')
+  const [owner] = useState(() => getSessionUser()?.id ?? 'guest')
+  const [range] = useState(() => readRange(owner))
+  const [alerts, setAlerts] = useState(() => readHeartAlert(owner))
+  const direction = heartDirection(alerts ? range : undefined, workout.liveHeartRate)
   const [previousPhase, setPreviousPhase] = useState(phase)
   const [panel, setPanel] = useState<WorkoutPanel>(paused && !workout.ending ? 'controls' : undefined)
   const [music, setMusic] = useState(false)
@@ -91,8 +118,10 @@ export default function WorkoutConsole(props: Props) {
   const [awake, setAwake] = useState(trainingAwakeEnabled)
   const hasControls = useHasEquipmentControls(machine) && connected
   const canAdjust = hasControls && state === 'running' && !workout.preparing && !busy && !paused && phase === 'running'
+  const scenic = settings.scenicUrl && active && !workout.preparing && workout.elapsed < settings.seconds
+    ? scenicStage(machine, settings.scenicSegments, workout.elapsed) : undefined
   const adjustment = useEquipmentAdjustment(machine, !canAdjust, panel === 'controls',
-    settings.course?.autoResistance ? workout.course : undefined)
+    scenic?.stage.intensity ? scenic : machine !== 'treadmill' && workout.course?.stage?.intensity?.metric === 'level' ? workout.course : undefined)
   useTrainingAwake((active || starting) && awake)
   const send = useCallback((action: Parameters<typeof workoutPanel>[1]) =>
     setPanel(current => workoutPanel(current, action)), [])
@@ -143,31 +172,73 @@ export default function WorkoutConsole(props: Props) {
     {workoutStatusBar}
     {active && <View style={styles.fill}>
       {settings.scenicUrl ? <ScenicRide uri={settings.scenicUrl} paused={paused || workout.preparing || !!workout.ending}/>
-        : settings.course && <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Image source={courseArt[settings.course.kind]} style={styles.cover} resizeMode="cover"/>
+        : ride && <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Image source={courseArt[ride.kind]} style={styles.cover} resizeMode="cover"/>
           <View style={styles.tint}/>
         </View>}
-      <SafeAreaView style={styles.fill} {...hidden}>
-        {compact && !settings.scenicUrl && !settings.course ? <WorkoutTheme {...readings} settings={settings} onControl={openControls} onPick={openReadings}/> : <>
-          <View style={[styles.top, { height: Math.max(66, Math.min(112, short * (settings.course || settings.scenicUrl ? .22 : .27))) },
-            !!settings.scenicUrl && styles.glass]}>
-            <WorkoutReadings {...readings} onPick={openReadings}/>
+      <SafeAreaView style={[styles.fill, landscapeVideo && {
+        paddingLeft: side - insets.left, paddingRight: side - insets.right,
+      }]} {...hidden}>
+        {compact && !settings.scenicUrl && !ride ? <WorkoutTheme {...readings} settings={settings} onControl={openControls} onPick={openReadings}/> : <>
+          <View style={[styles.top, { height: topHeight },
+            !!settings.scenicUrl && styles.scenicTop]}>
+            <WorkoutReadings scenic={!!settings.scenicUrl} {...readings} onPick={openReadings}/>
           </View>
           <View style={styles.fill}>
             <View style={styles.fill} {...swipe.panHandlers}>
               <Pressable style={styles.fill} accessibilityRole="button" disabled={busy}
                 accessibilityLabel={t(hasControls ? '器械调节' : paused ? '已暂停' : '暂停')} onPress={openControls}>
-                {settings.course ? workout.course && !workout.preparing
-                  ? <CourseRide course={settings.course} progress={workout.course} metrics={workout.metrics} machine={machine} imperial={imperial}/>
+                {ride ? rideProgress && !workout.preparing
+                  ? <CourseRide course={ride} progress={rideProgress} metrics={workout.metrics} machine={machine} imperial={imperial}
+                      program={localCourse ? program : undefined} localInterval={localCourse?.kind === 'interval'}/>
                   : <ActivityIndicator style={styles.fill} color="white"/>
                   : !settings.scenicUrl && <WorkoutTrackView {...readings} settings={settings}/>}
 
               </Pressable>
             </View>
-            {!settings.course && !target && !workout.preparing && width > height && <LivePanel {...props}/>}
+            {!ride && !target && !workout.preparing && width > height && <LivePanel {...props}/>}
           </View>
         </>}
       </SafeAreaView>
+      {scenic && landscapeVideo && !blocked && !busy && !paused && <Animated.View pointerEvents="box-none"
+        style={[styles.stageRail, { left: insets.left + 8, bottom: Math.max(height * .07 + 16, insets.bottom),
+          transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-stageWidth - 4, 0] }) }] }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('训练分段')}
+          accessibilityState={{ expanded: showStage }} onPress={() => revealStage(!showStage)}
+          style={styles.stageToggle}>
+          <View style={styles.stageHandle}><StageArrow size={18} color="#fff"/></View>
+        </Pressable>
+        <Animated.View style={{ opacity: slide, width: stageWidth }} pointerEvents={showStage ? 'auto' : 'none'}
+          accessibilityElementsHidden={!showStage} importantForAccessibility={showStage ? 'auto' : 'no-hide-descendants'}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} disabled={!showStage}
+            onPress={() => revealStage(false)} style={styles.stageCard}>
+            <View style={styles.stageHeading}>
+              <Text numberOfLines={1} style={styles.stageName}>{scenic.title}</Text>
+              <Text style={styles.stageIndex}>{scenic.cursor.index + 1}/{settings.scenicSegments?.length}</Text>
+            </View>
+            {scenic.stage.intensity && <>
+
+              <View style={styles.stageCell}>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={styles.stageLabel}>{t(machine === 'treadmill' ? '目标速度' : '阻力档位')}</Text>
+                <View style={styles.stageValue}>
+                  <WorkoutNumber numberOfLines={1} adjustsFontSizeToFit style={[styles.stageTime, styles.stageGoal]}>
+                    {machine === 'treadmill' && imperial ? (scenic.stage.intensity.min / 1.609344).toFixed(1) : scenic.stage.intensity.min}
+                  </WorkoutNumber>
+                  <Text style={styles.stageUnit}>{machine === 'treadmill' ? imperial ? 'mph' : 'km/h' : 'Lv'}</Text>
+                </View>
+              </View>
+            </>}
+
+            <View style={styles.stageCell}>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={styles.stageLabel}>{t('剩余时间')}</Text>
+              <WorkoutNumber numberOfLines={1} adjustsFontSizeToFit style={styles.stageTime}>{formatTime(scenic.remaining)}</WorkoutNumber>
+            </View>
+            <View style={styles.stageTrack}>
+              <View style={[styles.stageFill, { width: `${100 * (1 - scenic.remaining / scenic.stage.target)}%` }]}/>
+            </View>
+          </Pressable>
+        </Animated.View>
+      </Animated.View>}
       {controlPanel && <View style={styles.veil} pointerEvents={confirming || settingsOpen ? 'none' : 'auto'}
         importantForAccessibility={confirming || settingsOpen ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={confirming || settingsOpen}>
@@ -192,6 +263,7 @@ export default function WorkoutConsole(props: Props) {
       {settingsOpen && <View style={styles.veil}>
         <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close}/>
         <WorkoutSettings awake={awake} onAwake={setAwake} imperial={imperial} compact={compact} onCompact={setCompact}
+          range={range} alerts={alerts} onAlerts={next => { setHeartAlert(owner, next); setAlerts(next) }}
           onUnits={setImperial} onMusic={() => setMusic(true)} onClose={close}/>
       </View>}
       {panel === 'readings' && <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
@@ -205,7 +277,7 @@ export default function WorkoutConsole(props: Props) {
     </View>}
     {starting && <View style={[StyleSheet.absoluteFill, styles.centered, active && styles.resuming]} accessibilityViewIsModal>
       {countdown > 0 ? <WorkoutNumber accessibilityLiveRegion="polite" numberOfLines={1} adjustsFontSizeToFit
-        style={[styles.countdown, { fontSize: Math.min(265, short * .45) }]}>{countdown}</WorkoutNumber>
+        style={[styles.countdown, { fontSize: Math.min(265, short * (settings.scenicUrl ? .39 : .45)) }]}>{countdown}</WorkoutNumber>
         : <ActivityIndicator size="large" color={workoutColors.accent}/>}
       {!waitingForStart && <Pressable accessibilityRole="button" style={styles.cancel} onPress={workout.cancelStart}>
         <Text style={styles.actionLabel}>{t('取消开始')}</Text>
@@ -222,11 +294,15 @@ export default function WorkoutConsole(props: Props) {
     {locked && <ScreenLock onUnlock={() => send('unlock')}/>}
     {confirming && <EndWorkoutDialog onCancel={close} onEnd={end} disabled={busy || connecting}
       canSave={canSaveCardioWorkout(machine, workout.elapsed, workout.metrics.distance ?? 0, workout.metrics, nativeCardioMinimum)}/>}
-    {workout.powerDue && <Modal transparent visible supportedOrientations={['landscape', 'landscape-left', 'landscape-right']}
-      onRequestClose={workout.continuePower}>
-      <EndWorkoutDialog power onCancel={workout.continuePower} onEnd={workout.endPower} disabled={busy}
+    {workout.goalDue && <Modal transparent visible supportedOrientations={['landscape', 'landscape-left', 'landscape-right']}
+      onRequestClose={workout.continueGoal}>
+      <EndWorkoutDialog goalTitle={settings.powerWatts ? '训练时间到' : '目标达成'} onCancel={workout.continueGoal} onEnd={workout.endGoal} disabled={busy}
         canSave={canSaveCardioWorkout(machine, workout.elapsed, workout.metrics.distance ?? 0, workout.metrics, nativeCardioMinimum)}/>
     </Modal>}
+    {!!direction && (!blocked || locked) && phase === 'running' && !workout.preparing &&
+      <View pointerEvents="none" testID="heart-range-alert" style={[styles.range, { top: insets.top + topHeight }]}>
+        <Text style={{ color: direction === '↑' ? '#ff8078' : '#ffca65', fontWeight: '700' }}>♥ {workout.liveHeartRate} {direction} · {range?.low}–{range?.high} bpm</Text>
+      </View>}
     {workout.ending === 'stopping' && <View style={[StyleSheet.absoluteFill, styles.centered]} accessibilityViewIsModal>
       <View style={styles.stopping}>
         <ActivityIndicator color="#fff" size="large"/>
@@ -239,9 +315,28 @@ export default function WorkoutConsole(props: Props) {
 }
 
 const styles = StyleSheet.create({
+  range: { position: 'absolute', alignSelf: 'center', backgroundColor: '#15171cea', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14 },
   cover: { width: '100%', height: '100%' },
   tint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(8,16,42,.62)' },
-  glass: { backgroundColor: 'rgba(6,13,28,.43)' },
+  stageRail: { position: 'absolute', top: '23%', flexDirection: 'row-reverse', alignItems: 'center' },
+  stageToggle: { width: 44, height: 58, justifyContent: 'center', paddingLeft: 4 },
+  stageHandle: { width: 29, height: 42, borderRadius: 15, justifyContent: 'center', alignItems: 'center',
+    backgroundColor: 'rgba(14,31,45,.42)', borderWidth: StyleSheet.hairlineWidth, borderColor: '#ffffff40' },
+  stageCard: { backgroundColor: 'rgba(10,27,41,.54)', borderRadius: 18, borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#ffffff38', paddingVertical: 12, paddingHorizontal: 13, gap: 9 },
+  stageHeading: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  stageName: { flex: 1, color: '#fff', fontSize: 14, fontWeight: '600' },
+  stageIndex: { fontSize: 11, color: '#ddfaff', fontVariant: ['tabular-nums'] },
+  stageCell: { alignItems: 'flex-start', gap: 1 },
+  stageLabel: { fontSize: 11, lineHeight: 15, color: '#e1ebf3' },
+  stageValue: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+  stageTime: { fontSize: 20, lineHeight: 23, fontWeight: '700', color: '#fff', includeFontPadding: false },
+  stageGoal: { fontSize: 26, lineHeight: 29, color: '#fff', flexShrink: 1 },
+  stageUnit: { color: '#d3edf4', fontSize: 12 },
+  stageTrack: { height: 3, backgroundColor: '#ffffff3a', borderRadius: 2, overflow: 'hidden' },
+  stageFill: { height: 3, backgroundColor: '#6de9d3', borderRadius: 2 },
+  scenicTop: { paddingHorizontal: 0, paddingTop: 0 },
+  glass: { backgroundColor: 'rgba(25,51,76,.29)' },
   screen: { flex: 1, backgroundColor: workoutColors.screen },
   resuming: { backgroundColor: 'rgba(0,0,0,.5)' },
   stopping: { alignItems: 'center', gap: 10, padding: 22, borderRadius: 10, backgroundColor: 'rgba(66,66,66,.95)' },

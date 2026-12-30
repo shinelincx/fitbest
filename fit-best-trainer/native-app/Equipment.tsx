@@ -1,3 +1,5 @@
+import { distanceLabel, metresPerMile, kilometresPerMile } from './measurement'
+import { readImperial } from './workoutPreferences'
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -22,6 +24,7 @@ import { useWorkoutOrientation } from './useWorkoutOrientation'
 import { showWorkoutConsole } from './workoutOrientation'
 import WorkoutConsole from './WorkoutConsole'
 import { movementCount } from './workoutTrack'
+import { useWorkoutVoice } from './useWorkoutVoice'
 import { useTrainingFeedback } from './useTrainingFeedback'
 import { formatTime } from '../src/utils/format'
 import { cadenceDisplay } from '../src/utils/cadence'
@@ -77,7 +80,7 @@ function TrainingModes({ machine, settings, change, pending }: {
     </View>
     {settings.mode !== 'free' && <View style={styles.presets}>
       {settings.mode === 'distance' && machine.targetDistances.map(distance =>
-        option(distance / 1000 + ' km', settings.distance === distance, { distance }))}
+        option(distanceLabel(distance, readImperial()), settings.distance === distance, { distance }))}
       {settings.mode === 'time' && machine.targetTimes.map(seconds =>
         option(seconds / 60 + ' ' + t('分钟'), settings.seconds === seconds, { seconds }))}
       {settings.mode === 'interval' && INTERVAL_PRESETS.map(interval =>
@@ -87,7 +90,7 @@ function TrainingModes({ machine, settings, change, pending }: {
 }
 
 export default function Equipment({ autoSearch, quickStart, onClose, onFinished, onNfc, connectedType, preset, sessionExpired = false }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { devices, connectDevice, connectForQuickStart, disconnectDevice, scanAllDevices, allError, allScanning } = useDevices()
   const catalog = useSportMachines()
   const overview = useTrainingOverview(quickStart ? null : currentUserId(),
@@ -104,15 +107,17 @@ export default function Equipment({ autoSearch, quickStart, onClose, onFinished,
   const hasWorkout = workout.active
   const showConsole = !!machine && showWorkoutConsole(workout, sessionExpired)
   const returningToPortrait = useWorkoutOrientation(showConsole)
-  useTrainingFeedback(sessionExpired ? undefined : workout.result ? 'complete'
+  useWorkoutVoice(workout.voiceState, i18n?.language ?? 'zh')
+  useTrainingFeedback(sessionExpired ? undefined : workout.result && workout.voiceState === 'end' ? 'complete'
     : settings.mode === 'interval' && workout.state === 'running' && !workout.preparing && !workout.goal.reached
       ? workout.interval.phase : undefined)
   const pending = workout.busy
   const cadence = machine && cadenceDisplay(machine.type)
   const counter = machine && movementCount(machine.type, workout.metrics)
+  const imperial = readImperial()
   const target = settings.calories ? settings.calories + ' ' + t('千卡')
     : settings.mode === 'time' ? formatTime(settings.seconds)
-    : settings.mode === 'distance' ? (settings.distance / 1000) + ' km'
+    : settings.mode === 'distance' ? distanceLabel(settings.distance, imperial)
     : settings.mode === 'interval' ? settings.interval.work + 's / ' + settings.interval.rest + 's × ' + settings.interval.rounds
     : t('自由训练')
 
@@ -250,7 +255,7 @@ export default function Equipment({ autoSearch, quickStart, onClose, onFinished,
               <View style={styles.grow}>
                 <Text style={styles.name}>{t(item.name)}</Text>
                 <Text style={ui.muted} numberOfLines={1}>{sessions.length
-                  ? t('本周 {{count}} 次 · {{distance}}', { count: sessions.length, distance: (distance / 1000).toFixed(2) + ' km' })
+                  ? t('本周 {{count}} 次 · {{distance}}', { count: sessions.length, distance: (distance / (imperial ? metresPerMile : 1000)).toFixed(2) + (imperial ? ' mi' : ' km') })
                   : t(item.tagline)}</Text>
               </View>
             </Pressable>
@@ -358,8 +363,8 @@ export default function Equipment({ autoSearch, quickStart, onClose, onFinished,
       {(connected || hasWorkout) && !countdown && <View style={styles.metrics}>
         {([
           ['已用时', formatTime(workout.elapsed), ''],
-          ['速度', workout.metrics.speed, 'km/h'],
-          ['距离', workout.metrics.distance === undefined ? undefined : (workout.metrics.distance / 1000).toFixed(2), 'km'],
+          ['速度', imperial && workout.metrics.speed != null ? (workout.metrics.speed / kilometresPerMile).toFixed(2) : workout.metrics.speed, imperial ? 'mph' : 'km/h'],
+          ['距离', workout.metrics.distance === undefined ? undefined : (workout.metrics.distance / (imperial ? metresPerMile : 1000)).toFixed(2), imperial ? 'mi' : 'km'],
           ['功率', workout.metrics.power, 'W'],
           ['消耗', workout.metrics.calories, 'kcal'],
           ['心率', workout.liveHeartRate, 'bpm'],

@@ -1,6 +1,6 @@
 {
   "name": "fitbest-native",
-  "version": "1.0.6",
+  "version": "2.2.51",
   "private": true,
   "main": "index.tsx",
   "dependencies": {

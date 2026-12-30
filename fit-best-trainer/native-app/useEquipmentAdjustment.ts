@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
 import { useDevices } from '../src/context/DeviceContext'
 import type { MachineType } from '../src/types'
@@ -25,8 +25,26 @@ export function useEquipmentAdjustment(machine: MachineType, disabled: boolean, 
   const applied = useRef<number | undefined>(undefined)
   const boundDevice = useRef<string | undefined>(undefined)
   const range = segment && machine !== 'treadmill' ? controlRanges(machine, context).resistance : undefined
+  const speedRange = segment && machine === 'treadmill' ? controlRanges(machine, context).speed : undefined
   const live = useRef(metrics)
-  useLayoutEffect(() => tracker.cancel, [tracker, blocked, machine, deviceId])
+  const sendTreadmill = useCallback((field: 'speed' | 'incline', value: number, hold?: EquipmentHold) => {
+    void tracker.apply({ field, value }, async current => {
+      // A preceding step may have just been confirmed. Pair the new target
+      // with the actual other reading, never a value captured on an old tap.
+      const { speed, incline } = live.current
+      const paired = treadmillProtocol === 'private'
+      const allowed = () => current() && AppState.currentState === 'active' &&
+        live.current.speed === speed && (!paired || live.current.incline === incline)
+      if (!speed || !allowed()) throw new Error('Inactive treadmill')
+      if (paired) {
+        if (incline === undefined) throw new Error('Missing treadmill incline')
+        await setTreadmillTargets(field === 'speed' ? value : speed, field === 'incline' ? value : incline, allowed)
+      } else {
+        await setFtmsTreadmillTarget(field, value, allowed)
+      }
+    }, hold)
+  }, [tracker, treadmillProtocol, setTreadmillTargets, setFtmsTreadmillTarget])
+  useLayoutEffect(() => tracker.cancel, [tracker, blocked, machine, deviceId, index])
   useLayoutEffect(() => {
     live.current = metrics
     tracker.report(metrics)
@@ -57,7 +75,22 @@ export function useEquipmentAdjustment(machine: MachineType, disabled: boolean, 
     }
     if (blocked || !deviceId || AppState.currentState !== 'active') return
     boundDevice.current ??= deviceId
-    if (boundDevice.current !== deviceId || applied.current === index || intensity?.metric !== 'level' || !range) return
+    if (boundDevice.current !== deviceId || applied.current === index) return
+    if (machine === 'treadmill') {
+      const speed = metrics.speed
+      if (!speedRange || !treadmillProtocol || !speed || speed <= 0 || !Number.isFinite(speed)
+        || intensity?.metric !== 'speed_kmh' || intensity.min !== intensity.max) return
+      if (treadmillProtocol === 'private' && (!metrics.privateTreadmillActive || !Number.isInteger(metrics.incline))) return
+      const value = intensity.min
+      const step = speedRange.step ?? .1
+      const steps = (value - speedRange.min) / step
+      if (!Number.isFinite(steps) || !Number.isFinite(speedRange.max) || step <= 0 || value <= 0 ||
+        value < speedRange.min || value > speedRange.max || Math.abs(steps - Math.round(steps)) > 1e-6) return
+      applied.current = index
+      if (Math.abs(speed - value) > .005) sendTreadmill('speed', value)
+      return
+    }
+    if (intensity?.metric !== 'level' || !range) return
     const from = metrics.resistance
     const { min, max } = intensity
     const step = range.step ?? 1
@@ -72,7 +105,8 @@ export function useEquipmentAdjustment(machine: MachineType, disabled: boolean, 
     const value = Number((range.min + (from < min ? low : high) * step).toFixed(2))
     resistance.request(value, from, (target, current) =>
       setResistanceTarget(machine, target, () => current() && AppState.currentState === 'active'))
-  }, [index, intensity, range, blocked, deviceId, machine, metrics.resistance, resistance, setResistanceTarget])
+  }, [index, intensity, range, blocked, deviceId, machine, metrics, resistance, setResistanceTarget,
+    speedRange, treadmillProtocol, sendTreadmill])
 
   function commit(field: AdjustmentTarget['field'], value: number, hold?: EquipmentHold) {
     if (blocked || !panelOpen || AppState.currentState !== 'active') return
@@ -81,21 +115,7 @@ export function useEquipmentAdjustment(machine: MachineType, disabled: boolean, 
       resistance.request(value, metrics.resistance, (target, current) =>
         setResistanceTarget(machine, target, () => current() && AppState.currentState === 'active'), hold)
     } else if (machine === 'treadmill' && metrics.speed) {
-      void tracker.apply({ field, value }, async current => {
-        // A preceding step may have just been confirmed. Pair the new target
-        // with the actual other reading, never a value captured on an old tap.
-        const { speed, incline } = live.current
-        const paired = treadmillProtocol === 'private'
-        const allowed = () => current() && AppState.currentState === 'active' &&
-          live.current.speed === speed && (!paired || live.current.incline === incline)
-        if (!speed || !allowed()) throw new Error('Inactive treadmill')
-        if (paired) {
-          if (incline === undefined) throw new Error('Missing treadmill incline')
-          await setTreadmillTargets(field === 'speed' ? value : speed, field === 'incline' ? value : incline, allowed)
-        } else {
-          await setFtmsTreadmillTarget(field, value, allowed)
-        }
-      }, hold)
+      sendTreadmill(field, value, hold)
     }
   }
   return {

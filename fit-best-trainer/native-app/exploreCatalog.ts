@@ -1,3 +1,5 @@
+import { courseUnit, courseValue } from './measurement'
+import { readImperial } from './workoutPreferences'
 import { useCallback, useEffect, useState } from 'react'
 import { apiBase, fetchApi } from '../src/api/clientPlatform'
 import type { MachineType } from '../src/types'
@@ -121,10 +123,10 @@ export function segmentAt(segments: Segment[], elapsed: number) {
   })
 }
 
-export function targetMetrics(machine: MachineType, segment: Segment) {
+export function targetMetrics(machine: MachineType, segment: Segment, imperial = readImperial()) {
   const targets = segment.targets
   const fields = [
-    ['速度', segment.speedKph, 'km/h'],
+    ['速度', segment.speedKph == null ? null : courseValue('speed_kmh', segment.speedKph, imperial), courseUnit('speed_kmh', 'km/h', imperial)],
     ['坡度', segment.inclinePercent, '%'],
     ['踏频', targets?.cadenceRpm, 'rpm'],
     ['阻力档位', targets?.resistanceLevel, ''],

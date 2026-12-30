@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useRef, useState, type ComponentRef } from 'react'
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
@@ -55,6 +56,7 @@ function Help({ size, color }: BadgeProps) {
 }
 
 function FitBestIcon() {
+  const styles = stylesFor(usePalette())
   return <Image source={require('./art/fitbest-about.png')} style={styles.badge} accessible={false} fadeDuration={0}/>
 }
 
@@ -120,6 +122,8 @@ export default function Profile({ onClose, navigate, readScrollTop, onScrollTop 
   readScrollTop: () => number; onScrollTop: (offset: number) => void
 }) {
   const { t } = useTranslation()
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const user = isCloudAuthed() ? getSessionUser() : null
   const [preview, setPreview] = useState<ProfilePage>()
   const overview = useSportOverview(user?.id ?? null, false, !!user)
@@ -136,17 +140,17 @@ export default function Profile({ onClose, navigate, readScrollTop, onScrollTop 
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.icon}
         onPress={onClose}>
-        <ArrowLeft size={26} color="#141719" strokeWidth={2.4} />
+        <ArrowLeft size={26} color={palette.text} strokeWidth={2.4} />
       </Pressable>
       <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>
         {t('我的')}
       </Text>
       <View style={styles.row}>
         <Pressable accessibilityRole="button" accessibilityLabel={t('扫码')} style={styles.icon} onPress={() => navigate('scan')}>
-          <ScanLine size={23} color="#111" strokeWidth={1.7} />
+          <ScanLine size={23} color={palette.text} strokeWidth={1.7} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={t('设置')} style={styles.icon} onPress={() => navigate('settings')}>
-          <Settings size={23} color="#111" strokeWidth={1.7} />
+          <Settings size={23} color={palette.text} strokeWidth={1.7} />
         </Pressable>
       </View>
     </View>
@@ -174,7 +178,7 @@ export default function Profile({ onClose, navigate, readScrollTop, onScrollTop 
           </View>
         </View>
         <Text numberOfLines={1} style={styles.name}>{user?.nickname || '—'}</Text>
-        <ChevronRight size={19} color="#111" />
+        <ChevronRight size={19} color={palette.text} />
       </Pressable>
       <View style={styles.totals}>
         {[{ label: '运动天数', value: days }, { label: '运动次数', value: overview.counted.length }].map(({ label, value }) =>
@@ -192,7 +196,7 @@ export default function Profile({ onClose, navigate, readScrollTop, onScrollTop 
             onPress={'disabled' in item ? undefined : () => 'screen' in item ? navigate(item.screen) : setPreview(item.preview)}>
             <View style={[styles.badge, { backgroundColor: item.color }]}><item.Icon size={18} color="white" strokeWidth={2.5} /></View>
             <Text style={styles.menuLabel}>{t(item.label)}</Text>
-            <ChevronRight size={18} strokeWidth={1.9} color="#909193" style={styles.chevron}/>
+            <ChevronRight size={18} strokeWidth={1.9} color={palette.muted} style={styles.chevron}/>
           </Pressable>)}
       </View>)}
     </ScrollView>
@@ -200,27 +204,27 @@ export default function Profile({ onClose, navigate, readScrollTop, onScrollTop 
   </View>
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#f8f8f8' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.page },
   header: { height: 56, paddingLeft: 6, paddingRight: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   row: { flexDirection: 'row', alignItems: 'center' },
   icon: { width: 42, height: 46, alignItems: 'center', justifyContent: 'center' },
-  title: { position: 'absolute', left: 73, right: 97, textAlign: 'center', fontSize: 18, color: '#000', fontWeight: '500' },
+  title: { position: 'absolute', left: 73, right: 97, textAlign: 'center', fontSize: 18, color: palette.text, fontWeight: '500' },
   content: { paddingTop: 28, paddingHorizontal: 15, paddingBottom: 30 },
   identity: { flexDirection: 'row', alignItems: 'center', paddingLeft: 6, marginRight: -3, minHeight: 98, gap: 15 },
   avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#cef6f7' },
   edit: { position: 'absolute', bottom: 0, right: 0, width: 19, height: 19, backgroundColor: '#fff', elevation: 2, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  name: { flex: 1, fontSize: 20, color: '#101214', fontWeight: '500' },
+  name: { flex: 1, fontSize: 20, color: palette.text, fontWeight: '500' },
   totals: { flexDirection: 'row', gap: 12, marginBottom: 15 },
-  metric: { flex: 1, backgroundColor: '#fff', minHeight: 97, padding: 10, borderRadius: 11, gap: 11, alignItems: 'center', justifyContent: 'center' },
-  number: { color: '#15181b', fontSize: 31, lineHeight: 39, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  muted: { color: '#909193', fontSize: 12 },
+  metric: { flex: 1, backgroundColor: palette.card, minHeight: 97, padding: 10, borderRadius: 11, gap: 11, alignItems: 'center', justifyContent: 'center' },
+  number: { color: palette.text, fontSize: 31, lineHeight: 39, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  muted: { color: palette.muted, fontSize: 12 },
   note: { padding: 12, minHeight: 44 },
-  menu: { backgroundColor: '#fff', borderRadius: 13, paddingHorizontal: 14, marginTop: 15 },
+  menu: { backgroundColor: palette.card, borderRadius: 13, paddingHorizontal: 14, marginTop: 15 },
   menuRow: { flexDirection: 'row', alignItems: 'center', minHeight: 60, gap: 11 },
-  border: { borderTopColor: '#ebedf0', borderTopWidth: 1 },
+  border: { borderTopColor: palette.line, borderTopWidth: 1 },
   badge: { width: 29, height: 29, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  menuLabel: { flex: 1, fontSize: 15, color: '#050607', fontWeight: '500' },
+  menuLabel: { flex: 1, fontSize: 15, color: palette.text, fontWeight: '500' },
   chevron: { marginRight: -3 },
   pressed: { opacity: .55 },
-})
+}))

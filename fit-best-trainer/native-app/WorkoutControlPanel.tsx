@@ -118,8 +118,8 @@ export function ShortWorkoutDialog({ onClose, message }: { onClose: () => void; 
   </View>
 }
 
-export function EndWorkoutDialog({ onCancel, onEnd, disabled, canSave, power = false }: {
-  power?: boolean
+export function EndWorkoutDialog({ onCancel, onEnd, disabled, canSave, goalTitle }: {
+  goalTitle?: '训练时间到' | '目标达成'
   onCancel: () => void; onEnd: () => void; disabled: boolean; canSave: boolean
 }) {
   const { t } = useTranslation()
@@ -130,15 +130,15 @@ export function EndWorkoutDialog({ onCancel, onEnd, disabled, canSave, power = f
     <View style={[styles.dialog, { width: 269 * scale, borderRadius: 13 * scale, paddingHorizontal: 22 * scale,
       paddingTop: 18 * scale, paddingBottom: 19 * scale }]}>
       <Text accessibilityRole="header" style={[styles.title, { fontSize: 18 * scale, lineHeight: 24 * scale }]}>
-        {t(power ? '训练时间到' : '结束运动')}
+        {t(goalTitle ?? '结束运动')}
       </Text>
       <Text style={[styles.message, { fontSize: 15 * scale, lineHeight: 21 * scale, marginVertical: 18 * scale }]}>
-        {t(power ? '运动仍在继续，是否结束？' : '你确定要结束运动吗？')}
+        {t(goalTitle ? '运动仍在继续，是否结束？' : '你确定要结束运动吗？')}
       </Text>
       <View style={styles.choices}>
         <Pressable accessibilityRole="button" onPress={onCancel} hitSlop={4}
           style={({ pressed }) => [styles.choice, { height: 37 * scale }, pressed && styles.dim]}>
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.message, { fontSize: 15 * scale }]}>{t(power ? '继续' : '取消')}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.message, { fontSize: 15 * scale }]}>{t(goalTitle ? '继续' : '取消')}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" onPress={onEnd} disabled={disabled} hitSlop={4}
           accessibilityHint={t(canSave ? '结束并保存' : '结束且不保存')}

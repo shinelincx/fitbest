@@ -3,7 +3,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ProfileIdentity from '../native-app/ProfileIdentity'
 import { getSessionUser } from '../src/utils/auth'
-import { identityChange, profileToday } from '../native-app/profileFields'
+import { identityChange, profileToday, profileMetricValue } from '../native-app/profileFields'
+import { saveImperial } from '../native-app/workoutPreferences'
 
 type Button = { label: string; disabled?: boolean; onPress?: () => void; value?: string }
 const ui = vi.hoisted(() => ({
@@ -27,7 +28,7 @@ function Button(props: Button) {
 vi.mock('../src/i18n', () => ({ default: { t: (s: string) => s } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (s: string) => s }) }))
 vi.mock('../native-app/profileAvatar', () => ({ pickProfileAvatar: ui.pick, CameraPermissionError: class extends Error {} }))
-vi.mock('../native-app/DetailUI', () => ({ detailStyles: {} }))
+vi.mock('../native-app/DetailUI', () => ({ detailStyles: {}, detailStylesFor: () => ({}) }))
 vi.mock('../native-app/ServiceUI', () => ({ ServiceButton: Button }))
 vi.mock('../native-app/BottomSheet', () => ({
   BottomSheet: ({ children, onClose }: { children: (close: () => void) => ReactNode; onClose: () => void }) => children(onClose),
@@ -104,6 +105,25 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   vi.unstubAllGlobals()
+})
+
+it('英制展示用英尺和磅，未调整不回写，调整后使用公制保存单一字段', async () => {
+  expect(saveImperial(true)).toBe(true)
+  await open()
+  expect(ui.buttons.get('身高')?.value).toBe('5.6 英尺')
+  expect(ui.buttons.get('体重')?.value).toBe('132.3 lb')
+  await press('身高', '确定', '体重', '确定')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  await press('身高')
+  await act(async () => ui.adjust(profileMetricValue('heightCm', 6, true)))
+  fetcher.mockResolvedValueOnce(json({ ...account, heightCm: 182.9 }))
+  await press('确定')
+  expectPatch({ heightCm: 182.9 })
+  await press('体重')
+  await act(async () => ui.adjust(profileMetricValue('weightKg', 150, true)))
+  fetcher.mockResolvedValueOnce(json({ ...account, weightKg: 68 }))
+  await press('确定')
+  expectPatch({ weightKg: 68 })
 })
 
 it('相册裁切后自动保存头像，服务端返回后才刷新账号', async () => {

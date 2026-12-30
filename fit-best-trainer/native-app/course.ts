@@ -1,6 +1,7 @@
+import { courseUnit, courseValue } from './measurement'
 export type CourseKind = 'program' | 'interval'
 type Stage = { by: 'time' | 'distance'; target: number; phase: string; intensity?: { metric: string; min: number; max: number } }
-export type Course = { autoResistance?: boolean; kind: CourseKind; id: string; title: string; repeats: number; stages: Stage[] }
+export type Course = { kind: CourseKind; id: string; title: string; repeats: number; stages: Stage[] }
 export const phases: Record<string, string> = { warmup: '热身', work: '训练', recovery: '恢复', cooldown: '放松' }
 
 export function courseTotals(course: Course) {
@@ -38,11 +39,13 @@ export function parseCourse(item: { id?: string; title?: string; kind?: string; 
   return [{ id: item.id, title: item.title.trim(), kind, repeats, stages }]
 }
 
-export function stageLabel(stage: Stage, t: (s: string) => string, remaining = stage.target) {
+export function stageLabel(stage: Stage, t: (s: string) => string, remaining = stage.target, imperial = false) {
   const range = stage.intensity
   const hint = range && Object.hasOwn(units, range.metric) && Number.isFinite(range.min) && Number.isFinite(range.max)
-    ? ' · ' + range.min + '–' + range.max + ' ' + units[range.metric] : ''
-  return t(phases[stage.phase]) + ' · ' + Math.ceil(remaining) + (stage.by === 'time' ? ' s' : ' m') + hint
+    ? ' · ' + courseValue(range.metric, range.min, imperial) + '–' + courseValue(range.metric, range.max, imperial) + ' ' + courseUnit(range.metric, units[range.metric], imperial) : ''
+  const amount = stage.by === 'time' ? Math.ceil(remaining) + ' s'
+    : imperial ? Math.ceil(remaining / 0.3048) + ' ft' : Math.ceil(remaining) + ' m'
+  return t(phases[stage.phase]) + ' · ' + amount + hint
 }
 
 export const initialStage = { index: 0, seconds: 0, meters: 0 }

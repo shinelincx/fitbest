@@ -1,6 +1,7 @@
 import { act, useLayoutEffect, type ReactElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { scenicStage } from '../native-app/scenicPlan'
 import EquipmentControls from '../native-app/EquipmentControls'
 import { useEquipmentAdjustment } from '../native-app/useEquipmentAdjustment'
 import type { DeviceState } from '../src/context/DeviceContext'
@@ -171,4 +172,41 @@ it('单车快捷档仍通过阻力队列提交', async () => {
   await tap('阻力 9 级')
   await act(async () => { await vi.advanceTimersByTimeAsync(50) })
   expect(context.setResistanceTarget).toHaveBeenCalledExactlyOnceWith('spin', 9, expect.any(Function))
+})
+
+it.each(['private', 'ftms'] as const)('scenic %s adjusts only the moving belt, preserving incline', async protocol => {
+  const segments = [5, 7, 20, 0].map(speedKph => ({ title: 'run', seconds: 10, speedKph, inclinePercent: 9 }))
+  const metrics = { speed: 0, incline: 2, privateTreadmillActive: true }
+  context.devices.treadmill = { connected: true, running: true, deviceId: 'belt', metrics,
+    treadmillProtocol: protocol, treadmillLimits: { speed: { min: 1, max: 16, step: .1 } } }
+  function Run({ time, paused }: { time: number; paused: boolean }) {
+    useEquipmentAdjustment('treadmill', paused, false, scenicStage('treadmill', segments, time))
+    return null
+  }
+  const renderAt = (time: number, paused = false) => act(async () => root.render(<Run time={time} paused={paused}/>))
+  const write = protocol === 'private' ? context.setTreadmillTargets : context.setFtmsTreadmillTarget
+  await renderAt(0)
+  expect(write).not.toHaveBeenCalled()
+  metrics.speed = 3
+  await renderAt(1)
+  expect(write).toHaveBeenCalledExactlyOnceWith(...(protocol === 'private' ? [5, 2] : ['speed', 5]), expect.any(Function))
+  const allowed = write.mock.calls[0][2]
+  await renderAt(9)
+  await renderAt(10, true)
+  expect(allowed()).toBe(false)
+  expect(write).toHaveBeenCalledTimes(1)
+  await renderAt(10)
+  expect(write).toHaveBeenLastCalledWith(...(protocol === 'private' ? [7, 2] : ['speed', 7]), expect.any(Function))
+  await renderAt(20)
+  await renderAt(30)
+  expect(write).toHaveBeenCalledTimes(2)
+})
+
+it('scenic cycling uses resistance only, never cadence, video time or speed', () => {
+  const segments = [{ title: 'warmup', seconds: 10, speedKph: 8, targets: { cadenceRpm: 70 } },
+    { title: 'work', seconds: 20, targets: { resistanceLevel: 6 } }]
+  expect(scenicStage('spin', segments, 9)?.stage.intensity).toBeUndefined()
+  expect(scenicStage('spin', segments, 10)).toMatchObject({ remaining: 20, stage: { intensity: { metric: 'level', min: 6, max: 6 } } })
+  expect(scenicStage('bike', segments, 30)).toBeUndefined()
+  expect(scenicStage('bike', undefined, 0)).toBeUndefined()
 })

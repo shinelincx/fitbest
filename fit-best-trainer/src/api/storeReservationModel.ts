@@ -40,9 +40,9 @@ export function canCancel(booking: Booking, now: number) {
     && !booking.entered_at && now < Date.parse(booking.starts_at)
 }
 
-export function time(value: string, timezone: string) {
+export function time(value: string, timezone: string, hourCycle?: 'h12' | 'h23') {
   return new Intl.DateTimeFormat(undefined, {
-    timeZone: timezone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    timeZone: timezone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle,
   }).format(new Date(value))
 }
 

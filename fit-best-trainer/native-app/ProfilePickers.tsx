@@ -1,3 +1,7 @@
+import { bodyNumbers } from '../src/utils/profileNumbers'
+import { readImperial } from './workoutPreferences'
+import { profileMetricValue, profileUnitValue } from './profileFields'
+import { themedStyles, usePalette } from './appTheme'
 import { useRef, useState, type ComponentRef } from 'react'
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +14,8 @@ const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(mi
 const red = '#fb2637'
 
 export function AgeWheel({ value, onChange }: PickerProps) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const [height, setHeight] = useState(0)
   const [first] = useState(() => Math.min(8, value))
@@ -22,6 +28,8 @@ export function AgeWheel({ value, onChange }: PickerProps) {
 }
 
 function AgeList({ first, last, value, onChange, step }: PickerProps & { first: number; last: number; step: number }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const list = useRef<ComponentRef<typeof ScrollView>>(null)
   const [initial] = useState(() => ({ x: 0, y: (value - first) * step }))
   const [offset] = useState(() => new Animated.Value(initial.y))
@@ -55,7 +63,9 @@ function AgeList({ first, last, value, onChange, step }: PickerProps & { first: 
 }
 
 // One native scroll surface for the entire range. Draw only the ticks in the visible window.
-function Ruler({ horizontal, value, min, max, onChange }: PickerProps & { horizontal: boolean; min: number; max: number }) {
+function Ruler({ horizontal, value, min, max, scale, onChange }: PickerProps & { horizontal: boolean; scale: number; min: number; max: number }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const list = useRef<ComponentRef<typeof ScrollView>>(null)
   const [size, setSize] = useState(0)
@@ -87,7 +97,7 @@ function Ruler({ horizontal, value, min, max, onChange }: PickerProps & { horizo
   }
   return <View style={styles.ruler} onLayout={e => setSize(horizontal ? e.nativeEvent.layout.width : e.nativeEvent.layout.height)}
     accessible accessibilityRole="adjustable" accessibilityLabel={t(horizontal ? '体重' : '身高')}
-    accessibilityValue={{ min: horizontal ? first / 10 : first, max: horizontal ? last / 10 : last, now: horizontal ? value / 10 : value }}
+    accessibilityValue={{ min: first / scale, max: last / scale, now: value / scale }}
     accessibilityActions={[{ name: 'increment', label: t('增加') }, { name: 'decrement', label: t('减少') }]}
     onAccessibilityAction={({ nativeEvent }) => {
       const next = clamp(value + (nativeEvent.actionName === 'increment' ? 1 : -1), first, last)
@@ -104,7 +114,7 @@ function Ruler({ horizontal, value, min, max, onChange }: PickerProps & { horizo
       <View pointerEvents="none" style={horizontal ? styles.horizontal : styles.vertical}>
         <Svg width={horizontal ? size : 43} height={horizontal ? 43 : size}>
           <Path d={minor} stroke="#99a8b5" strokeWidth={1}/>
-          <Path d={major} stroke="#17191c" strokeWidth={2}/>
+          <Path d={major} stroke={palette.text} strokeWidth={2}/>
         </Svg>
       </View>
     </>}
@@ -112,18 +122,29 @@ function Ruler({ horizontal, value, min, max, onChange }: PickerProps & { horizo
 }
 
 export function BodyRuler({ field, value, onChange }: PickerProps & { field: 'heightCm' | 'weightKg' }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
-  const [feet, setFeet] = useState(false)
+  const [imperial, setImperial] = useState(readImperial)
   const weight = field === 'weightKg'
-  const tick = weight ? Math.round(value * 10) : feet ? Math.round(value / 3.048) : Math.round(value)
-  const display = feet ? (value / 30.48).toFixed(1) : String(value)
+  const scale = weight || imperial ? 10 : 1
+  const limits = bodyNumbers.find(item => item.id === field)!
+  const ticks = (metric: number) => Math.round(Number(profileUnitValue(field, metric, imperial)) * scale)
+  // Two adjacent pound ticks can round to the same tenth of a kilogram.
+  // Retain the selected tick while editing and submit only metric values.
+  const [selected, setSelected] = useState<number>()
+  const tick = selected ?? ticks(value)
+  const display = selected === undefined ? profileUnitValue(field, value, imperial) : (tick / scale).toFixed(scale === 1 ? 0 : 1)
   return <View style={[styles.track, weight && styles.weightTrack]}>
-    <Ruler key={feet ? 'ft' : field} horizontal={weight} min={weight ? 300 : feet ? 33 : 100}
-      max={weight ? 2000 : feet ? 82 : 250} value={tick}
-      onChange={n => onChange(weight ? n / 10 : feet ? Math.min(250, Math.round(n * 30.48) / 10) : n)}/>
+    <Ruler key={imperial ? 'imperial' : field} horizontal={weight} scale={scale}
+      min={ticks(limits.min)} max={ticks(limits.max)} value={tick}
+      onChange={n => {
+        setSelected(n)
+        onChange(profileMetricValue(field, n / scale, imperial))
+      }}/>
     {weight ? <View pointerEvents="none" style={styles.weight}>
       <WorkoutNumber adjustsFontSizeToFit numberOfLines={1} allowFontScaling={false} style={styles.digit}>{display}</WorkoutNumber>
-      <Text style={styles.kg}>{t('千克')}</Text>
+      <Text style={styles.kg}>{imperial ? 'lb' : t('千克')}</Text>
     </View> : <>
       <View pointerEvents="none" style={styles.line}/>
       <View pointerEvents="none" style={styles.heightValue}>
@@ -131,33 +152,33 @@ export function BodyRuler({ field, value, onChange }: PickerProps & { field: 'he
       </View>
       <View style={styles.units}>
         {(['厘米', '英尺'] as const).map((unit, i) => <Pressable key={unit} accessibilityRole="radio"
-          accessibilityState={{ checked: feet === !!i }} onPress={() => setFeet(!!i)}
+          accessibilityState={{ checked: imperial === !!i }} onPress={() => { setSelected(undefined); setImperial(!!i) }}
           hitSlop={{ top: 6, bottom: 6 }} style={[styles.unit, i === 1 && styles.rightUnit]}>
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.unitText, feet !== !!i && styles.inactive]}>{t(unit)}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.unitText, imperial !== !!i && styles.inactive]}>{t(unit)}</Text>
         </Pressable>)}
       </View>
     </>}
   </View>
 }
 
-const styles = StyleSheet.create({
+const stylesFor = themedStyles(palette => StyleSheet.create({
   wheel: { flex: 1, marginTop: 22, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
-  ageUnit: { position: 'absolute', left: '70%', width: '28%', color: '#999', fontSize: 14 },
+  ageUnit: { position: 'absolute', left: '70%', width: '28%', color: palette.muted, fontSize: 14 },
   ruler: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   horizontal: { position: 'absolute', left: 0, top: '50%', marginTop: 27 },
   vertical: { position: 'absolute', left: 0, top: 0 },
   track: { height: '90%', maxHeight: 330, marginTop: 30, overflow: 'hidden' },
   weightTrack: { marginTop: 0, marginBottom: 36 },
-  digit: { fontSize: 54, fontWeight: '900', color: '#191b1d', includeFontPadding: false },
+  digit: { fontSize: 54, fontWeight: '900', color: palette.text, includeFontPadding: false },
   weight: { position: 'absolute', top: '50%', marginTop: -70, left: '50%', right: 0, height: 140,
     paddingLeft: 19, borderLeftWidth: 2, borderLeftColor: red },
-  kg: { fontSize: 14, marginLeft: 4, marginTop: 7, color: '#191b1d' },
+  kg: { fontSize: 14, marginLeft: 4, marginTop: 7, color: palette.text },
   line: { position: 'absolute', left: 0, width: '74%', top: '50%', height: 2, backgroundColor: red },
   heightValue: { position: 'absolute', bottom: '50%', left: '54%', right: 0, marginBottom: -6 },
   units: { position: 'absolute', left: '36%', top: '50%', marginTop: 18, flexDirection: 'row', width: '40%',
-    borderWidth: 1, borderColor: '#ddd', borderRadius: 19, height: 35 },
+    borderWidth: 1, borderColor: palette.line, borderRadius: 19, height: 35 },
   unit: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
-  rightUnit: { borderLeftWidth: 1, borderLeftColor: '#ddd' },
-  unitText: { fontSize: 16, fontWeight: '500', color: '#181a1c' },
-  inactive: { color: '#bbb' },
-})
+  rightUnit: { borderLeftWidth: 1, borderLeftColor: palette.line },
+  unitText: { fontSize: 16, fontWeight: '500', color: palette.text },
+  inactive: { color: palette.muted },
+}))

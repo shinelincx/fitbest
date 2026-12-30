@@ -1,3 +1,4 @@
+import { localDateTime } from './localDateTime'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, AppState, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -152,7 +153,7 @@ export default function PendingReports({ owner, draftId, onSelect, onLogin, onCl
           <View style={styles.icon}><ClipboardList size={20} color="#fff" /></View>
           <View style={styles.grow}>
             <Text style={ui.section}>{t(report.resultType === 'composition' ? '身体成分' : '仅称重')}</Text>
-            <Text style={ui.muted}>{new Date(report.measuredAt).toLocaleString()}</Text>
+            <Text style={ui.muted}>{localDateTime(new Date(report.measuredAt))}</Text>
           </View>
           <Text style={ui.section}>{report.weightKg} kg</Text><ChevronRight size={18} color="#aaa" />
         </Pressable>
@@ -162,7 +163,7 @@ export default function PendingReports({ owner, draftId, onSelect, onLogin, onCl
       {!!draftId && draft && preview && choices && <>
         <View style={ui.card}>
           <Text style={ui.section}>{t('报告预览')} · {t(preview.resultType === 'composition' ? '身体成分' : '仅称重')}</Text>
-          <Text style={ui.muted}>{new Date(preview.measuredAt).toLocaleString()}</Text>
+          <Text style={ui.muted}>{localDateTime(new Date(preview.measuredAt))}</Text>
           <View style={styles.grid}>
             {metrics.map(item => item.value !== undefined && <View key={item.label} style={styles.measurement}>
               <Text style={ui.muted}>{t(item.label)}</Text>

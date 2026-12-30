@@ -1,3 +1,5 @@
+import { readImperial } from './workoutPreferences'
+import { themedStyles, usePalette } from './appTheme'
 import { useRef, useState, type ComponentRef } from 'react'
 import { Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -8,17 +10,19 @@ import type { MachineType } from '../src/types'
 import { getSessionUser } from '../src/utils/auth'
 import { loadJSON } from '../src/utils/storage'
 import { BottomSheet } from './BottomSheet'
-import { detailStyles as ui } from './DetailUI'
+import { detailStylesFor } from './DetailUI'
 import { selectedSport } from './showMachines'
 import { useSportMachines } from './useSportMachines'
 
 export function MachineHeader({ title, onBack, onTitle }: {
   title: string; onBack: () => void; onTitle?: () => void
 }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   return <View style={styles.header}>
     <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} onPress={onBack} style={styles.back}>
-      <ArrowLeft size={26} color="#141719" strokeWidth={2.4}/>
+      <ArrowLeft size={26} color={palette.text} strokeWidth={2.4}/>
     </Pressable>
     <Pressable accessibilityRole={onTitle ? 'button' : 'header'} disabled={!onTitle} onPress={onTitle} style={styles.title}>
       <Text numberOfLines={1} adjustsFontSizeToFit style={styles.heading}>{title}</Text>
@@ -30,6 +34,9 @@ export function MachineHeader({ title, onBack, onTitle }: {
 export function MachinePicker<K extends string>({ catalog, value, onSelect, onClose }: {
   catalog: readonly { type: K; name: string }[]; value: K; onSelect: (type: K) => void; onClose: () => void
 }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   const { height } = useWindowDimensions()
   const { bottom } = useSafeAreaInsets()
@@ -39,7 +46,7 @@ export function MachinePicker<K extends string>({ catalog, value, onSelect, onCl
   const padding = area < step * 5 + 10 ? step : 2 * step
   const [initial] = useState(() => ({ x: 0, y: Math.max(0, catalog.findIndex(item => item.type === value)) * step }))
   const [draft, setDraft] = useState(value)
-  return <BottomSheet onClose={onClose}>
+  return <BottomSheet onClose={onClose} style={{ backgroundColor: palette.card }}>
     {close => <>
       <View style={[styles.wheel, { height: area }]}>
         <View style={{ height: padding * 2 + step }}>
@@ -79,6 +86,8 @@ const positions = [
 ]
 
 export function Avatar({ size, background, color, uri }: { size: number; background: string; color: string; uri?: string }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const shape = { width: size, height: size, borderRadius: size / 2 }
   return uri ? <Image source={{ uri }} style={shape}/> :
     <View style={[styles.avatar, shape, { backgroundColor: background }]}>
@@ -90,12 +99,17 @@ export function Avatar({ size, background, color, uri }: { size: number; backgro
 }
 
 function Distance() {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   return <View style={styles.distance}>
-    <Text style={styles.value}>—</Text><Text style={styles.unit}>km</Text>
+    <Text style={styles.value}>—</Text><Text style={styles.unit}>{readImperial() ? 'mi' : 'km'}</Text>
   </View>
 }
 
 export default function ProfileRanking({ onClose }: { onClose: () => void }) {
+  const palette = usePalette()
+  const ui = detailStylesFor(palette)
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const { bottom } = useSafeAreaInsets()
   const user = getSessionUser()
@@ -147,37 +161,37 @@ export default function ProfileRanking({ onClose }: { onClose: () => void }) {
   </View>
 }
 
-const styles = StyleSheet.create({
+const stylesFor = themedStyles(palette => StyleSheet.create({
   header: { height: 56, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 55 },
   back: { position: 'absolute', left: 5, width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   title: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  heading: { color: '#141719', fontSize: 18, fontWeight: '500', flexShrink: 1, includeFontPadding: false },
-  triangle: { borderLeftWidth: 3.5, borderRightWidth: 3.5, borderTopWidth: 4.5, borderColor: 'transparent', borderTopColor: '#000' },
+  heading: { color: palette.text, fontSize: 18, fontWeight: '500', flexShrink: 1, includeFontPadding: false },
+  triangle: { borderLeftWidth: 3.5, borderRightWidth: 3.5, borderTopWidth: 4.5, borderColor: 'transparent', borderTopColor: palette.text },
   content: { paddingTop: 25, paddingBottom: 20 },
-  tabs: { marginHorizontal: 25, flexDirection: 'row', backgroundColor: '#ebebeb', borderRadius: 11,
+  tabs: { marginHorizontal: 25, flexDirection: 'row', backgroundColor: palette.subtle, borderRadius: 11,
     paddingHorizontal: 5, paddingVertical: 3 },
   tab: { flex: 1, minHeight: 30, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
-  selected: { backgroundColor: 'white' },
-  tabLabel: { fontSize: 15, color: '#999' },
-  ink: { color: '#141719' },
+  selected: { backgroundColor: palette.card },
+  tabLabel: { fontSize: 15, color: palette.muted },
+  ink: { color: palette.text },
   podium: { marginHorizontal: '5%', marginTop: 58, flexDirection: 'row', alignItems: 'flex-end' },
   place: { flex: 1, alignItems: 'center' },
   avatar: { alignItems: 'center', justifyContent: 'center' },
   medal: { position: 'absolute', right: 1, bottom: 3, width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
   medalText: { fontSize: 11, color: '#fff', fontWeight: '700', includeFontPadding: false },
-  placeholder: { color: '#999', fontSize: 15, lineHeight: 20, marginVertical: 6 },
+  placeholder: { color: palette.muted, fontSize: 15, lineHeight: 20, marginVertical: 6 },
   distance: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  value: { color: 'black', fontSize: 18, fontWeight: '700', lineHeight: 24 },
-  unit: { color: '#999', fontSize: 13 },
-  empty: { marginTop: 50, marginHorizontal: 15, backgroundColor: 'white', borderRadius: 11, minHeight: 78,
+  value: { color: palette.text, fontSize: 18, fontWeight: '700', lineHeight: 24 },
+  unit: { color: palette.muted, fontSize: 13 },
+  empty: { marginTop: 50, marginHorizontal: 15, backgroundColor: palette.card, borderRadius: 11, minHeight: 78,
     justifyContent: 'center', alignItems: 'center' },
-  footer: { minHeight: 90, paddingHorizontal: 15, backgroundColor: 'white', flexDirection: 'row', alignItems: 'center' },
-  rank: { width: 52, fontSize: 16, color: '#999' },
-  name: { flex: 1, marginHorizontal: 15, color: 'black', fontSize: 15 },
+  footer: { minHeight: 90, paddingHorizontal: 15, backgroundColor: palette.card, flexDirection: 'row', alignItems: 'center' },
+  rank: { width: 52, fontSize: 16, color: palette.muted },
+  name: { flex: 1, marginHorizontal: 15, color: palette.text, fontSize: 15 },
   wheel: { paddingBottom: 10, justifyContent: 'center' },
-  highlight: { position: 'absolute', left: 33, right: 33, backgroundColor: '#f4f4f4', borderRadius: 10, height: 36 },
+  highlight: { position: 'absolute', left: 33, right: 33, backgroundColor: palette.subtle, borderRadius: 10, height: 36 },
   option: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 38 },
-  optionText: { color: '#999', fontSize: 18 },
-  current: { color: '#141719', fontSize: 20, fontWeight: '500' },
+  optionText: { color: palette.muted, fontSize: 18 },
+  current: { color: palette.text, fontSize: 20, fontWeight: '500' },
   confirm: { minHeight: 60, marginHorizontal: 15, backgroundColor: '#f62839' },
-})
+}))

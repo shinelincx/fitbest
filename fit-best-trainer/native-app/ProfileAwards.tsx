@@ -1,3 +1,5 @@
+import { readImperial } from './workoutPreferences'
+import { themedStyles, usePalette } from './appTheme'
 import { useState } from 'react'
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import Svg, { Circle, Defs, LinearGradient, Path, Stop, Text as SvgText } from 'react-native-svg'
@@ -8,11 +10,15 @@ import { MACHINE_MAP } from '../src/mock/data'
 import type { MachineSession } from '../src/types'
 import { getSessionUser } from '../src/utils/auth'
 import { ServiceSheet } from './ServiceUI'
-import { detailStyles as d } from './DetailUI'
+import { detailStylesFor } from './DetailUI'
 import { distanceGoals } from './reportMilestones'
 
 type Kind = 'days' | 'workouts' | 'distance'
 type Collection = { title: string; kind: Kind; value: number; goals: readonly number[] }
+function miles(km: number) {
+  return (km / 1.609344).toFixed(2)
+}
+
 type Award = { kind: Kind; goal: number; achieved: boolean }
 
 // Thresholds are local display milestones, not event registrations or server rewards.
@@ -20,13 +26,15 @@ const dayGoals = [1, 7, 30, 60, 100, 180, 365, 730]
 const workoutGoals = [1, 10, 30, 50, 100, 200, 500, 1000]
 
 export function Medal({ kind, goal, achieved }: Award) {
+  const imperial = kind === 'distance' && readImperial()
+  const amount = imperial ? miles(goal) : String(goal)
   const days = kind === 'days'
   const distance = kind === 'distance'
   const paint = !achieved ? ['#c5c5c5', '#9c9c9c'] : days ? ['#4486d3', '#24467b']
     : distance ? ['#ffad5b', '#e86a29'] : ['#17967e', '#008ca7']
   const trim = achieved ? '#ffd696' : '#e9e9e9'
   const ink = achieved ? '#ffe9c7' : '#efefef'
-  const size = goal > 999 ? 23 : goal > 99 ? 30 : goal > 9 ? 43 : 49
+  const size = imperial ? Math.min(32, 95 / amount.length) : goal > 999 ? 23 : goal > 99 ? 30 : goal > 9 ? 43 : 49
   return <Svg width="100%" height="100%" viewBox="0 0 84 84">
     <Defs>
       <LinearGradient id="face" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -49,20 +57,24 @@ export function Medal({ kind, goal, achieved }: Award) {
       <Path d="M13 54Q57 62 76 34" stroke={ink} strokeWidth={1.4} fill="none" />
     </>}
     <SvgText x={42} y={distance ? 52 : days ? 56 : 47} fontSize={distance ? Math.min(size, 36) : size}
-      fontWeight="bold" textAnchor="middle" fill={ink}>{String(goal)}</SvgText>
+      fontWeight="bold" textAnchor="middle" fill={ink}>{amount}</SvgText>
     <SvgText x={42} y={distance ? 69 : 67} fontSize={7.5} fill={ink} fontWeight="bold" textAnchor="middle">
-      {days ? 'DAYS' : distance ? 'KM' : 'DONE'}
+      {days ? 'DAYS' : distance ? (imperial ? 'MI' : 'KM') : 'DONE'}
     </SvgText>
   </Svg>
 }
 
 function Group({ group }: { group: Collection }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [selected, setSelected] = useState<number>()
   const { title, kind, value, goals } = group
+  const d = detailStylesFor(palette)
+  const imperial = kind === 'distance' && readImperial()
   function label(goal: number) {
-    if (kind === 'distance') return goal + ' km'
+    if (kind === 'distance') return imperial ? miles(goal) + ' mi' : goal + ' km'
     if (kind === 'days') return t('{{count}}天', { count: goal })
     return goal === 1 ? t('首次运动') : t('{{count}}次运动', { count: goal })
   }
@@ -71,7 +83,7 @@ function Group({ group }: { group: Collection }) {
     <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.groupTitle} onPress={() => setExpanded(!expanded)}>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.count}>{completed} / {goals.length}</Text>
-      <ChevronDown size={16} color="#16181c" strokeWidth={2.5} style={expanded ? styles.up : undefined} />
+      <ChevronDown size={16} color={palette.text} strokeWidth={2.5} style={expanded ? styles.up : undefined} />
     </Pressable>
     <View style={styles.grid}>
       {(expanded ? goals : goals.slice(0, 3)).map(goal => <Pressable key={goal} accessibilityRole="button"
@@ -83,11 +95,11 @@ function Group({ group }: { group: Collection }) {
         </View>}</View>
       </Pressable>)}
     </View>
-    {selected !== undefined && <ServiceSheet title={title} onClose={() => setSelected(undefined)}>
+    {selected !== undefined && <ServiceSheet dark={palette.dark} title={title} onClose={() => setSelected(undefined)}>
       <View style={[d.card, styles.detail]}>
         <View style={styles.large}><Medal kind={kind} goal={selected} achieved={value >= selected} /></View>
         <Text style={d.section}>{label(selected)} · {t(value >= selected ? '已获得' : '未获得')}</Text>
-        <Text style={d.muted}>{t('累计')} {kind === 'distance' ? Math.floor(value * 100) / 100 : value} / {selected} {kind === 'distance' ? 'km' : t(kind === 'days' ? '天' : '次')}</Text>
+        <Text style={d.muted}>{t('累计')} {imperial ? miles(value) : kind === 'distance' ? Math.floor(value * 100) / 100 : value} / {imperial ? miles(selected) : selected} {imperial ? 'mi' : kind === 'distance' ? 'km' : t(kind === 'days' ? '天' : '次')}</Text>
       </View>
     </ServiceSheet>}
   </View>
@@ -96,6 +108,8 @@ function Group({ group }: { group: Collection }) {
 export default function ProfileAwards({ days, count, sessions }: {
   days: number; count: number; sessions: readonly MachineSession[]
 }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const user = getSessionUser()
   const distances = new Map<MachineSession['machine'], number>([['treadmill', 0]])
@@ -118,22 +132,22 @@ export default function ProfileAwards({ days, count, sessions }: {
   </>
 }
 
-const styles = StyleSheet.create({
+const stylesFor = themedStyles(palette => StyleSheet.create({
   identity: { alignItems: 'center', paddingTop: 30, paddingBottom: 20, gap: 19 },
   avatar: { width: 98, height: 98, borderRadius: 49, alignItems: 'center', justifyContent: 'center', backgroundColor: '#cef6f7' },
-  nickname: { fontSize: 16, color: '#121419', lineHeight: 21 },
-  group: { backgroundColor: '#fff', borderRadius: 11, overflow: 'hidden' },
-  groupTitle: { flexDirection: 'row', paddingHorizontal: 11, alignItems: 'center', minHeight: 48, gap: 12, borderBottomColor: '#efeff1', borderBottomWidth: 1 },
-  title: { fontSize: 14, color: '#141719', flexShrink: 1, fontWeight: '500' },
-  count: { fontSize: 14, color: '#141719', flex: 1, fontWeight: '500' },
+  nickname: { fontSize: 16, color: palette.text, lineHeight: 21 },
+  group: { backgroundColor: palette.card, borderRadius: 11, overflow: 'hidden' },
+  groupTitle: { flexDirection: 'row', paddingHorizontal: 11, alignItems: 'center', minHeight: 48, gap: 12, borderBottomColor: palette.line, borderBottomWidth: 1 },
+  title: { fontSize: 14, color: palette.text, flexShrink: 1, fontWeight: '500' },
+  count: { fontSize: 14, color: palette.text, flex: 1, fontWeight: '500' },
   up: { transform: [{ rotate: '180deg' }] },
   grid: { flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 19, rowGap: 21 },
   tile: { width: '33.333%', alignItems: 'center', paddingHorizontal: 4, gap: 9 },
   medal: { width: '79%', maxWidth: 82, aspectRatio: 1 },
-  caption: { fontSize: 14, fontWeight: '500', color: '#08090c', lineHeight: 20 },
+  caption: { fontSize: 14, fontWeight: '500', color: palette.text, lineHeight: 20 },
   progress: { height: 4, width: '60%' },
-  track: { flex: 1, backgroundColor: '#f3f3f3', borderRadius: 2, overflow: 'hidden' },
+  track: { flex: 1, backgroundColor: palette.subtle, borderRadius: 2, overflow: 'hidden' },
   bar: { height: 4, borderRadius: 2, backgroundColor: '#fb2637' },
   detail: { alignItems: 'center', paddingVertical: 26 },
   large: { width: 130, height: 130 },
-})
+}))

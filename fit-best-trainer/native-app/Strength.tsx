@@ -1,3 +1,4 @@
+import { localDateTime } from './localDateTime'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -111,7 +112,7 @@ export default function Strength({ onClose, onRecords }: Props) {
               </View>
               <ChevronRight size={18} color="#999" />
             </Pressable> : <Text style={ui.muted}>{t('器械已下架')}</Text>}
-            <Text style={ui.muted}>{t('绑定时间')} · {new Date(binding.boundAt).toLocaleString()}</Text>
+            <Text style={ui.muted}>{t('绑定时间')} · {localDateTime(new Date(binding.boundAt))}</Text>
           </View>
         })}
         {!pending && !message && !bindings.length && <View style={styles.empty}>

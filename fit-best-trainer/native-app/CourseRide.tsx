@@ -1,3 +1,5 @@
+import { programTargetValues, type CustomProgram } from './customProgram'
+import { courseUnit, courseValue } from './measurement'
 import { useEffect, useState } from 'react'
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -12,15 +14,14 @@ const colors: Record<string, string> = { warmup: '#45c6ff', recovery: '#64aafa',
 
 function amount(stage: Stage, value: number, imperial: boolean) {
   if (stage.by === 'time') return formatTime(Math.ceil(value))
-  return imperial ? Math.ceil(value * 3.28084) + ' ft' : Math.ceil(value) + ' m'
+  return imperial ? Math.ceil(value / 0.3048) + ' ft' : Math.ceil(value) + ' m'
 }
 
 function range(stage: Stage, imperial: boolean) {
   const a = stage.intensity
   if (!a || !Object.hasOwn(units, a.metric) || !Number.isFinite(a.min) || !Number.isFinite(a.max)) return ''
-  const miles = imperial && a.metric === 'speed_kmh'
-  const show = (v: number) => miles ? Number((v / 1.609344).toFixed(1)) : v
-  return show(a.min) + (a.min === a.max ? '' : '–' + show(a.max)) + ' ' + (miles ? 'mph' : units[a.metric])
+  const show = (v: number) => courseValue(a.metric, v, imperial)
+  return show(a.min) + (a.min === a.max ? '' : '–' + show(a.max)) + ' ' + courseUnit(a.metric, units[a.metric], imperial)
 }
 
 function gauge(machine: MachineType, stage: Stage, m: DeviceMetrics) {
@@ -37,7 +38,8 @@ function gauge(machine: MachineType, stage: Stage, m: DeviceMetrics) {
   }
 }
 
-export default function CourseRide({ course, progress, metrics, imperial, machine }: {
+export default function CourseRide({ course, progress, metrics, imperial, machine, program, localInterval }: {
+  program?: CustomProgram; localInterval?: boolean
   course: Course; progress: ReturnType<typeof courseProgress>; metrics: DeviceMetrics; imperial: boolean; machine: MachineType
 }) {
   const { t } = useTranslation()
@@ -52,11 +54,26 @@ export default function CourseRide({ course, progress, metrics, imperial, machin
   const { next, bars, start, total, fraction } = courseWindow(course, index, remaining)
   const [metric, value] = gauge(machine, stage, metrics)
   const target = stage.intensity
-  const miles = imperial && metric === 'speed_kmh'
   const live = value == null || !Number.isFinite(value) ? undefined : value
   const high = target && Number.isFinite(target.max) && target.max > 0 ? target.max : undefined
   const scale = high ? high * 1.3 : undefined
-  const targetText = range(stage, imperial)
+  function phaseLabel(item: Stage, position: number) {
+    const segment = program?.segments[position]
+    if (segment) return t(segment.kind)
+    if (localInterval) return t(item.phase === 'work' ? '运动' : '休息')
+    return t(phases[item.phase])
+  }
+  function heading(item: Stage, position: number) {
+    const step = localInterval
+      ? (Math.floor(position / course.stages.length) + 1) + '/' + course.repeats
+      : (position + 1) + '/' + total
+    return step + '　' + phaseLabel(item, position)
+  }
+  function targets(item: Stage, position: number) {
+    const segment = program?.segments[position]
+    return segment ? programTargetValues(machine, segment, imperial, t) : range(item, imperial)
+  }
+  const targetText = targets(stage, index)
   const color = colors[stage.phase]
   const size = Math.max(24, Math.min(42, height * .098))
   const max = Math.max(1, ...bars.map(b => b.intensity?.metric === metric ? b.intensity.max || 0 : 0))
@@ -64,20 +81,20 @@ export default function CourseRide({ course, progress, metrics, imperial, machin
     <View style={s.row}>
       <View style={s.stack}>
         <View style={s.card}>
-          <Text style={[s.label, { color }]} numberOfLines={1} adjustsFontSizeToFit>{index + 1}/{total}　{t(phases[stage.phase])}</Text>
+          <Text style={[s.label, { color }]} numberOfLines={1} adjustsFontSizeToFit>{heading(stage, index)}</Text>
           <WorkoutNumber numberOfLines={1} adjustsFontSizeToFit style={[s.value, { fontSize: size }]}>{amount(stage, remaining, imperial)}</WorkoutNumber>
           {!!targetText && <Text style={s.label} numberOfLines={1} adjustsFontSizeToFit>{t('目标')}  {targetText}</Text>}
           <View style={s.line}><View style={{ backgroundColor: color, width: `${fraction * 100}%`, height: 4 }}/></View>
         </View>
         {next && <View style={s.card}>
-          <Text style={s.dim} numberOfLines={1} adjustsFontSizeToFit>↳ {index + 2}/{total}　{t(phases[next.phase])}</Text>
-          <Text style={s.label} numberOfLines={1} adjustsFontSizeToFit>{amount(next, next.target, imperial)}  {range(next, imperial)}</Text>
+          <Text style={s.dim} numberOfLines={1} adjustsFontSizeToFit>↳ {heading(next, index + 1)}</Text>
+          <Text style={s.label} numberOfLines={1} adjustsFontSizeToFit>{amount(next, next.target, imperial)}  {targets(next, index + 1)}</Text>
         </View>}
       </View>
-      {announced !== index && <Text style={s.phase} numberOfLines={1} adjustsFontSizeToFit>{t(phases[stage.phase])}</Text>}
+      {announced !== index && <Text style={s.phase} numberOfLines={1} adjustsFontSizeToFit>{phaseLabel(stage, index)}</Text>}
       <View style={[s.card, s.gauge]}>
-        <WorkoutNumber adjustsFontSizeToFit numberOfLines={1} style={[s.value, { fontSize: size * .8 }]}>{live === undefined ? '—' : Number((miles ? live / 1.609344 : live).toFixed(1))}</WorkoutNumber>
-        <Text style={s.dim}>{miles ? 'mph' : units[metric]}</Text>
+        <WorkoutNumber adjustsFontSizeToFit numberOfLines={1} style={[s.value, { fontSize: size * .8 }]}>{live === undefined ? '—' : Number(courseValue(metric, live, imperial).toFixed(1))}</WorkoutNumber>
+        <Text style={s.dim}>{courseUnit(metric, units[metric], imperial)}</Text>
         {!!scale && <View style={s.meter}>
           {live !== undefined && high !== undefined && <View style={{ height: `${Math.max(0, Math.min(100, live / scale * 100))}%`, backgroundColor: live > high ? '#ff9d48' : color }}/>}
           <View style={s.limit}/>

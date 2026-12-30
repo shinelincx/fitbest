@@ -1,3 +1,4 @@
+import { hourCycle } from './localDateTime'
 import CalendarDays from 'lucide-react-native/icons/calendar-days'
 import MapPin from 'lucide-react-native/icons/map-pin'
 import Check from 'lucide-react-native/icons/check'
@@ -8,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { getAccessUserId, request } from '../src/api/client'
 import { doorStatusLabels } from '../src/api/doorAccess'
-import { canCancel, cardRequirement, memberDisabledMessage, optionLabel, requirements, states, time,
+import { canCancel, cardRequirement, memberDisabledMessage, optionLabel, requirements, states, time as reservationTime,
   type AdmissionOption, type Availability, type Booking, type Gym, type Slot } from '../src/api/storeReservationModel'
 import { isCloudAuthed } from '../src/utils/auth'
 import { useCloudQuery } from './useCloudQuery'
@@ -18,7 +19,8 @@ const api = '/me/store-reservations'
 const colors = { available: '#ffeff1', restricted: '#fff5e1', booked: '#e0f9ef', active: '#e6f3ff', closed: '#f3f4f5', pending: '#e0f9ef' }
 const slotLabels = { available: '可预约', restricted: '条件未满足', booked: '已预约', active: '进行中', closed: '不可预约', pending: '取消待确认' }
 type Card = { slot: Slot; booking?: Booking }
-const clock = (value: string, timezone: string) => new Intl.DateTimeFormat(undefined, { timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value))
+const time = (value: string, timezone: string) => reservationTime(value, timezone, hourCycle())
+const clock = (value: string, timezone: string) => new Intl.DateTimeFormat(undefined, { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: hourCycle() }).format(new Date(value))
 const date = (value: string, timezone: string) => new Intl.DateTimeFormat(undefined, { timeZone: timezone, month: 'long', day: 'numeric', weekday: 'short' }).format(new Date(value))
 
 function bookingCard(booking: Booking): Card {

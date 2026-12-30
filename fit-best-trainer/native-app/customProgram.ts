@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import type { MachineType } from '../src/types'
 import { loadJSON, saveJSON } from '../src/utils/storage'
 import { goalOptions, goalSettings } from './goalTarget'
+import { kilometresPerMile } from './measurement'
 import type { TrainingSettings } from './useMachineWorkout'
 
 type Range = { min: number; max: number; step: number }
@@ -13,7 +14,7 @@ export type CustomProgram = { id: string; name: string; machine: MachineType; se
 // These are guidance targets, never device limits or automatic control commands.
 export const maxProgramSeconds = 86400
 const time = { min: 15, max: maxProgramSeconds, step: 5 }
-const resistance = { label: '阻力', unit: '级', min: 0, max: 100, step: 10 }
+const resistance = { label: '阻力', unit: '%', min: 0, max: 100, step: 10 }
 const incline = { label: '倾斜', unit: '级', min: 0, max: 20, step: 1 }
 const treadmill = ['热身', '训练', '恢复', '冷却']
 const cycling = {
@@ -93,17 +94,21 @@ export function programProgress({ segments }: CustomProgram, elapsed: number) {
   return { index, segment: segments[index], count: segments.length, remaining: Math.max(0, Math.ceil(end - elapsed)) }
 }
 
-export function targetValue(field: Field, value: number, imperial = false) {
-  if (field.unit === 'km/h') return imperial ? (value / 1.609344).toFixed(1) + ' mph' : value.toFixed(1) + ' km/h'
-  if (field.label === '阻力') return value + '%'
+export function targetValue(field: Field, value: number, imperial = false, mphDigits = 1) {
+  if (field.unit === 'km/h') return imperial ? (value / kilometresPerMile).toFixed(mphDigits) + ' mph' : value.toFixed(1) + ' km/h'
+  if (field.unit === '%') return value + '%'
   return field.unit === '级' ? String(value) : value + ' ' + field.unit
 }
 
 export function programTargetText(machine: MachineType, segment: ProgramSegment, imperial: boolean, t: TFunction) {
+  return t(segment.kind) + ' · ' + programTargetValues(machine, segment, imperial, t)
+}
+
+export function programTargetValues(machine: MachineType, segment: ProgramSegment, imperial: boolean, t: TFunction) {
   const { primary, secondary } = programProfiles[machine]
   const value = (field: Field, n: number) =>
-    (field.unit === '级' ? t(field.label) + ' ' : '') + targetValue(field, n, imperial)
-  return [t(segment.kind), value(primary, segment.primary), value(secondary, segment.secondary)].join(' · ')
+    (field.unit === '级' || field.unit === '%' ? t(field.label) + ' ' : '') + targetValue(field, n, imperial)
+  return [value(primary, segment.primary), value(secondary, segment.secondary)].join(' · ')
 }
 
 export function reorder<T>(items: T[], from: number, to: number): T[] {

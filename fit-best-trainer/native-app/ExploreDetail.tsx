@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useState } from 'react'
 import { Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -16,10 +17,12 @@ import { catalogDuration, levels, targetMetrics, type ExploreVideo } from './exp
 import { detailStyles as ui } from './DetailUI'
 
 import { courseArt } from './courseArt'
+import { readImperial } from './workoutPreferences'
 
 const covers = { VOD: courseArt.program, SCENIC: courseArt.scenic }
 
 function BannerCrop({ source, ratio, focus }: { source: number; ratio: number; focus: number }) {
+  const styles = stylesFor(usePalette())
   const [frame, setFrame] = useState({ width: 0, height: 0 })
   const width = Math.max(frame.width, frame.height * ratio)
   const left = Math.max(frame.width - width, Math.min(0, frame.width / 2 - focus * width))
@@ -31,6 +34,7 @@ function BannerCrop({ source, ratio, focus }: { source: number; ratio: number; f
 }
 
 export function ExploreCover({ entry, expanded, art }: { entry: Pick<ExploreVideo, 'kind' | 'imageUrl'>; expanded?: boolean; art?: number }) {
+  const styles = stylesFor(usePalette())
   const [failed, setFailed] = useState(false)
   const url = !failed && entry.imageUrl
   const fallback = art ?? covers[entry.kind]
@@ -55,9 +59,11 @@ type Props = {
 }
 
 function Graphic({ entry, machine }: Pick<Props, 'entry' | 'machine'>) {
+  const styles = stylesFor(usePalette())
   const { t } = useTranslation()
   const segments = entry.segments
-  const metrics = segments.map(part => targetMetrics(machine, part))
+  const imperial = readImperial()
+  const metrics = segments.map(part => targetMetrics(machine, part, imperial))
   // Prefer one common measurement across every segment. Durations are the fallback.
   const common = metrics[0]?.find(field => metrics.every(row => row.some(item => item.label === field.label)))
   const values = segments.map((part, index) => common
@@ -82,11 +88,13 @@ function Graphic({ entry, machine }: Pick<Props, 'entry' | 'machine'>) {
     </View>
     <View style={styles.legend}>{bars.slice(0, 3).map(({ label, color }, i) =>
       <View key={i} style={styles.legendItem}><View style={[styles.dot, { backgroundColor: color }]}/>
-        <Text numberOfLines={1} style={styles.legendText}>{label}</Text></View>)}</View>
+        <Text numberOfLines={1} style={styles.legendText}>{t(label)}</Text></View>)}</View>
   </View>
 }
 
 export default function ExploreDetail({ entry, machine, onBack, onWatch, onPreview, marked, onMark, course }: Props) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const { width, height } = useWindowDimensions()
   const { top, bottom } = useSafeAreaInsets()
@@ -126,7 +134,7 @@ export default function ExploreDetail({ entry, machine, onBack, onWatch, onPrevi
           <View style={styles.sceneInfo}>
             {!!duration && <Text style={styles.meta}>{formatDuration(duration)}</Text>}
             <Text accessibilityRole="header" style={styles.sceneTitle}>{entry.title}</Text>
-            {!!entry.description && <Text style={styles.copy}>{entry.description}</Text>}
+            {!!entry.description && <Text style={[styles.copy, { color: '#f2f2f2' }]}>{entry.description}</Text>}
           </View>
           <View style={ui.row}>
             <Pressable accessibilityRole="button" onPress={() => onPreview(free)} style={[styles.button, styles.free]}>
@@ -153,7 +161,7 @@ export default function ExploreDetail({ entry, machine, onBack, onWatch, onPrevi
       {!scenic && <View style={styles.sections}>
         {course?.overview ?? <Graphic entry={entry} machine={machine}/>}
         <Pressable accessibilityRole="button" onPress={onWatch} style={[styles.panel, ui.row]}>
-          <Watch color="#929296" size={26} strokeWidth={1.3} />
+          <Watch color={palette.muted} size={26} strokeWidth={1.3} />
           <Text style={styles.caption}>{t('心率设备')}</Text>
           <Text style={styles.gray}>{heartRate.connected ? (heartRate.metrics.heartRate ?? '—') + ' bpm' : t('未绑定')}</Text>
         </Pressable>
@@ -164,13 +172,13 @@ export default function ExploreDetail({ entry, machine, onBack, onWatch, onPrevi
   </View>
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#16161a' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  root: { flex: 1, backgroundColor: palette.page },
   hero: { justifyContent: 'flex-end', paddingHorizontal: 15, backgroundColor: '#272839' },
   cover: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   background: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   actions: { position: 'absolute', left: 13, right: 13, height: 56, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  icon: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  icon: { backgroundColor: '#0005', borderRadius: 22, width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
   grow: { flex: 1 },
   name: { fontSize: 38, fontWeight: '900', color: 'white' },
   metadata: { flexDirection: 'row', alignItems: 'center', gap: 41, marginTop: 30, marginBottom: 48, flexWrap: 'wrap' },
@@ -178,17 +186,17 @@ const styles = StyleSheet.create({
   meta: { color: 'white', fontSize: 15, fontWeight: '500', flexShrink: 1 },
   sceneInfo: { paddingHorizontal: 17, gap: 11, marginBottom: 47 },
   sceneTitle: { fontSize: 28, fontWeight: '900', color: '#fff' },
-  copy: { color: '#f2f2f2', fontSize: 14, lineHeight: 21 },
+  copy: { color: palette.text, fontSize: 14, lineHeight: 21 },
   button: { ...ui.primary, minHeight: 60 },
   free: { flex: 1, backgroundColor: '#92a2ff' },
   play: { flex: 1, backgroundColor: '#c38bef' },
   sections: { gap: 12, paddingHorizontal: 20, paddingTop: 25 },
-  panel: { borderRadius: 11, padding: 20, minHeight: 80, backgroundColor: '#26262b' },
-  caption: { fontSize: 16, color: 'white', flex: 1 },
-  gray: { fontSize: 13, color: '#bcbcc0' },
+  panel: { borderRadius: 11, padding: 20, minHeight: 80, backgroundColor: palette.card },
+  caption: { fontSize: 16, color: palette.text, flex: 1 },
+  gray: { fontSize: 13, color: palette.muted },
   chart: { flexDirection: 'row', alignItems: 'flex-end', height: 80, marginTop: 10 },
   legend: { flexDirection: 'row', justifyContent: 'space-around', marginTop: 11, gap: 8 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
-  legendText: { color: '#bcbcc0', fontSize: 12, flexShrink: 1 },
+  legendText: { color: palette.muted, fontSize: 12, flexShrink: 1 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-})
+}))

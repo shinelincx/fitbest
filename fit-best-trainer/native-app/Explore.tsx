@@ -1,6 +1,7 @@
+import { usePalette } from './appTheme'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, BackHandler, FlatList, Pressable, ScrollView, Text, View } from 'react-native'
-import { exploreStyles as styles } from './exploreStyles'
+import { exploreStylesFor } from './exploreStyles'
 import { BottomSheet } from './BottomSheet'
 import { EmptySportList, SportPreview } from './SportPreview'
 import { useTranslation } from 'react-i18next'
@@ -18,7 +19,8 @@ import {
   catalogDuration, durationGroup, fetchExploreCatalog, landscapes, levels, segmentAt, targetMetrics, useExploreCatalog,
   type CatalogEntry, type ExploreKind, type ExploreVideo, type Segment,
 } from './exploreCatalog'
-import { useTrainingAwake } from './useTrainingAwake'
+import { trainingAwakeEnabled, useTrainingAwake } from './useTrainingAwake'
+import { readImperial } from './workoutPreferences'
 
 const titles = { VOD: '课程训练', SCENIC: '风景视频' }
 const durations = ['', '≤30', '30–45', '>45']
@@ -27,7 +29,7 @@ type Props = {
   machine: MachineType
   kind: ExploreKind
   onClose: () => void
-  onStart: (url: string, duration?: number) => void
+  onStart: (url: string, duration?: number, segments?: Segment[]) => void
   onWatch: () => void
 }
 
@@ -36,6 +38,8 @@ function clock(seconds: number) {
 }
 
 export default function Explore({ machine, kind, onWatch, onClose, onStart }: Props) {
+  const palette = usePalette()
+  const styles = exploreStylesFor(palette)
   const { t } = useTranslation()
   const [selected, setSelected] = useState<ExploreVideo>()
   const [tag, setTag] = useState('')
@@ -68,9 +72,20 @@ export default function Explore({ machine, kind, onWatch, onClose, onStart }: Pr
           <View style={styles.caption}><Text style={styles.cardTitle}>{selected.title}</Text></View>
         </View>
         <Overview entry={selected} machine={machine}/>
-        <SegmentList machine={machine} segments={selected.segments}/>
+        {preview === '课程训练' && <>
+          <SegmentList machine={machine} segments={selected.segments}/>
+          {machine === 'treadmill' && selected.segments.some(s => (s.speedKph ?? 0) > 0) &&
+            <Text style={styles.actionText}>{t('课程将按分段目标自动调速')}</Text>}
+          {machine !== 'treadmill' && selected.segments.some(s => s.targets?.resistanceLevel != null) &&
+            <Text style={styles.actionText}>{t('按分段档位自动调阻')}</Text>}
+        </>}
         {scenic && <Pressable accessibilityRole="button" style={styles.primary} disabled={!selected.videoUrl}
-          onPress={() => { if (selected.videoUrl) { setPreview(undefined); onStart(selected.videoUrl, preview === '课程训练' ? catalogDuration(selected) : undefined) } }}>
+          onPress={() => {
+            if (!selected.videoUrl) return
+            setPreview(undefined)
+            if (preview === '课程训练') onStart(selected.videoUrl, catalogDuration(selected), selected.segments)
+            else onStart(selected.videoUrl)
+          }}>
           <Text style={styles.white}>{t('开始运动')}</Text>
         </Pressable>}
       </ScrollView>
@@ -81,12 +96,12 @@ export default function Explore({ machine, kind, onWatch, onClose, onStart }: Pr
     <View style={styles.page}>
       <View style={styles.header}>
         <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.icon} onPress={onClose}>
-          <ArrowLeft size={26} color="#141719" strokeWidth={2.4} />
+          <ArrowLeft size={26} color={palette.text} strokeWidth={2.4} />
         </Pressable>
-        <Text style={styles.title} numberOfLines={1} accessibilityRole="header">{t(titles[kind])}</Text>
+        <Text style={styles.title} adjustsFontSizeToFit numberOfLines={1} accessibilityRole="header">{t(titles[kind])}</Text>
         <Pressable onPress={() => setFavorites(true)} accessibilityRole="button" style={styles.icon} accessibilityLabel={t('我的收藏')}>
-          <Heart size={13} color="#15172a" fill="#15172a" style={styles.heart} />
-          <ListFilter color="#15172a" size={21} />
+          <Heart size={13} color={palette.text} fill={palette.text} style={styles.heart} />
+          <ListFilter color={palette.text} size={21} />
         </Pressable>
       </View>
       {scenic && <View>
@@ -114,14 +129,14 @@ export default function Explore({ machine, kind, onWatch, onClose, onStart }: Pr
           </>}
         </View>} />
       <Pressable accessibilityRole="button" style={styles.filter} onPress={() => setFilter(true)}>
-        <ListFilter size={17} strokeWidth={3} color={duration || tag ? '#f52939' : '#111'} />
+        <ListFilter size={17} strokeWidth={3} color={duration || tag ? palette.accent : palette.text} />
         <Text style={styles.actionText}>{duration ? durations[duration] + ' ' + t('分钟').trim() : t('筛选')}</Text>
       </Pressable>
       {favorites && <SportPreview title={t('我的收藏')} onBack={() => setFavorites(false)}>
         <FlatList data={entries.filter(item => marked.includes(item.id))} contentContainerStyle={styles.preview}
           keyExtractor={item => item.id}
           renderItem={({item}) => <ContentCard entry={item} machine={machine} onPress={() => setSelected(item)}/>}
-          ListEmptyComponent={<EmptySportList icon={<Heart size={48} color="#cbcbce" strokeWidth={1.6}/>} label={t('暂无符合条件的收藏')}/>}/>
+          ListEmptyComponent={<EmptySportList icon={<Heart size={48} color={palette.muted} strokeWidth={1.6}/>} label={t('暂无符合条件的收藏')}/>}/>
       </SportPreview>}
       {filter && <ExploreFilter scenic={scenic} initial={{ duration, tag }} onClose={() => setFilter(false)}
         onApply={next => { setTag(next.tag); setDuration(next.duration) }} />}
@@ -133,6 +148,8 @@ type Filters = { duration: number; tag: string }
 export function ExploreFilter({ initial, scenic, onApply, onClose }: {
   initial: Filters; scenic: boolean; onApply: (value: Filters) => void; onClose: () => void
 }) {
+  const palette = usePalette()
+  const styles = exploreStylesFor(palette)
   const { t } = useTranslation()
   const [duration, setDuration] = useState(initial.duration)
   const [tag, setTag] = useState(initial.tag)
@@ -145,7 +162,7 @@ export function ExploreFilter({ initial, scenic, onApply, onClose }: {
         <View style={styles.sheetTitle}>
           <Text style={styles.title} accessibilityRole="header">{t('筛选')}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} onPress={() => close()} style={styles.close} hitSlop={9}>
-            <X size={15} color="#141518" />
+            <X size={15} color={palette.text} />
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={styles.options}>
@@ -167,9 +184,11 @@ export function ExploreFilter({ initial, scenic, onApply, onClose }: {
 }
 
 function ContentCard({ entry, machine, onPress }: { entry: ExploreVideo; machine: MachineType; onPress: () => void }) {
+  const styles = exploreStylesFor(usePalette())
   const { t } = useTranslation()
   const scenic = entry.kind === 'SCENIC'
-  const values = entry.segments.map(segment => targetMetrics(machine, segment)[0]?.value ?? 0)
+  const imperial = readImperial()
+  const values = entry.segments.map(segment => targetMetrics(machine, segment, imperial)[0]?.value ?? 0)
   const peak = Math.max(...values, 1)
   const duration = catalogDuration(entry)
   const level = levels.find(label => entry.tags.includes(label))
@@ -193,9 +212,10 @@ function ContentCard({ entry, machine, onPress }: { entry: ExploreVideo; machine
 }
 
 function Overview({ entry, machine }: { entry: CatalogEntry; machine: MachineType }) {
+  const styles = exploreStylesFor(usePalette())
   const { t } = useTranslation()
   const duration = catalogDuration(entry)
-  const info = [t(MACHINE_MAP[machine].name), duration && formatDuration(duration), entry.coach, ...entry.tags]
+  const info = [t(MACHINE_MAP[machine].name), duration && formatDuration(duration), entry.coach, ...entry.tags.map(tag => t(tag))]
   return <View style={styles.panel}>
     <Text style={styles.section}>{entry.title}</Text>
     <Text style={styles.muted}>{info.filter(Boolean).join(' · ')}</Text>
@@ -204,17 +224,19 @@ function Overview({ entry, machine }: { entry: CatalogEntry; machine: MachineTyp
 }
 
 function SegmentList({ machine, segments, position }: { machine: MachineType; segments: Segment[]; position?: number }) {
+  const styles = exploreStylesFor(usePalette())
   const { t } = useTranslation()
+  const [imperial] = useState(readImperial)
   if (!segments.length) return null
   const active = position === undefined ? -1 : segmentAt(segments, position)
   return <View style={styles.panel}>
     <Text style={styles.section}>{t('训练分段')}</Text>
     {segments.map((segment, index) => {
-      const metrics = targetMetrics(machine, segment).map(item => t(item.label) + ' ' + item.value + ' ' + item.unit)
+      const metrics = targetMetrics(machine, segment, imperial).map(item => t(item.label) + ' ' + item.value + ' ' + item.unit)
       return <View key={index} style={styles.segment}>
         <View style={[styles.dot, active === index && styles.highlight]} />
         <View style={styles.part}>
-          <Text style={[styles.actionText, active === index && styles.red]}>{segment.title}</Text>
+          <Text style={[styles.actionText, active === index && styles.red]}>{t(segment.title)}</Text>
           {!!metrics.length && <Text style={styles.muted}>{metrics.join(' · ')}</Text>}
         </View>
         <Text style={styles.actionText}>{clock(segment.seconds)}</Text>
@@ -235,8 +257,10 @@ export function Video({ entry, machine }: { entry: CatalogEntry; machine: Machin
 }
 
 function Player({ uri, onTime, onRetry }: { uri?: string; onTime: (seconds: number) => void; onRetry: () => void }) {
+  const styles = exploreStylesFor(usePalette())
   const { t } = useTranslation()
   const player = useVideoPlayer(uri ? { uri, contentType: 'progressive' } : null, video => {
+    video.keepScreenOnWhilePlaying = trainingAwakeEnabled()
     video.timeUpdateEventInterval = 0.5
     if (uri) video.play()
   })
@@ -257,7 +281,9 @@ function Player({ uri, onTime, onRetry }: { uri?: string; onTime: (seconds: numb
 }
 
 export function Program({ initial, machine }: { initial: CatalogEntry; machine: MachineType }) {
+  const styles = exploreStylesFor(usePalette())
   const { t } = useTranslation()
+  const [imperial] = useState(readImperial)
   const [entry, setEntry] = useState(initial)
   const [elapsed, setElapsed] = useState(0)
   const [start, setStart] = useState<number>()
@@ -308,8 +334,8 @@ export function Program({ initial, machine }: { initial: CatalogEntry; machine: 
     <Overview entry={entry} machine={machine} />
     <View style={styles.panel}>
       <Text style={styles.counter}>{clock(Math.floor(elapsed))} / {clock(duration)}</Text>
-      <Text accessibilityLiveRegion="polite" style={styles.section}>{completed ? t('跟练计时结束') : active?.title}</Text>
-      {active && <Text style={styles.muted}>{targetMetrics(machine, active)
+      <Text accessibilityLiveRegion="polite" style={styles.section}>{completed ? t('跟练计时结束') : active && t(active.title)}</Text>
+      {active && <Text style={styles.muted}>{targetMetrics(machine, active, imperial)
         .map(item => t(item.label) + ' ' + item.value + ' ' + item.unit).join(' · ')}</Text>}
       {!!error && <Text style={styles.red}>{t(error)}</Text>}
       <Pressable accessibilityRole="button" style={styles.primary} disabled={busy} onPress={() => {

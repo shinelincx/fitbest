@@ -48,21 +48,21 @@ function useReadings({ machine, workout, target, imperial, selection }: Props, p
 
 type Display = Pick<Reading, 'label' | 'unit' | 'value'>
 
-const Caption = memo(function Caption({ label, unit, size }: Pick<Reading, 'label' | 'unit'> & { size: number }) {
+const Caption = memo(function Caption({ label, unit, size, scenic }: Pick<Reading, 'label' | 'unit'> & { size: number; scenic?: boolean }) {
   const { t } = useTranslation()
-  return <Text style={[styles.caption, { fontSize: size }]} adjustsFontSizeToFit numberOfLines={1}>
+  return <Text style={[styles.caption, scenic && styles.overlay, { fontSize: size }]} adjustsFontSizeToFit numberOfLines={1}>
     {t(label)}{unit ? '(' + t(unit) + ')' : ''}
   </Text>
 })
 
-const Metric = memo(function Metric({ label, unit, value, size, index, onPick }: Display & {
-  size: number; index: number; onPick: (index: number) => void
+const Metric = memo(function Metric({ label, unit, value, size, index, onPick, scenic }: Display & {
+  scenic?: boolean; size: number; index: number; onPick: (index: number) => void
 }) {
   return <Pressable accessibilityRole="button" onPress={() => onPick(index)}
     style={({ pressed }) => [styles.stat, pressed && styles.pressed]}>
-    <WorkoutNumber style={[styles.value, { fontSize: size, lineHeight: Math.ceil(size) }]}
+    <WorkoutNumber style={[styles.value, scenic && styles.overlay, { fontSize: size, lineHeight: Math.ceil(size) }]}
       adjustsFontSizeToFit numberOfLines={1}>{value}</WorkoutNumber>
-    <Caption label={label} unit={unit} size={Math.min(19, Math.max(11, size * .49))}/>
+    <Caption scenic={scenic} label={label} unit={unit} size={Math.min(19, Math.max(11, size * .49))}/>
   </Pressable>
 })
 
@@ -78,18 +78,20 @@ const HeartRing = memo(function HeartRing({ heart, ring }: { heart: string; ring
   </View>
 })
 
-export default function WorkoutReadings(props: Props & { onPick: (index: number) => void }) {
+export default function WorkoutReadings(props: Props & { scenic?: boolean; onPick: (index: number) => void }) {
   const { width, height } = useWindowDimensions()
   const size = Math.min(50, width * .032, height * .07)
   const ring = Math.min(90, width * .085, height * .18)
   const { readings, keys } = useReadings(props)
   const heart = readings.find(({ key }) => key === 'heart')!.value
-  return <View style={styles.bar}>
+  return <View style={[styles.bar, props.scenic && { paddingHorizontal: ring + 8, paddingRight: ring + 8 }]}>
     {keys.map((key, index) => {
       const { label, unit, value } = readings.find(r => r.key === key)!
-      return <Metric key={key} label={label} unit={unit} value={value} index={index} size={size} onPick={props.onPick}/>
+      return <Metric scenic={props.scenic} key={key} label={label} unit={unit} value={value} index={index} size={size} onPick={props.onPick}/>
     })}
-    <HeartRing heart={heart} ring={ring}/>
+    {props.scenic ? <View style={{ position: 'absolute', right: 4, top: 0, bottom: 0, justifyContent: 'center' }}>
+      <HeartRing heart={heart} ring={ring}/>
+    </View> : <HeartRing heart={heart} ring={ring}/>}
   </View>
 }
 
@@ -150,6 +152,7 @@ export function ReadingPicker(props: Props & { onChoose: (keys: string[]) => voi
 }
 
 const styles = StyleSheet.create({
+  overlay: { color: '#fff', textShadowColor: '#061829a6', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   bar: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingRight: '2%' },
   stat: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2, gap: 2 },
   value: { color: '#fff', fontWeight: '800',

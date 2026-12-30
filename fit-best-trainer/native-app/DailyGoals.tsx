@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useState } from 'react'
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -43,6 +44,8 @@ export default function DailyGoals({ onClose, onChange }: {
   onClose: () => void
   onChange?: (next: DailyGoalValues) => void
 }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const [owner] = useState(authenticatedOwner)
   const [values, setValues] = useState(() => readDailyGoals(owner))
@@ -57,7 +60,7 @@ export default function DailyGoals({ onClose, onChange }: {
   }
   return <View style={styles.page}>
     <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} onPress={onClose} style={styles.back}>
-      <ArrowLeft size={25} color="#141719" strokeWidth={2.3} />
+      <ArrowLeft size={25} color={palette.text} strokeWidth={2.3} />
     </Pressable>
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.heading}>
@@ -73,7 +76,7 @@ export default function DailyGoals({ onClose, onChange }: {
           return <Pressable accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }}
             accessibilityLabel={t(direction === 1 ? '提高' : '降低') + ' ' + t(label)} style={styles.adjust}
             onPress={() => { if (next) save(next) }}>
-            <Icon size={25} color={disabled ? '#ccc' : '#111'} strokeWidth={1.45} />
+            <Icon size={25} color={disabled ? palette.line : palette.text} strokeWidth={1.45} />
           </Pressable>
         }
         return <View key={key} style={styles.row}>
@@ -89,16 +92,16 @@ export default function DailyGoals({ onClose, onChange }: {
   </View>
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#f8f8f8' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.page },
   back: { width: 44, height: 56, marginLeft: 5, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 15, paddingBottom: 32, gap: 12 },
   heading: { alignItems: 'center', paddingTop: 25, marginBottom: 20 },
-  title: { fontSize: 21, color: '#000', fontWeight: '800', marginTop: 30 },
-  description: { maxWidth: 280, paddingTop: 7, color: '#111', fontSize: 14, lineHeight: 20, textAlign: 'center' },
-  row: { minHeight: 72, alignItems: 'center', flexDirection: 'row', borderRadius: 15, paddingHorizontal: 16, backgroundColor: 'white' },
-  label: { flex: 1, color: '#101214', fontSize: 15, fontWeight: '700', marginHorizontal: 14 },
+  title: { fontSize: 21, color: palette.text, fontWeight: '800', marginTop: 30 },
+  description: { maxWidth: 280, paddingTop: 7, color: palette.text, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  row: { minHeight: 72, alignItems: 'center', flexDirection: 'row', borderRadius: 15, paddingHorizontal: 16, backgroundColor: palette.card },
+  label: { flex: 1, color: palette.text, fontSize: 15, fontWeight: '700', marginHorizontal: 14 },
   adjust: { width: 44, height: 50, alignItems: 'center', justifyContent: 'center' },
-  number: { width: '24%', maxWidth: 96, color: '#000', fontSize: 22, fontWeight: '900', textAlign: 'center',
+  number: { width: '24%', maxWidth: 96, color: palette.text, fontSize: 22, fontWeight: '900', textAlign: 'center',
     fontVariant: ['tabular-nums'] },
-})
+}))

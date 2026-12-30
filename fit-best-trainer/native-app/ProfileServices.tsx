@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -7,7 +8,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import { aboutCompany, aboutLanguage, fetchAboutClause, type ClauseBlock, type ClauseTitle } from './aboutClauses'
 import { checkForAppUpdate, type AppUpdate } from '../src/platform/appUpdates'
-import { DetailHeader, detailStyles as ui } from './DetailUI'
+import { DetailHeader, detailStylesFor } from './DetailUI'
 import { UpdatePrompt } from './UpdatePrompt'
 import ProfileHelp from './ProfileHelp'
 
@@ -40,6 +41,8 @@ function ProviderIcon({ name }: { name: typeof providers[number] }) {
 }
 
 function SyncOptions() {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   return <View style={styles.card}>
     {providers.map((name, index) => <Pressable key={name} accessibilityRole="switch" accessibilityLabel={name}
       disabled accessibilityState={{ checked: false }} style={[styles.row, index > 0 && styles.divider]}>
@@ -51,6 +54,9 @@ function SyncOptions() {
 }
 
 function ClauseDocument({ title, language }: { title: ClauseTitle; language: 0 | 1 }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   const [blocks, setBlocks] = useState<ClauseBlock[] | null>()
   const [attempt, setAttempt] = useState(0)
@@ -93,6 +99,9 @@ function ArticleBody({ article }: { article: Article }) {
 }
 
 export default function ProfileServices({ page, onClose }: { page: ServiceName; onClose: () => void }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const ui = detailStylesFor(palette)
   const { t, i18n } = useTranslation()
   const [article, setArticle] = useState<Article>()
   const [contact, setContact] = useState(false)
@@ -124,7 +133,7 @@ export default function ProfileServices({ page, onClose }: { page: ServiceName; 
   const title = t(titles[page])
   return <Modal animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={back}>
     <SafeAreaView style={styles.safe}>
-      <DetailHeader title={article ? '' : title} onBack={back}/>
+      <DetailHeader dark={palette.dark} title={article ? '' : title} onBack={back}/>
       {article ? <ArticleBody article={article}/> :
         <ScrollView style={ui.screen} contentContainerStyle={[styles.content, page === 'help' && styles.help]}>
           {page === 'about' && <>
@@ -142,7 +151,7 @@ export default function ProfileServices({ page, onClose }: { page: ServiceName; 
                 <Text style={styles.field}>{t('版本号')}</Text>
                 <Text style={styles.version}>{nativeApplicationVersion ? 'V' + nativeApplicationVersion : '—'}</Text>
                 <Text style={styles.updateLabel}>{t(checking ? '正在检查更新…' : '检查更新')}</Text>
-                <ChevronRight size={18} color="#999"/>
+                <ChevronRight size={18} color={palette.muted}/>
               </Pressable>
               {message && <Text accessibilityRole="alert" style={styles.message}>{t(message)}</Text>}
             </View>
@@ -152,7 +161,7 @@ export default function ProfileServices({ page, onClose }: { page: ServiceName; 
               accessibilityRole="button" onPress={() => open(item)}
               style={({ pressed }) => [styles.row, index > 0 && styles.divider, pressed && styles.pressed]}>
               <Text style={styles.label}>{t(item)}</Text>
-              <ChevronRight size={18} color="#999"/>
+              <ChevronRight size={18} color={palette.muted}/>
             </Pressable>)}
           </View>}
           {page === 'about' && <Text style={styles.copyright}>{t('版权所有 {{year}} FitBest', { year })}</Text>}
@@ -164,6 +173,9 @@ export default function ProfileServices({ page, onClose }: { page: ServiceName; 
 }
 
 function Notice({ title, message, onClose }: { title: string; message: string; onClose: () => void }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   return <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
     <View style={styles.shade}>
@@ -177,35 +189,35 @@ function Notice({ title, message, onClose }: { title: string; message: string; o
   </Modal>
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#fff' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: palette.card },
   content: { flexGrow: 1, padding: 15 },
   help: { paddingTop: 20 },
-  card: { backgroundColor: '#fff', paddingHorizontal: 14, borderRadius: 13 },
+  card: { backgroundColor: palette.card, paddingHorizontal: 14, borderRadius: 13 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 60, paddingVertical: 10 },
   pressed: { opacity: 0.55 },
-  divider: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#e4e5e8' },
-  label: { flex: 1, color: '#111', fontSize: 14, fontWeight: '500' },
-  provider: { flex: 1, fontSize: 15, color: '#111', fontWeight: '500' },
-  track: { backgroundColor: '#eaeaec', width: 51, height: 31, borderRadius: 16, padding: 2, marginRight: 4 },
+  divider: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: palette.line },
+  label: { flex: 1, color: palette.text, fontSize: 14, fontWeight: '500' },
+  provider: { flex: 1, fontSize: 15, color: palette.text, fontWeight: '500' },
+  track: { backgroundColor: palette.subtle, width: 51, height: 31, borderRadius: 16, padding: 2, marginRight: 4 },
   knob: { width: 27, height: 27, borderRadius: 14, backgroundColor: '#fff', elevation: 2, boxShadow: '0 1px 4px #0002' },
   brand: { alignItems: 'center', marginVertical: 48, gap: 15 },
   logo: { width: 76, height: 76 },
-  name: { fontSize: 21, fontWeight: '700', color: '#101010' },
+  name: { fontSize: 21, fontWeight: '700', color: palette.text },
   companyCard: { marginBottom: 14 },
-  field: { color: '#111', fontSize: 14, fontWeight: '500', maxWidth: '38%' },
-  company: { flex: 1, textAlign: 'right', lineHeight: 21, color: '#52555a', fontSize: 14 },
-  version: { fontSize: 14, color: '#666' },
-  updateLabel: { flex: 1, color: '#52555a', textAlign: 'right', fontSize: 14 },
+  field: { color: palette.text, fontSize: 14, fontWeight: '500', maxWidth: '38%' },
+  company: { flex: 1, textAlign: 'right', lineHeight: 21, color: palette.muted, fontSize: 14 },
+  version: { fontSize: 14, color: palette.muted },
+  updateLabel: { flex: 1, color: palette.muted, textAlign: 'right', fontSize: 14 },
   status: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 },
   article: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 44, gap: 12 },
-  headline: { fontSize: 19, fontWeight: '700', color: '#111', marginTop: 6 },
-  copy: { fontSize: 16, color: '#222', lineHeight: 26 },
+  headline: { fontSize: 19, fontWeight: '700', color: palette.text, marginTop: 6 },
+  copy: { fontSize: 16, color: palette.text, lineHeight: 26 },
   illustration: { width: '100%', maxWidth: 432, alignSelf: 'center', aspectRatio: 432 / 220 },
-  message: { ...ui.muted, textAlign: 'right', paddingBottom: 12 },
-  copyright: { marginTop: 'auto', paddingTop: 42, marginBottom: 62, textAlign: 'center', fontSize: 12, color: '#111' },
+  message: { ...detailStylesFor(palette).muted, textAlign: 'right', paddingBottom: 12 },
+  copyright: { marginTop: 'auto', paddingTop: 42, marginBottom: 62, textAlign: 'center', fontSize: 12, color: palette.text },
   shade: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0005', padding: 34 },
-  dialog: { width: '100%', maxWidth: 350, paddingHorizontal: 20, paddingVertical: 22, borderRadius: 12, gap: 18, backgroundColor: 'white', alignItems: 'center' },
-  dialogBody: { fontSize: 16, color: '#222', lineHeight: 24, textAlign: 'center' },
+  dialog: { width: '100%', maxWidth: 350, paddingHorizontal: 20, paddingVertical: 22, borderRadius: 12, gap: 18, backgroundColor: palette.card, alignItems: 'center' },
+  dialogBody: { fontSize: 16, color: palette.text, lineHeight: 24, textAlign: 'center' },
   ok: { backgroundColor: '#f82739', minWidth: 135, minHeight: 46, paddingHorizontal: 20, borderRadius: 25, justifyContent: 'center' },
-})
+}))

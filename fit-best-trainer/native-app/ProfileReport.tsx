@@ -1,5 +1,6 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useState } from 'react'
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import ArrowLeft from 'lucide-react-native/icons/arrow-left'
@@ -7,7 +8,7 @@ import Ellipsis from 'lucide-react-native/icons/ellipsis'
 import type { MachineType } from '../src/types'
 import { getSessionUser } from '../src/utils/auth'
 import { loadJSON } from '../src/utils/storage'
-import { DetailHeader, detailStyles as ui } from './DetailUI'
+import { DetailHeader, detailStylesFor } from './DetailUI'
 import { Avatar, MachinePicker } from './ProfileRanking'
 import { YearRecords } from './ReportYear'
 import { ReportArt } from './ReportArt'
@@ -19,9 +20,9 @@ import { useSportMachines } from './useSportMachines'
 
 type Overview = ReturnType<typeof useSportOverview>
 const reports = [
-  { period: 'week', title: '每周总结', color: '#34cbb8' },
-  { period: 'month', title: '月度总结', color: '#54a6ee' },
-  { period: 'year', title: '年度总结', color: '#907efb' },
+  { period: 'week', title: '每周总结', color: '#34cbb8', dark: '#126e65' },
+  { period: 'month', title: '月度总结', color: '#54a6ee', dark: '#235e95' },
+  { period: 'year', title: '年度总结', color: '#907efb', dark: '#5642a6' },
 ] as const
 type Report = typeof reports[number]
 
@@ -40,6 +41,9 @@ function useReportLabel() {
 }
 
 export default function ProfileReport({ onClose, overview }: { onClose: () => void; overview: Overview }) {
+  const palette = usePalette()
+  const ui = detailStylesFor(palette)
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const label = useReportLabel()
   const [report, setReport] = useState<Report>()
@@ -47,10 +51,10 @@ export default function ProfileReport({ onClose, overview }: { onClose: () => vo
   return <Modal visible animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={back}>
     {report ? <ReportDetail report={report} overview={overview} onBack={back}/> :
       <SafeAreaView style={styles.list}>
-        <DetailHeader title={t('运动报告')} onBack={back}/>
+        <DetailHeader dark={palette.dark} title={t('运动报告')} onBack={back}/>
         <ScrollView style={ui.screen} contentContainerStyle={styles.cards} showsVerticalScrollIndicator={false}>
           {reports.map(item => <Pressable key={item.period} accessibilityRole="button" onPress={() => setReport(item)}
-            style={({ pressed }) => [styles.cover, { backgroundColor: item.color, opacity: pressed ? 0.82 : 1 }]}>
+            style={({ pressed }) => [styles.cover, { backgroundColor: palette.dark ? item.dark : item.color, opacity: pressed ? 0.82 : 1 }]}>
             <View style={styles.copy}>
               <Text numberOfLines={2} adjustsFontSizeToFit style={styles.coverTitle}>{t(item.title)}</Text>
               <Text numberOfLines={1} adjustsFontSizeToFit style={styles.coverDate}>
@@ -65,6 +69,9 @@ export default function ProfileReport({ onClose, overview }: { onClose: () => vo
 }
 
 function ReportDetail({ report, overview, onBack }: { report: Report; overview: Overview; onBack: () => void }) {
+  const palette = usePalette()
+  const ui = detailStylesFor(palette)
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const label = useReportLabel()
   const user = getSessionUser()
@@ -80,8 +87,9 @@ function ReportDetail({ report, overview, onBack }: { report: Report; overview: 
   const current = reportMetrics(overview.counted, machine?.type, period, new Date(Number(stamp)))
   const previous = reportMetrics(overview.counted, machine?.type, period, reportStart(period, current.start, -1))
   const loading = overview.loading || !machine || (overview.failed && !current.totals.count)
-  const ink = scrolled ? '#161719' : '#fff'
-  const backgroundColor = scrolled ? '#fff' : color
+  const ink = scrolled ? palette.text : '#fff'
+  const band = palette.dark ? report.dark : color
+  const backgroundColor = scrolled ? palette.card : band
   function dateOptions() {
     // Keep the previous year browsable and include older periods with actual records.
     const recent = period === 'week' ? 52 : period === 'month' ? 12 : 1
@@ -92,6 +100,7 @@ function ReportDetail({ report, overview, onBack }: { report: Report; overview: 
     }))
   }
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={ui.screen}>
+    <StatusBar barStyle={palette.dark || !scrolled ? 'light-content' : 'dark-content'}/>
     <SafeAreaView edges={['top']} style={{ backgroundColor }}>
       <View style={styles.top}>
         <Pressable accessibilityRole="button" accessibilityLabel={t('返回')} style={styles.icon} onPress={onBack}>
@@ -108,7 +117,7 @@ function ReportDetail({ report, overview, onBack }: { report: Report; overview: 
     </SafeAreaView>
     <ScrollView scrollEventThrottle={32} onScroll={e => setScrolled(e.nativeEvent.contentOffset.y >= 155)}
       showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-      <View style={[styles.band, { backgroundColor: color }]}/>
+      <View style={[styles.band, { backgroundColor: band }]}/>
       <View style={styles.hero}>
         <View style={styles.period}>
           <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit style={styles.title}>{t(report.title)}</Text>
@@ -118,7 +127,7 @@ function ReportDetail({ report, overview, onBack }: { report: Report; overview: 
           </Pressable>
         </View>
         <View style={styles.user}>
-          <Avatar size={68} background="#cef6f6" color="#20b6ba" uri={user?.avatar}/>
+          <Avatar size={68} background={palette.dark ? palette.subtle : "#cef6f6"} color="#20b6ba" uri={user?.avatar}/>
           <Text numberOfLines={1} adjustsFontSizeToFit style={styles.name}>{user?.nickname || '—'}</Text>
         </View>
       </View>
@@ -140,8 +149,8 @@ function ReportDetail({ report, overview, onBack }: { report: Report; overview: 
   </SafeAreaView>
 }
 
-const styles = StyleSheet.create({
-  list: { flex: 1, backgroundColor: 'white' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  list: { flex: 1, backgroundColor: palette.card },
   cards: { padding: 15, gap: 15 },
   cover: { minHeight: 120, paddingVertical: 12, paddingHorizontal: 20, borderRadius: 10,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
@@ -162,4 +171,4 @@ const styles = StyleSheet.create({
   user: { alignItems: 'flex-end', maxWidth: '32%', paddingTop: 9, gap: 12 },
   name: { fontSize: 23, fontWeight: '800', color: '#fff' },
   body: { paddingHorizontal: 15, gap: 20 },
-})
+}))

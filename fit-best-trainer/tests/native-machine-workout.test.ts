@@ -93,14 +93,14 @@ it('启动、恢复失败保持原状态，等待数据超过 8 秒不报错且�
   await render()
   mocks.startDevice.mockRejectedValueOnce(new Error('BLE'))
   await begin()
-  expect(workout).toMatchObject({ state: 'idle', active: false, busy: false, error: '' })
+  expect(workout).toMatchObject({ state: 'idle', voiceState: 'idle', active: false, busy: false, error: '' })
   await begin()
   await act(async () => { await vi.advanceTimersByTimeAsync(9000) })
-  expect(workout).toMatchObject({ state: 'running', preparing: true, elapsed: 0, error: '' })
+  expect(workout).toMatchObject({ state: 'running', voiceState: 'running', preparing: true, elapsed: 0, error: '' })
   await act(() => workout.pause())
   mocks.startDevice.mockRejectedValueOnce(new Error('BLE'))
   await act(() => workout.begin(true))
-  expect(workout).toMatchObject({ state: 'paused', busy: false, error: '' })
+  expect(workout).toMatchObject({ state: 'paused', voiceState: 'paused', busy: false, error: '' })
   expect(mocks.alert).not.toHaveBeenCalled()
 })
 
@@ -112,6 +112,7 @@ it.each([
   await act(() => workout.finish(false))
   expect(mocks.stopDevice).toHaveBeenLastCalledWith('spin', false, 'bike-1')
   expect(workout.ending).toBe(saved ? 'done' : 'short')
+  expect(workout.voiceState).toBe('end')
   if (saved) {
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ durationSec: seconds, distanceM: meters }), mocks.owner)
   } else {
@@ -175,10 +176,14 @@ it('登录过期仍需先暂停，暂停失败必须重试或由用户确认面�
   expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), mocks.owner)
 })
 
-it('达标自动停机，保存失败重试沿用原记录且不再发 STOP', async () => {
+it('距离达标确认结束后停机，保存失败重试沿用原记录且不再发 STOP', async () => {
   mocks.save.mockRejectedValueOnce(new Error('local storage'))
   await start('distance')
-  expect(workout).toMatchObject({ state: 'paused', retrySave: true })
+  expect(workout.goalDue).toBe(true)
+  expect(mocks.stopDevice).not.toHaveBeenCalled()
+  expect(mocks.save).not.toHaveBeenCalled()
+  await act(() => workout.endGoal())
+  expect(workout).toMatchObject({ state: 'paused', retrySave: true, voiceState: 'end' })
   await act(() => workout.finish(false))
   expect(mocks.stopDevice).toHaveBeenCalledExactlyOnceWith('spin', false, 'bike-1')
   expect(mocks.save.mock.calls[1][0]).toBe(mocks.save.mock.calls[0][0])
@@ -191,9 +196,23 @@ it('换机时本地暂停并保留安全提示，不向新器械发 STOP', async
   await render()
   expect(workout.state).toBe('paused')
   expect(workout.error).toContain('连接已断开')
+  expect(workout.voiceState).toBe('waiting')
   await act(() => workout.finish(false))
   expect(mocks.stopDevice).not.toHaveBeenCalled()
   expect(mocks.alert).toHaveBeenCalledExactlyOnceWith('未能确认器械停止，请使用器械面板停止')
+  expect(workout.voiceState).toBe('waiting')
+})
+
+it('STOP 未确认时，保存失败后重试也不会误播训练结束', async () => {
+  await start()
+  await act(() => workout.pause())
+  mocks.stopDevice.mockRejectedValueOnce(new Error('BLE'))
+  mocks.save.mockRejectedValueOnce(new Error('storage'))
+  await act(() => workout.finish(false))
+  expect(workout).toMatchObject({ voiceState: 'waiting', retrySave: true })
+  await act(() => workout.finish(false))
+  expect(workout).toMatchObject({ voiceState: 'waiting', ending: 'done' })
+  expect(mocks.stopDevice).toHaveBeenCalledTimes(2)
 })
 
 it('首次训练倒计时可以中止，不发送延迟启动，之后正常开始只发送一次', async () => {
@@ -349,4 +368,22 @@ it('跑步机实体暂停与恢复不回发 START 或调速指令，停止时保
   expect(mocks.startDevice).toHaveBeenCalledTimes(1)
   expect(mocks.stopDevice).not.toHaveBeenCalled()
   expect(workout.result).toMatchObject({ durationSec: 60, distanceM: 120 })
+})
+
+it('热量达标不自动停机，继续后超额不再弹出', async () => {
+  settings.calories = 10
+  try {
+    await start()
+    mocks.bike.metrics = { elapsedTime: 25, distance: 150, calories: 10 }
+    await render()
+    expect(workout.goalDue).toBe(true)
+    await act(workout.continueGoal)
+    mocks.bike.metrics = { elapsedTime: 40, distance: 180, calories: 15 }
+    await render()
+    expect(workout.goalDue).toBe(false)
+    expect(mocks.stopDevice).not.toHaveBeenCalled()
+    expect(mocks.save).not.toHaveBeenCalled()
+  } finally {
+    delete settings.calories
+  }
 })

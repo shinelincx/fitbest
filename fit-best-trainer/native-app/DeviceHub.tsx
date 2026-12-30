@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useEffect, useState } from 'react'
 import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import Svg, { Defs, LinearGradient, Path, Rect, Circle, Stop } from 'react-native-svg'
@@ -6,7 +7,7 @@ import Watch from 'lucide-react-native/icons/watch'
 import Bluetooth from 'lucide-react-native/icons/bluetooth'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import { useDevices, type DeviceState } from '../src/context/DeviceContext'
-import { DetailHeader, detailStyles as ui } from './DetailUI'
+import { DetailHeader, detailStylesFor } from './DetailUI'
 import { isSportMachine } from './showMachines'
 import { useSportMachines } from './useSportMachines'
 
@@ -54,6 +55,9 @@ function SensorArt({ watch }: { watch: boolean }) {
 
 type Props = { heartOnly?: boolean; onClose: () => void; onOpen?: (device: DeviceState) => void }
 export default function DeviceHub({ heartOnly = false, onClose, onOpen }: Props) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   const { devices, connectDevice, disconnectDevice, allScanning, allError, scanAllDevices } = useDevices()
   const [attempted, setAttempted] = useState(false)
@@ -79,7 +83,7 @@ export default function DeviceHub({ heartOnly = false, onClose, onOpen }: Props)
     else if (catalog.length) void scanAllDevices(false, catalog.map(item => item.type))
   }
   if (heartOnly && chooseSensor && !connected.length) return <View style={ui.screen}>
-    <DetailHeader title={t('心率设备')} disabled={busy} onBack={() => setChooseSensor(false)}/>
+    <DetailHeader dark={palette.dark} title={t('心率设备')} disabled={busy} onBack={() => setChooseSensor(false)}/>
     <ScrollView contentContainerStyle={styles.sensorList}>
       {['心率带 / 臂带', '智能手表'].map((label, index) =>
         <Pressable key={label} accessibilityRole="button" disabled={busy} onPress={search}
@@ -93,7 +97,7 @@ export default function DeviceHub({ heartOnly = false, onClose, onOpen }: Props)
     </ScrollView>
   </View>
   return <View style={ui.screen}>
-    <DetailHeader title={t(heartOnly ? '心率设备' : '我的设备')} disabled={busy} onBack={onClose}/>
+    <DetailHeader dark={palette.dark} title={t(heartOnly ? '心率设备' : '我的设备')} disabled={busy} onBack={onClose}/>
     {connected.length ? <ScrollView contentContainerStyle={ui.content}>
       {connected.map(d => {
         const selectable = !!onOpen && catalog.some(item => item.type === d.type)
@@ -104,7 +108,7 @@ export default function DeviceHub({ heartOnly = false, onClose, onOpen }: Props)
             <Text style={ui.section}>{d.name}</Text>
             <Text style={ui.muted}>{t('已连接')}{heartOnly ? ' · ' + (d.metrics.heartRate ? d.metrics.heartRate + ' bpm' : t('等待心率数据')) : ''}</Text>
           </Pressable>
-          {selectable && <ChevronRight size={18} color="#999"/>}
+          {selectable && <ChevronRight size={18} color={palette.muted}/>}
           <Pressable accessibilityRole="button" disabled={busy || d.running} style={styles.disconnect} onPress={() => disconnectDevice(d.type)}>
             <Text style={d.running ? ui.muted : ui.error}>{t('断开')}</Text>
           </Pressable>
@@ -123,16 +127,16 @@ export default function DeviceHub({ heartOnly = false, onClose, onOpen }: Props)
   </View>
 }
 
-const styles = StyleSheet.create({
+const stylesFor = themedStyles(palette => StyleSheet.create({
   sensorList: { paddingHorizontal: 16, paddingVertical: 26, gap: 24 },
-  sensor: { paddingVertical: 12, paddingHorizontal: 14, backgroundColor: '#fff', borderRadius: 12, minHeight: 90, flexDirection: 'row', alignItems: 'center', gap: 21 },
+  sensor: { paddingVertical: 12, paddingHorizontal: 14, backgroundColor: palette.card, borderRadius: 12, minHeight: 90, flexDirection: 'row', alignItems: 'center', gap: 21 },
   device: { flex: 1, gap: 5 },
   disconnect: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 5 },
   empty: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 9 },
   offset: { paddingTop: 82 },
-  emptyLabel: { fontSize: 15, color: '#909090' },
+  emptyLabel: { fontSize: 15, color: palette.muted },
   add: { marginHorizontal: 15, marginBottom: 20, minHeight: 60, boxShadow: '0 1px 14px rgba(0,0,0,.04)' },
   heartAdd: { marginHorizontal: 20, boxShadow: 'none' },
-  addLabel: { fontSize: 16, fontWeight: '600', color: '#131518' },
-  notice: { ...ui.error, margin: 15, textAlign: 'center' },
-})
+  addLabel: { fontSize: 16, fontWeight: '600', color: palette.text },
+  notice: { ...detailStylesFor(palette).error, margin: 15, textAlign: 'center' },
+}))

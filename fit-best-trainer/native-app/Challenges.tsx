@@ -1,3 +1,5 @@
+import { readImperial } from './workoutPreferences'
+import { themedStyles, usePalette } from './appTheme'
 import { useState } from 'react'
 import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -14,8 +16,8 @@ import { useTrainingOverview } from '../src/hooks/useTrainingOverview'
 import { currentUserId, isCloudAccount, isCloudAuthed } from '../src/utils/auth'
 import { formatDuration } from '../src/utils/stats'
 import { ShowHeader } from './ShowHeader'
-import { DetailHeader, detailStyles as ui } from './DetailUI'
-import { challenges, challengeUrl, type Challenge } from './challengeCatalog'
+import { DetailHeader, detailStylesFor } from './DetailUI'
+import { challengeDistances, challenges, challengeUrl, type Challenge } from './challengeCatalog'
 
 type Props = { navigate: (action: 'profile') => void }
 
@@ -101,12 +103,17 @@ function Emblem({ race, size = 190 }: { race: boolean; size?: number }) {
 }
 
 function ChallengeDetail({ app, onClose }: { app: Challenge; onClose: () => void }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const detail = detailFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   const insets = useSafeAreaInsets()
   const [showCourse, setShowCourse] = useState(false)
   const overview = useTrainingOverview(currentUserId(), isCloudAccount() && !isCloudAuthed())
   const entries = overview.week.filter(session => session.app === app.id)
   const duration = entries.reduce((time, item) => time + item.durationSec, 0)
+  const distances = challengeDistances(app, readImperial())
   const race = app.id === 'hyrox'
   const accent = { backgroundColor: app.color }
   const facts = [
@@ -133,16 +140,16 @@ function ChallengeDetail({ app, onClose }: { app: Challenge; onClose: () => void
 
   return <Modal animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={back}>
     {showCourse ? <SafeAreaView style={ui.screen}>
-      <DetailHeader surface="page" title={app.name + ' ' + t('挑战详情')} onBack={back}/>
+      <DetailHeader dark={palette.dark} surface="page" title={app.name + ' ' + t('挑战详情')} onBack={back}/>
       <ScrollView contentContainerStyle={ui.content}>
         <View style={ui.card}>
-          <Text style={ui.section}>{t(app.summary)}</Text>
+          <Text style={ui.section}>{t(app.summary, { distance: distances.distance })}</Text>
           {app.stations.map((exercises, index) => <View key={index} style={detail.row}>
             <View style={[detail.number, accent]}>
               <Text style={detail.tagLabel}>{String(index + 1).padStart(2, '0')}</Text>
             </View>
             <View style={[detail.info, detail.divider]}>
-              <Text style={ui.muted}>{t('跑步')} {app.runMeters} m</Text>
+              <Text style={ui.muted}>{t('跑步')} {distances.perRound}</Text>
               <Text style={detail.value}>{exercises.map(name => t(name)).join(' · ')}</Text>
             </View>
           </View>)}
@@ -158,7 +165,7 @@ function ChallengeDetail({ app, onClose }: { app: Challenge; onClose: () => void
             <ArrowLeft size={26} color="#fff" strokeWidth={2.4} />
           </Pressable>
           <Text accessibilityRole="header" style={detail.title}>{app.name} {t('挑战')}</Text>
-          <Text style={detail.subtitle}>{t(app.summary)}</Text>
+          <Text style={detail.subtitle}>{t(app.summary, { distance: distances.distance })}</Text>
           <View style={detail.tag}>
             <CalendarDays color="#fff" size={14} />
             <Text style={detail.tagLabel}>{t(app.tag)}</Text>
@@ -168,24 +175,24 @@ function ChallengeDetail({ app, onClose }: { app: Challenge; onClose: () => void
           <View style={detail.heading}>
             <Text accessibilityRole="header" style={detail.section}>{t('挑战详情')}</Text>
             <Pressable style={detail.all} accessibilityRole="button" onPress={() => setShowCourse(true)}>
-              <Text style={detail.label}>{t('查看全部')}</Text><ChevronRight color="#999" size={16} />
+              <Text style={detail.label}>{t('查看全部')}</Text><ChevronRight color={palette.muted} size={16} />
             </Pressable>
           </View>
           <View style={detail.panel}>
             {facts.map(({ Icon, label, value }) => <View key={label} style={detail.row}>
-              <View style={detail.icon}><Icon size={16} color="#17191b" /></View>
+              <View style={detail.icon}><Icon size={16} color={palette.text} /></View>
               <View style={[detail.fact, detail.divider]}>
                 <Text style={detail.label}>{t(label)}</Text>
                 <Text style={detail.value}>{value}</Text>
               </View>
             </View>)}
             <Pressable accessibilityRole="link" style={detail.row} onPress={() => void openTraining('records')}>
-              <View style={detail.icon}><ExternalLink size={17} color="#17191b" /></View>
+              <View style={detail.icon}><ExternalLink size={17} color={palette.text} /></View>
               <View style={detail.fact}>
                 <Text style={detail.label}>{t('相关记录')}</Text>
                 <Text style={detail.value}>{app.name} · {t('查看记录')}</Text>
               </View>
-              <ChevronRight color="#999" size={17} />
+              <ChevronRight color={palette.muted} size={17} />
             </Pressable>
           </View>
           {overview.failed && <Pressable accessibilityRole="button" onPress={overview.retry} style={detail.retry}>
@@ -206,15 +213,19 @@ function ChallengeDetail({ app, onClose }: { app: Challenge; onClose: () => void
 }
 
 export default function Challenges({ navigate }: Props) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   const { t } = useTranslation()
   const [selected, setSelected] = useState<Challenge>()
+  const imperial = readImperial()
+  const summary = (app: Challenge) => t(app.summary, { distance: challengeDistances(app, imperial).distance })
   return <View style={styles.page}>
     <ShowHeader title={t('挑战')} onProfile={() => navigate('profile')} />
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       {challenges.map(app => <View key={app.id}>
         <Text style={styles.section} accessibilityRole="header">{t(app.section)}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={app.name + ' ' + t('挑战') + ' · ' + t('查看详情')}
-          accessibilityHint={t(app.summary)} onPress={() => setSelected(app)}
+          accessibilityHint={summary(app)} onPress={() => setSelected(app)}
           style={({ pressed }) => [styles.card, { backgroundColor: app.color }, pressed && styles.pressed]}>
           <View style={styles.tag}>
             <Trophy color="#fff" size={13} />
@@ -222,7 +233,7 @@ export default function Challenges({ navigate }: Props) {
           </View>
           <Emblem race={app.id === 'hyrox'} size={140} />
           <Text style={styles.title}>{app.name} {t('挑战')}</Text>
-          <Text style={styles.subtitle}>{t(app.summary)}</Text>
+          <Text style={styles.subtitle}>{summary(app)}</Text>
           <View style={styles.start}>
             <Text style={styles.action}>{t('查看详情')}</Text>
           </View>
@@ -233,10 +244,10 @@ export default function Challenges({ navigate }: Props) {
   </View>
 }
 
-const detail = StyleSheet.create({
+const detailFor = themedStyles(palette => StyleSheet.create({
   number: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   retry: { paddingVertical: 12, minHeight: 44 },
-  notice: { color: '#686868', fontSize: 12, lineHeight: 18, textAlign: 'center', marginBottom: 10 },
+  notice: { color: palette.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginBottom: 10 },
   info: { flex: 1, gap: 5, paddingVertical: 6 },
   hero: { paddingHorizontal: 27, paddingBottom: 30 },
   emblem: { alignSelf: 'center' },
@@ -249,25 +260,25 @@ const detail = StyleSheet.create({
   tagLabel: { fontSize: 14, fontWeight: '500', color: '#fff' },
   content: { paddingHorizontal: 15, paddingBottom: 16 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 64, paddingTop: 12 },
-  section: { fontSize: 17, fontWeight: '800', color: '#111' },
+  section: { fontSize: 17, fontWeight: '800', color: palette.text },
   all: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
-  panel: { backgroundColor: '#fff', borderRadius: 11, paddingHorizontal: 20, paddingBottom: 2 },
+  panel: { backgroundColor: palette.card, borderRadius: 11, paddingHorizontal: 20, paddingBottom: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   icon: { alignSelf: 'flex-start', marginTop: 16, height: 33, width: 33, borderRadius: 10, alignItems: 'center',
-    justifyContent: 'center', backgroundColor: '#f4f4f4' },
+    justifyContent: 'center', backgroundColor: palette.subtle },
   fact: { flex: 1, gap: 5, paddingTop: 15, paddingBottom: 12, minHeight: 74 },
-  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#eaeaea' },
-  label: { fontSize: 12, color: '#959595' },
-  value: { fontWeight: '800', fontSize: 15, lineHeight: 22, color: '#080808' },
-  footer: { backgroundColor: '#fff', paddingTop: 12, paddingHorizontal: 20, boxShadow: '0 -3px 16px #00000009' },
+  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
+  label: { fontSize: 12, color: palette.muted },
+  value: { fontWeight: '800', fontSize: 15, lineHeight: 22, color: palette.text },
+  footer: { backgroundColor: palette.card, paddingTop: 12, paddingHorizontal: 20, boxShadow: '0 -3px 16px #00000009' },
   start: { flexDirection: 'row', gap: 8, borderRadius: 11, minHeight: 54, justifyContent: 'center', alignItems: 'center' },
   startText: { color: '#fff', fontSize: 16, fontWeight: '500' },
-})
+}))
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#f8f8f8' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.page },
   content: { paddingHorizontal: 15, paddingTop: 9, paddingBottom: 24, gap: 16 },
-  section: { color: '#191b1d', fontWeight: '800', fontSize: 15, lineHeight: 22, marginBottom: 10 },
+  section: { color: palette.text, fontWeight: '800', fontSize: 15, lineHeight: 22, marginBottom: 10 },
   card: { alignItems: 'center', borderRadius: 20, paddingTop: 25, paddingBottom: 21 },
   tag: { position: 'absolute', top: 15, left: 19, flexDirection: 'row', alignItems: 'center', gap: 5,
     borderRadius: 5, backgroundColor: '#ffffff33', minHeight: 23, paddingHorizontal: 10 },
@@ -278,4 +289,4 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderRadius: 28 },
   pressed: { opacity: 0.8 },
   action: { color: '#070707', fontSize: 16, fontWeight: '700' },
-})
+}))

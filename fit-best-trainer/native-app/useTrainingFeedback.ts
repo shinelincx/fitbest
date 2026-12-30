@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { AppState, Vibration } from 'react-native'
 import { useAudioPlayer } from 'expo-audio'
 import { getPrefs } from '../src/utils/prefs'
+import { readDisplay } from './displayPrefs'
 import work from './sounds/work.wav'
 import rest from './sounds/rest.wav'
 import complete from './sounds/complete.wav'
@@ -16,7 +17,8 @@ export function useTrainingFeedback(cue: keyof typeof tones | undefined) {
     if (!cue || AppState.currentState !== 'active') return
     const prefs = getPrefs()
     if (prefs.vibration) Vibration.vibrate(cue === 'rest' ? 60 : cue === 'work' ? 120 : [0, 120, 80, 120])
-    if (prefs.sound) {
+    // The spoken finish cue replaces the completion tone, but not vibration.
+    if (prefs.sound && !(cue === 'complete' && readDisplay().voice)) {
       player.replace(tones[cue])
       player.play()
     }

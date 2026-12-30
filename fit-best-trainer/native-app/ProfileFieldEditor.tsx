@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useRef, useState } from 'react'
 import { Image, Keyboard, Linking, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -29,6 +30,8 @@ function initialDraft(account: Account, field: IdentityField, today: Date) {
 }
 
 export default function ProfileFieldEditor({ account, field, today, onClose, onSaved }: Props) {
+  const palette = usePalette()
+  const s = stylesFor(palette)
   const { t } = useTranslation()
   const { height } = useWindowDimensions()
   const { bottom } = useSafeAreaInsets()
@@ -112,19 +115,19 @@ export default function ProfileFieldEditor({ account, field, today, onClose, onS
     ? '调整年龄将更新出生年份，月日保持不变' : '这些信息将用于完善你的个人健身资料'
   const fieldHeight = Math.min(765, Math.round(height * 0.785))
   return <BottomSheet disabled={busy} avoidKeyboard={nickname} onClose={onClose}
-    style={[s.sheet, { height: nickname ? 415 : fieldHeight, paddingTop: nickname ? 54 : 48, backgroundColor: nickname ? '#f8f8f8' : 'white',
+    style={[s.sheet, { height: nickname ? 415 : fieldHeight, paddingTop: nickname ? 54 : 48, backgroundColor: nickname ? palette.page : palette.card,
       paddingBottom: Math.max(14, 40 - bottom) }]}>{close => <>
     <Pressable accessibilityRole="button" accessibilityLabel={t('关闭')} disabled={busy} hitSlop={10}
-      onPress={() => { Keyboard.dismiss(); close() }} style={s.close}><X size={14} color="#111"/></Pressable>
+      onPress={() => { Keyboard.dismiss(); close() }} style={s.close}><X size={14} color={palette.text}/></Pressable>
     <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit style={s.title}>{title}</Text>
     <Text style={s.description} numberOfLines={2} adjustsFontSizeToFit>{t(description)}</Text>
     <View style={[s.body, editing === 'gender' && s.genderBody]} pointerEvents={busy ? 'none' : 'auto'}>
       {editing === 'nickname' ? <View style={s.inputRow}>
-        <TextInput autoFocus accessibilityLabel={t('昵称')} style={s.input} selectionColor={accent}
+        <TextInput keyboardAppearance={palette.dark ? 'dark' : 'light'} autoFocus accessibilityLabel={t('昵称')} style={s.input} selectionColor={accent}
           value={draft} onChangeText={update} maxLength={20} returnKeyType="done" editable={!busy}
           onSubmitEditing={() => void submit()}/>
         {!!draft && <Pressable accessibilityRole="button" accessibilityLabel={t('清空')} hitSlop={10}
-          style={s.clear} onPress={() => update('')}><X color="#fff" size={16}/></Pressable>}
+          style={s.clear} onPress={() => update('')}><X color={palette.card} size={16}/></Pressable>}
       </View> : editing === 'gender' ? genders.map(([key, Icon]) => {
         const selected = (account.gender ?? 'other') === key
         const label = t(genderLabels[key])
@@ -132,7 +135,7 @@ export default function ProfileFieldEditor({ account, field, today, onClose, onS
           accessibilityLabel={label} disabled={busy} onPress={() => void submit(key === 'other' ? '' : key)}
           style={[s.gender, selected && s.selected]}>
           <View style={[s.symbol, selected && s.symbolSelected]}>
-            <Icon size={23} color={selected ? accent : '#999'}/>
+            <Icon size={23} color={selected ? accent : palette.muted}/>
           </View>
           <Text style={[s.genderText, selected && s.white]}>{label}</Text>
         </Pressable>
@@ -145,7 +148,7 @@ export default function ProfileFieldEditor({ account, field, today, onClose, onS
       </> : editing === 'birthDate' ? <>
         {Platform.OS === 'android' && <Pressable accessibilityRole="button" accessibilityLabel={t('选择日期')}
           style={s.dateButton} onPress={() => setDateOpen(true)}><Text style={s.dateText}>{date || t('选择日期')}</Text></Pressable>}
-        {(dateOpen || Platform.OS === 'ios') && <DateTimePicker mode="date" themeVariant="light" value={birthdayValue(date)}
+        {(dateOpen || Platform.OS === 'ios') && <DateTimePicker themeVariant={palette.dark ? 'dark' : 'light'} mode="date" value={birthdayValue(date)}
           minimumDate={new Date(1900, 0, 1)} maximumDate={today} display={Platform.OS === 'ios' ? 'spinner' : 'default'}
           onValueChange={(_, day) => { setDateOpen(false); setDate(localBirthday(day)); setError('') }}
           onDismiss={() => setDateOpen(false)}/>}
@@ -162,40 +165,40 @@ export default function ProfileFieldEditor({ account, field, today, onClose, onS
   </>}</BottomSheet>
 }
 
-const s = StyleSheet.create({
+const stylesFor = themedStyles(palette => StyleSheet.create({
   actions: { backgroundColor: 'transparent', paddingHorizontal: 23, gap: 7 },
-  actionGroup: { borderRadius: 13, overflow: 'hidden', backgroundColor: '#eee' },
+  actionGroup: { borderRadius: 13, overflow: 'hidden', backgroundColor: palette.subtle },
   option: { minHeight: 55, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 8 },
-  optionBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#fff' },
-  optionText: { color: '#007aff', fontSize: 20, textAlign: 'center' },
-  alert: { backgroundColor: 'white', borderRadius: 13, padding: 12, gap: 8, alignItems: 'center' },
+  optionBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: palette.line },
+  optionText: { color: palette.dark ? '#86bdff' : '#005fce', fontSize: 20, textAlign: 'center' },
+  alert: { backgroundColor: palette.card, borderRadius: 13, padding: 12, gap: 8, alignItems: 'center' },
   preview: { width: 72, height: 72, borderRadius: 36 },
-  message: { color: '#232323', fontSize: 15, textAlign: 'center' },
-  link: { padding: 8, color: '#007aff', fontSize: 16 },
-  sheet: { paddingHorizontal: 15, borderTopLeftRadius: 12, borderTopRightRadius: 12 },
+  message: { color: palette.text, fontSize: 15, textAlign: 'center' },
+  link: { padding: 8, color: palette.dark ? '#86bdff' : '#005fce', fontSize: 16 },
+  sheet: { backgroundColor: palette.card, paddingHorizontal: 15, borderTopLeftRadius: 12, borderTopRightRadius: 12 },
   close: { position: 'absolute', top: 18, right: 20, width: 30, height: 30, borderRadius: 15,
-    backgroundColor: '#ededed', alignItems: 'center', justifyContent: 'center', zIndex: 2 },
-  title: { textAlign: 'center', fontWeight: '900', color: '#08090a', fontSize: 22, lineHeight: 33, marginHorizontal: 20 },
-  description: { color: '#999', fontSize: 14, lineHeight: 20, textAlign: 'center', marginHorizontal: 16, marginTop: 13 },
+    backgroundColor: palette.subtle, alignItems: 'center', justifyContent: 'center', zIndex: 2 },
+  title: { textAlign: 'center', fontWeight: '900', color: palette.text, fontSize: 22, lineHeight: 33, marginHorizontal: 20 },
+  description: { color: palette.muted, fontSize: 14, lineHeight: 20, textAlign: 'center', marginHorizontal: 16, marginTop: 13 },
   body: { flex: 1, justifyContent: 'center' },
-  inputRow: { backgroundColor: '#fff', borderRadius: 6, minHeight: 60, marginTop: 14, justifyContent: 'center' },
-  input: { height: 60, fontSize: 22, color: '#171719', fontWeight: '500', paddingHorizontal: 43, textAlign: 'center' },
+  inputRow: { backgroundColor: palette.subtle, borderRadius: 6, minHeight: 60, marginTop: 14, justifyContent: 'center' },
+  input: { height: 60, fontSize: 22, color: palette.text, fontWeight: '500', paddingHorizontal: 43, textAlign: 'center' },
   clear: { position: 'absolute', right: 12, width: 24, height: 24, borderRadius: 12, alignItems: 'center',
-    justifyContent: 'center', backgroundColor: '#ccc' },
+    justifyContent: 'center', backgroundColor: palette.muted },
   genderBody: { gap: 15, paddingBottom: 36, paddingTop: 15 },
   gender: { flexShrink: 1, height: 115, flexDirection: 'row', alignItems: 'center', gap: 17,
-    paddingHorizontal: 15, borderWidth: 1, borderColor: '#f6f6f6', borderRadius: 8 },
+    paddingHorizontal: 15, borderWidth: 1, borderColor: palette.line, borderRadius: 8 },
   selected: { backgroundColor: accent, borderColor: accent },
-  symbol: { width: 42, height: 42, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f8f8f8' },
+  symbol: { width: 42, height: 42, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.subtle },
   symbolSelected: { backgroundColor: '#fff' },
-  genderText: { fontSize: 16, fontWeight: '800', color: '#191919', flexShrink: 1 },
+  genderText: { fontSize: 16, fontWeight: '800', color: palette.text, flexShrink: 1 },
   white: { color: 'white' },
   dateLink: { minHeight: 42, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', paddingHorizontal: 15 },
-  dateLabel: { color: '#777', fontSize: 14 },
+  dateLabel: { color: palette.muted, fontSize: 14 },
   dateButton: { alignSelf: 'center', padding: 18 },
-  dateText: { fontSize: 25, fontWeight: '700', color: '#171719' },
-  error: { color: '#bc2236', fontSize: 14, textAlign: 'center', marginVertical: 6 },
+  dateText: { fontSize: 25, fontWeight: '700', color: palette.text },
+  error: { color: palette.accent, fontSize: 14, textAlign: 'center', marginVertical: 6 },
   confirm: { backgroundColor: accent, borderRadius: 10, height: 60, justifyContent: 'center', alignItems: 'center' },
   confirmText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   pressed: { opacity: 0.57 },
-})
+}))

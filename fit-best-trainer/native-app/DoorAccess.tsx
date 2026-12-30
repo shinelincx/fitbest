@@ -1,3 +1,4 @@
+import { localDateTime } from './localDateTime'
 import CreditCard from 'lucide-react-native/icons/credit-card'
 import ShieldCheck from 'lucide-react-native/icons/shield-check'
 import ScanFace from 'lucide-react-native/icons/scan-face'
@@ -192,7 +193,7 @@ export default function DoorAccess({ onClose, onLogin }: { onClose: () => void; 
             <Text style={[d.section, styles.info]}>{item.gym_name}</Text>
             <Text style={d.muted}>{t(doorStatusLabels[item.state] ?? item.state)}</Text>
           </View>
-          {item.expires_at && <Text style={d.muted}>{t('截止')} {new Date(item.expires_at).toLocaleString()}</Text>}
+          {item.expires_at && <Text style={d.muted}>{t('截止')} {localDateTime(new Date(item.expires_at))}</Text>}
         </View>)}
       </> : null}
   </ServicePage>

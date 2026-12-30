@@ -1,6 +1,8 @@
+import { paletteFor, PaletteContext } from './appTheme'
 import { registerRootComponent } from 'expo'
+import { readDisplay } from './displayPrefs'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, AppState, BackHandler, Dimensions, KeyboardAvoidingView, Platform, Pressable, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import LaunchScreen from './LaunchScreen'
 import { TabIcon, type QuickMode } from './SportIcons'
@@ -21,6 +23,7 @@ import type { CatalogKind } from './exploreCatalog'
 import type { MachineSession, MachineType } from '../src/types'
 import type { TrainingSettings } from './useMachineWorkout'
 import { useTranslation } from 'react-i18next'
+import { refreshSystemLanguage } from '../src/i18n'
 import Account from './Account'
 import Equipment from './Equipment'
 import Home from './Home'
@@ -32,12 +35,15 @@ import Records from './Records'
 import MachineResult from './MachineResult'
 import WorkoutFontProvider from './WorkoutFontProvider'
 import Security from './Security'
+import DataManagement from './DataManagement'
+import Identities from './Identities'
 import Settings from './Settings'
 import { AutomaticUpdate } from './UpdatePrompt'
 import { authenticatedOwner, initializeSession } from './session'
 import { subscribeToSessionCleared } from '../src/api/clientPlatform.native'
 import { DeviceProvider } from '../src/context/DeviceContext'
 import { useRootOrientation } from './useWorkoutOrientation'
+import { isPhoneScreen } from './workoutOrientation'
 
 const tabs = [
   { key: 'home', label: '运动' },
@@ -48,13 +54,14 @@ const tabs = [
 
 type Tab = typeof tabs[number]['key']
 // Keep the native route list explicit. A visual placeholder must never lead to a different service.
-type Screen = Tab | 'profile' | 'scan' | 'settings' | 'goals' | 'records'
+type Screen = Tab | 'profile' | 'scan' | 'deleteAccount' | 'backup' | 'loginMethods' | 'settings' | 'goals' | 'records'
   | 'devices' | 'heart' | 'target' | 'power' | 'custom' | 'explore' | 'myPlans' | 'report'
 
 function MemberApp({ launching, expired, onLogout }: {
   launching: boolean; expired: boolean; onLogout: () => void
 }) {
   const { t } = useTranslation()
+  const [dark, setDark] = useState(() => readDisplay().dark)
   const [stack, setStack] = useState<Screen[]>(['home'])
   const [home, setHome] = useState<{ visit: number; machine?: MachineType }>({ visit: 0 })
   const [watch, setWatch] = useState(false)
@@ -119,11 +126,11 @@ function MemberApp({ launching, expired, onLogout }: {
       case 'explore': {
         if (!explore) return null
         const { machine, kind } = explore
-        const start = (content: Pick<TrainingSettings, 'course' | 'scenicUrl'>, duration?: number) =>
+        const start = (content: Pick<TrainingSettings, 'course' | 'scenicUrl' | 'scenicSegments'>, duration?: number) =>
           setInlineWorkout({ machine, settings: { mode: duration ? 'time' : 'free', interval: INTERVAL_PRESETS[0], seconds: duration || 0, distance: 0, ...content } })
         return kind === 'interval' || kind === 'program'
           ? <CourseList key={machine + kind} machine={machine} kind={kind} onClose={back} onWatch={() => setWatch(true)} onStart={course => start({ course })}/>
-          : <Explore machine={machine} kind={kind} onClose={back} onWatch={() => setWatch(true)} onStart={(scenicUrl, duration) => start({ scenicUrl }, duration)}/>
+          : <Explore machine={machine} kind={kind} onClose={back} onWatch={() => setWatch(true)} onStart={(scenicUrl, duration, scenicSegments) => start({ scenicUrl, scenicSegments }, duration)}/>
       }
       case 'heart': return <DeviceHub heartOnly onClose={back} />
       case 'devices': return <DeviceHub onClose={back} onOpen={device => {
@@ -143,7 +150,10 @@ function MemberApp({ launching, expired, onLogout }: {
         back()
         setInlineWorkout({ machine })
       }} />
-      case 'settings': return <Settings onClose={back} onLogout={onLogout} />
+      case 'backup': return <DataManagement onClose={back} />
+      case 'loginMethods': return <Identities onClose={back} onLogin={onLogout} />
+      case 'deleteAccount': return <Security deletion onClose={back} onLogin={onLogout} onLogout={onLogout} onData={() => navigate('backup')} onIdentities={() => navigate('loginMethods')}/>
+      case 'settings': return <Settings heartPickerOpen={watch} onTheme={() => setDark(readDisplay().dark)} onDelete={() => navigate('deleteAccount')} onHeart={() => setWatch(true)} onClose={back} onLogout={onLogout} />
       case 'goals': return <DailyGoals onClose={back} />
       case 'plan': return <CyclingPlans onProfile={() => navigate('profile')} />
       case 'myPlans': return <CyclingPlans onProfile={back} onClose={back} />
@@ -153,23 +163,30 @@ function MemberApp({ launching, expired, onLogout }: {
     }
   })()
 
+  const palette = paletteFor(dark)
   const whiteTop = !['plan', 'home', 'health', 'challenge', 'profile', 'devices', 'records', 'goals'].includes(screen)
-  return <SafeAreaView edges={screen === 'explore' || screen === 'scan' ? ['left', 'right'] : undefined}
-    style={[styles.app, whiteTop && styles.white]} accessibilityElementsHidden={launching}
+  // The Android notch can still be reported on the side after a landscape workout.
+  // Use the window for rotation, but the physical screen to exclude split-screen tablets.
+  const { width, height } = useWindowDimensions()
+  const portraitPhone = Platform.OS === 'android' && width <= height && isPhoneScreen(Dimensions.get('screen'), false)
+  const fullScreen = screen === 'explore' || screen === 'scan'
+  return <PaletteContext.Provider value={palette}>
+  <SafeAreaView edges={fullScreen ? ['left', 'right'] : portraitPhone ? ['top', 'bottom'] : undefined}
+    style={[styles.app, whiteTop && styles.white, dark && { backgroundColor: palette.page }]} accessibilityElementsHidden={launching}
     importantForAccessibility={launching ? 'no-hide-descendants' : 'auto'} pointerEvents={launching ? 'none' : 'auto'}>
-    <StatusBar barStyle="dark-content" />
+    <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
     {!expired && <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {content}
     </KeyboardAvoidingView>}
     {!expired && <AutomaticUpdate idle={!launching && screen === 'home' && !watch && !inlineWorkout} />}
-    {!expired && tabs.some(tab => tab.key === screen) && <View accessibilityRole="tablist" style={styles.navigation}>
+    {!expired && tabs.some(tab => tab.key === screen) && <View accessibilityRole="tablist" style={[styles.navigation, { backgroundColor: palette.card }]}>
       {tabs.map(({ key, label }) => {
         const active = key === screen
         return <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: active }}
           onPress={() => { if (!active) { setRecordId(undefined); setStack(key === 'home' ? ['home'] : ['home', key]) } }}
           style={styles.tab}>
           <TabIcon name={key} active={active} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, active && styles.selected]}>{t(label)}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, active && styles.selected, { color: active ? palette.text : palette.muted }]}>{t(label)}</Text>
         </Pressable>
       })}
     </View>}
@@ -185,11 +202,12 @@ function MemberApp({ launching, expired, onLogout }: {
           setStack(saved ? ['home', 'report'] : ['home'])
         }}/>
     </View>}
-    {!expired && watch && <SafeAreaView style={[StyleSheet.absoluteFill, styles.white]} accessibilityViewIsModal>
-      <StatusBar barStyle="dark-content" />
+    {!expired && watch && <SafeAreaView style={[StyleSheet.absoluteFill, { backgroundColor: palette.page }]} accessibilityViewIsModal>
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       <DeviceHub heartOnly onClose={() => setWatch(false)} />
     </SafeAreaView>}
   </SafeAreaView>
+  </PaletteContext.Provider>
 }
 
 type SessionRoute = 'starting' | 'failed' | 'login' | 'recover' | { owner: string; expired: boolean }
@@ -211,6 +229,7 @@ export function Root() {
     })
     const foreground = AppState.addEventListener('change', state => {
       if (state !== 'active') return
+      void refreshSystemLanguage().catch(() => { /* Keep the last working language until the next foreground. */ })
       const owner = authenticatedOwner()
       setRoute(current => {
         if (typeof current === 'object' && current.owner !== owner) return { ...current, expired: true }
@@ -267,10 +286,10 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 22, gap: 16, backgroundColor: '#fff' },
   notice: { minHeight: 46, paddingHorizontal: 18, backgroundColor: '#fcefe9', alignItems: 'center', justifyContent: 'center' },
-  navigation: { backgroundColor: '#fff', flexDirection: 'row' },
+  navigation: { flexDirection: 'row' },
   tab: { flex: 1, minHeight: 60, justifyContent: 'center', alignItems: 'center', gap: 4 },
-  selected: { color: '#000', fontWeight: '600' },
-  label: { color: '#777', fontSize: 10, fontWeight: '500', lineHeight: 13 },
+  selected: { fontWeight: '600' },
+  label: { fontSize: 10, fontWeight: '500', lineHeight: 13 },
   activeLabel: { color: '#a93217', fontSize: 13, fontWeight: '700' },
 })
 

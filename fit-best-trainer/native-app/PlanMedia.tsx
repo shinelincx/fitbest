@@ -10,6 +10,7 @@ import { exerciseMedia, type Schedule } from './planModel'
 function Clip({ uri }: { uri: string }) {
   const { t } = useTranslation()
   const player = useVideoPlayer({ uri, useCaching: true }, video => {
+    video.keepScreenOnWhilePlaying = false
     video.muted = true
     video.loop = true
     video.play()

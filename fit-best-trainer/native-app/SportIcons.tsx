@@ -1,17 +1,19 @@
+import { usePalette } from './appTheme'
 import { StyleSheet, View } from 'react-native'
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg'
 import type { MachineType } from '../src/types'
 
 export type SportTab = 'home' | 'plan' | 'challenge' | 'health'
 export function TabIcon({ name, active }: { name: SportTab; active: boolean }) {
-  const ink = active ? '#000' : '#808080'
+  const palette = usePalette()
+  const ink = active ? palette.text : palette.muted
   const fill = active ? ink : 'none'
   return <Svg width={22} height={22} viewBox="0 0 24 24" stroke={ink} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" fill={fill}>
     {name === 'home' && <Path d="M2.3 7.2 12 2.1l9.7 5.1V21.5H15V15H9v6.5H2.3zM9 21.5h6" />}
     {name === 'plan' && <>
       <Rect x={2.6} y={4.3} width={18.8} height={17.3} rx={1.6} />
       <Path d="M7.4 2v3M16.6 2v3" />
-      <Path d="M3.5 9h17" stroke={active ? '#fff' : ink} strokeWidth={1.3}/>
+      <Path d="M3.5 9h17" stroke={active ? palette.card : ink} strokeWidth={1.3}/>
     </>}
     {name === 'challenge' && <>
       <Path d="M6.6 2h10.8v8a5.4 5.4 0 0 1-10.8 0Z"/>

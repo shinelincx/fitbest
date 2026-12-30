@@ -1,3 +1,5 @@
+import { themedStyles, usePalette } from './appTheme'
+import { clockLabel, readDisplay } from './displayPrefs'
 import { useState, type ReactNode } from 'react'
 import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -24,7 +26,7 @@ import { recordDate, recordKey } from './recordDetails'
 import { RecordDetail } from './Records'
 import DailyGoals, { MetricIcon } from './DailyGoals'
 import { ShowHeader } from './ShowHeader'
-import { DetailHeader, detailStyles as ui } from './DetailUI'
+import { DetailHeader, detailStylesFor } from './DetailUI'
 type Overview = ReturnType<typeof useSportOverview>
 
 type Props = {
@@ -38,12 +40,13 @@ const rings = [
 ]
 
 function Rings({ size, values }: { size: number; values?: { progress: number }[] }) {
+  const palette = usePalette()
   return <Svg width={size} height={size} viewBox="0 0 160 160" accessible={false}>
     {rings.map(({ radius, track, color }, index) => {
       const progress = values ? values[index].progress : (3 - index) / 4
       const length = 2 * Math.PI * radius
       return <G key={color} fill="none" strokeWidth={17}>
-        <Circle cx={80} cy={80} r={radius} stroke={track} />
+        <Circle cx={80} cy={80} r={radius} stroke={palette.dark ? color + '32' : track} />
         {progress > 0 && <Circle cx={80} cy={80} r={radius} stroke={color} strokeLinecap="round"
           transform="rotate(-90 80 80)" strokeDasharray={progress < 1 ? [length * progress, length] : undefined} />}
       </G>
@@ -52,8 +55,10 @@ function Rings({ size, values }: { size: number; values?: { progress: number }[]
 }
 
 function Heading({ icon, label }: { icon: ReactNode; label: string }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
   return <View style={styles.heading}>
-    {icon}<Text style={styles.title}>{label}</Text><ChevronRight size={18} strokeWidth={2} color="#949494" />
+    {icon}<Text style={styles.title}>{label}</Text><ChevronRight size={18} strokeWidth={2} color={palette.muted} />
   </View>
 }
 
@@ -69,7 +74,6 @@ function dailyValue(key: ActivityField, value?: number) {
   return Number(value.toFixed(1))
 }
 
-const pad = (value: number) => String(value).padStart(2, '0')
 function dayOffset(date: Date, days: number) {
   const target = new Date(date)
   target.setDate(target.getDate() + days)
@@ -78,16 +82,22 @@ function dayOffset(date: Date, days: number) {
 }
 
 function HourBars({ hours, color, large = false }: { hours: number[]; color: string; large?: boolean }) {
+  const palette = usePalette()
+  const daily = dailyFor(palette)
   const peak = Math.max(...hours, 1)
+  const hour12 = readDisplay().hour12
+  const ticks = large ? [0, 6, 12, 18, 24] : [0, 24]
   return <View style={large ? undefined : daily.spark}>
     <View style={[daily.bars, large && daily.barsLarge]}>
       {hours.map((value, index) => <View key={index} style={[daily.bar, {
-        height: value > 0 ? `${100 * value / peak}%` : 4, backgroundColor: value > 0 ? color : '#eee',
+        height: value > 0 ? `${100 * value / peak}%` : 4, backgroundColor: value > 0 ? color : palette.line,
       }]} />)}
     </View>
     <View style={daily.axis}>
-      {(large ? ['00:00', '06:00', '12:00', '18:00', '24:00'] : ['00:00', '24:00']).map(time =>
-        <Text key={time} style={daily.caption}>{time}</Text>)}
+      {ticks.map(hour =>
+        <Text key={hour} style={daily.caption}>{hour12
+          ? (hour % 12 || 12) + (hour >= 12 && hour < 24 ? ' PM' : ' AM')
+          : String(hour).padStart(2, '0') + ':00'}</Text>)}
     </View>
   </View>
 }
@@ -95,6 +105,9 @@ function HourBars({ hours, color, large = false }: { hours: number[]; color: str
 type ActivityDay = ReturnType<typeof activityWeek>[number]
 
 function MetricChart({ metric }: { metric: ActivityDay['metrics'][number] }) {
+  const palette = usePalette()
+  const daily = dailyFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   const color = rings[metric.key === 'calories' ? 0 : metric.key === 'steps' ? 1 : 2].color
   if (metric.value === undefined && metric.key === 'steps') return <View style={daily.empty}>
@@ -112,10 +125,13 @@ function MetricChart({ metric }: { metric: ActivityDay['metrics'][number] }) {
 function DietDetail({ overview, today, onBack, onCalories }: {
   overview: Overview; today: ActivityDay; onBack: () => void; onCalories: () => void
 }) {
+  const palette = usePalette()
+  const daily = dailyFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   const energy = today.metrics[0]
   return <>
-    <DetailHeader surface="page" title={t('饮食')} onBack={onBack} />
+    <DetailHeader dark={palette.dark} surface="page" title={t('饮食')} onBack={onBack} />
     <ScrollView contentContainerStyle={daily.page}>
       <Text style={ui.muted}>{recordDate(today.date)}</Text>
       <View style={ui.card}>
@@ -134,7 +150,7 @@ function DietDetail({ overview, today, onBack, onCalories }: {
         <View style={ui.row}>
           <Flame size={18} color="#ff6e1a" fill="#ff6e1a" />
           <Text style={[ui.section, daily.flex]}>{t('今日消耗')}</Text>
-          <ChevronRight size={18} color="#949494" />
+          <ChevronRight size={18} color={palette.muted} />
         </View>
         <Text style={daily.value}>{overview.loading ? '—' : dailyValue('calories', energy.value)} <Text style={daily.unit}>{t('千卡')}</Text></Text>
         <MetricChart metric={energy} />
@@ -152,6 +168,9 @@ function DailyTraining({ overview, today, targets, onTargetsChange, onClose, ini
   overview: Overview; onClose: () => void; initial: DailyPage
   today: ActivityDay; targets: DailyGoalValues; onTargetsChange: (values: DailyGoalValues) => void
 }) {
+  const palette = usePalette()
+  const daily = dailyFor(palette)
+  const ui = detailStylesFor(palette)
   const { t } = useTranslation()
   const [selected, setSelected] = useState(overview.time)
   const catalog = useSportMachines()
@@ -182,15 +201,15 @@ function DailyTraining({ overview, today, targets, onTargetsChange, onClose, ini
         : initial === 'diet' && !detail ? <DietDetail overview={overview} today={today} onBack={back}
           onCalories={() => { setSelected(overview.time); setDetail('calories') }} />
         : <>
-        <DetailHeader surface="page" title={metric ? t(dailyLabels[metric.key].name) : recordDate(selected)} onBack={back}
+        <DetailHeader dark={palette.dark} surface="page" title={metric ? t(dailyLabels[metric.key].name) : recordDate(selected)} onBack={back}
           right={!metric ? <>
             <Pressable style={daily.button} accessibilityRole="button" accessibilityLabel={t('选择日期')}
-              onPress={() => setPicking(value => !value)}><ClipboardList size={23} color="#111" strokeWidth={1.7} /></Pressable>
+              onPress={() => setPicking(value => !value)}><ClipboardList size={23} color={palette.text} strokeWidth={1.7} /></Pressable>
             <Pressable style={daily.button} accessibilityRole="button" accessibilityLabel={t('每日目标')}
-              onPress={() => { setPicking(false); setGoals(true) }}><Settings size={23} color="#111" strokeWidth={1.7} /></Pressable>
+              onPress={() => { setPicking(false); setGoals(true) }}><Settings size={23} color={palette.text} strokeWidth={1.7} /></Pressable>
           </> : undefined} />
         {picking && <>
-          <DateTimePicker value={selected} maximumDate={overview.time} mode="date"
+          <DateTimePicker themeVariant={palette.dark ? 'dark' : 'light'} value={selected} maximumDate={overview.time} mode="date"
             display={Platform.OS === 'ios' ? 'spinner' : 'default'}
             onChange={(event, date) => {
               if (Platform.OS !== 'ios') setPicking(false)
@@ -208,15 +227,15 @@ function DailyTraining({ overview, today, targets, onTargetsChange, onClose, ini
             <View style={ui.card}>
               <View style={daily.dateControls}>
                 <Pressable accessibilityRole="button" accessibilityLabel={recordDate(previous)} style={daily.button} onPress={() => setSelected(previous)}>
-                  <ChevronLeft size={20} color="#111" />
+                  <ChevronLeft size={20} color={palette.text} />
                 </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel={t('选择日期')} style={daily.datePicker} onPress={() => setPicking(value => !value)}>
                   <Text style={ui.section}>{recordDate(selected)}</Text>
-                  <CalendarDays size={17} color="#929292" />
+                  <CalendarDays size={17} color={palette.muted} />
                 </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel={recordDate(next)} style={daily.button} disabled={next > overview.time}
                   onPress={() => setSelected(next)}>
-                  <ChevronRight size={20} color={next > overview.time ? '#ddd' : '#111'} />
+                  <ChevronRight size={20} color={next > overview.time ? palette.line : palette.text} />
                 </Pressable>
               </View>
               <Text style={daily.value}>{overview.loading ? '—' : dailyValue(metric.key, metric.value)} <Text style={daily.unit}>{t(dailyLabels[metric.key].unit)}</Text></Text>
@@ -235,10 +254,10 @@ function DailyTraining({ overview, today, targets, onTargetsChange, onClose, ini
                     {!!item.bluetoothName && <Text style={ui.muted} numberOfLines={1} ellipsizeMode="middle">
                       {t('蓝牙名称')}  {item.bluetoothName}
                     </Text>}
-                    <Text style={ui.muted}>{pad(date.getHours())}:{pad(date.getMinutes())}</Text>
+                    <Text style={ui.muted}>{clockLabel(date)}</Text>
                   </View>
                   <Text style={daily.unit}>{dailyValue(metric.key, activityValue(item, metric.key))} {t(dailyLabels[metric.key].unit)}</Text>
-                  <ChevronRight size={16} color="#999" />
+                  <ChevronRight size={16} color={palette.muted} />
                 </Pressable>
               })}
             </>}
@@ -259,7 +278,7 @@ function DailyTraining({ overview, today, targets, onTargetsChange, onClose, ini
                 onPress={() => setDetail(key)}>
                 <View style={daily.top}>
                   <MetricIcon kind={key === 'durationSec' ? 'minutes' : key} />
-                  <ChevronRight size={17} color="#929292" />
+                  <ChevronRight size={17} color={palette.muted} />
                 </View>
                 <View style={daily.bottom}>
                   <View style={daily.flex}>
@@ -285,6 +304,9 @@ export default function Health(props: Props) {
 }
 
 function HealthPage({ navigate, owner }: Props & { owner: string | null }) {
+  const palette = usePalette()
+  const styles = stylesFor(palette)
+  const daily = dailyFor(palette)
   const { t, i18n } = useTranslation()
   const overview = useSportOverview(owner, false, !!owner)
   const { loading, time } = overview
@@ -299,7 +321,7 @@ function HealthPage({ navigate, owner }: Props & { owner: string | null }) {
     {loading ? <View style={styles.loading} accessible accessibilityLabel={t('正在加载…')} accessibilityState={{ busy: true }}>
       {[0, 1, 2].map(i => <View key={i} style={styles.placeholder} />)}
     </View> : <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={overview.refreshing} onRefresh={overview.retry} />}>
+      refreshControl={<RefreshControl tintColor={palette.muted} refreshing={overview.refreshing} onRefresh={overview.retry} />}>
       {overview.failed && <Pressable disabled={overview.refreshing} onPress={overview.retry} accessibilityRole="button">
         <Text style={styles.notice}>{t('部分训练记录加载失败，已显示此设备可用的记录。')} {t('重试')}</Text>
       </Pressable>}
@@ -356,7 +378,7 @@ function HealthPage({ navigate, owner }: Props & { owner: string | null }) {
   </View>
 }
 
-const daily = StyleSheet.create({
+const dailyFor = themedStyles(palette => StyleSheet.create({
   empty: { alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 48 },
   page: { paddingHorizontal: 15, paddingTop: 7, paddingBottom: 24, gap: 10 },
   dateControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -364,48 +386,48 @@ const daily = StyleSheet.create({
   button: { width: 36, height: 44, justifyContent: 'center', alignItems: 'center' },
   week: { flexDirection: 'row', marginHorizontal: -6, justifyContent: 'space-around' },
   day: { flex: 1, alignItems: 'center', gap: 7 },
-  weekday: { fontSize: 11, lineHeight: 20, color: '#989898', minWidth: 20, borderRadius: 10, textAlign: 'center' },
-  selected: { backgroundColor: '#efefef' },
+  weekday: { fontSize: 11, lineHeight: 20, color: palette.muted, minWidth: 20, borderRadius: 10, textAlign: 'center' },
+  selected: { backgroundColor: palette.subtle },
   center: { alignItems: 'center', paddingTop: 37, paddingBottom: 30 },
-  caption: { color: '#979797', fontSize: 10, lineHeight: 14 },
+  caption: { color: palette.muted, fontSize: 10, lineHeight: 14 },
   card: { minHeight: 136, padding: 17, borderRadius: 17, justifyContent: 'space-between' },
   top: { flexDirection: 'row', justifyContent: 'space-between' },
   bottom: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
-  label: { fontSize: 14, fontWeight: '700', color: '#151719' },
+  label: { fontSize: 14, fontWeight: '700', color: palette.text },
   flex: { flex: 1, gap: 9 },
-  value: { fontSize: 24, fontWeight: '800', color: '#151719' },
-  unit: { fontSize: 12, fontWeight: '500', color: '#151719' },
+  value: { fontSize: 24, fontWeight: '800', color: palette.text },
+  unit: { fontSize: 12, fontWeight: '500', color: palette.text },
   spark: { flex: 1 },
   bars: { height: 44, flexDirection: 'row', paddingHorizontal: '8%', alignItems: 'flex-end', gap: 1,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ddd' },
+    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.line },
   barsLarge: { height: 195, gap: 3, paddingHorizontal: 4 },
   bar: { flex: 1, borderTopLeftRadius: 4, borderTopRightRadius: 4, minHeight: 4 },
   axis: { flexDirection: 'row', justifyContent: 'space-between' },
-})
+}))
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#f8f8f8' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.page },
   loading: { paddingHorizontal: 15, paddingTop: 18, gap: 15, overflow: 'hidden' },
-  placeholder: { height: 220, backgroundColor: '#e9e9e9', borderRadius: 10 },
+  placeholder: { height: 220, backgroundColor: palette.subtle, borderRadius: 10 },
   content: { paddingHorizontal: 15, paddingTop: 23, paddingBottom: 24, gap: 12 },
-  card: { backgroundColor: '#fff', borderRadius: 17 },
+  card: { backgroundColor: palette.card, borderRadius: 17 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 65, paddingHorizontal: 17 },
-  title: { color: '#191b1d', fontSize: 15, fontWeight: '900', flex: 1 },
+  title: { color: palette.text, fontSize: 15, fontWeight: '900', flex: 1 },
   rings: { marginTop: 19, alignSelf: 'center' },
   metrics: { flexDirection: 'row', paddingHorizontal: 5, paddingTop: 31, paddingBottom: 37 },
   metric: { flex: 1, alignItems: 'center', gap: 6 },
-  label: { color: '#191b1d', fontSize: 12, lineHeight: 18, fontWeight: '500' },
+  label: { color: palette.text, fontSize: 12, lineHeight: 18, fontWeight: '500' },
   number: { fontSize: 20, lineHeight: 25, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  target: { color: '#949494', fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  target: { color: palette.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   totals: { flexDirection: 'row', alignItems: 'center', paddingTop: 10, paddingBottom: 30, paddingHorizontal: '9%', gap: 8 },
   stats: { gap: 36, flex: 1, paddingLeft: 4 },
   stat: { gap: 7, alignItems: 'flex-start' },
-  muted: { color: '#949494', fontSize: 10, lineHeight: 15, textAlign: 'center' },
+  muted: { color: palette.muted, fontSize: 10, lineHeight: 15, textAlign: 'center' },
   statRow: { flexDirection: 'row', gap: 7, alignItems: 'center' },
-  statValue: { flexShrink: 1, fontSize: 18, fontWeight: '700', color: '#191b1d' },
-  energy: { width: 142, maxWidth: '50%', aspectRatio: 1, borderRadius: 72, borderWidth: 5, borderColor: '#f8f8f8',
+  statValue: { flexShrink: 1, fontSize: 18, fontWeight: '700', color: palette.text },
+  energy: { width: 142, maxWidth: '50%', aspectRatio: 1, borderRadius: 72, borderWidth: 5, borderColor: palette.line,
     alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6 },
-  energyValue: { color: '#191b1d', fontSize: 30, lineHeight: 36, fontWeight: '700' },
+  energyValue: { color: palette.text, fontSize: 30, lineHeight: 36, fontWeight: '700' },
   chart: { flexDirection: 'row', alignItems: 'flex-end', gap: 18, paddingHorizontal: 18, paddingBottom: 20 },
-  notice: { fontSize: 13, color: '#b74122', padding: 8 },
-})
+  notice: { fontSize: 13, color: palette.accent, padding: 8 },
+}))

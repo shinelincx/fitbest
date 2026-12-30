@@ -1,3 +1,4 @@
+import { themedStyles, usePalette } from './appTheme'
 import { useState } from 'react'
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
@@ -19,6 +20,8 @@ export default function PowerSetup(props: Props) {
 }
 
 function PowerForm({ machine, onClose, onStart, storageKey }: Props & { storageKey: string }) {
+  const palette = usePalette()
+  const s = stylesFor(palette)
   const { t } = useTranslation()
   const cycling = isCyclingMachine(machine)
   const [saved] = useState(() => loadJSON<{ watts: number; minutes: number } | null>(storageKey, null))
@@ -59,7 +62,7 @@ function PowerForm({ machine, onClose, onStart, storageKey }: Props & { storageK
     </View>
   }
   return <View style={s.page}>
-    <DetailHeader title={t('功率训练')} onBack={onClose}/>
+    <DetailHeader dark={palette.dark} title={t('功率训练')} onBack={onClose}/>
     <ScrollView contentContainerStyle={s.body}>
       {picker(t('目标功率'), 'W', watts, setWatts, 5, 1000)}
       {picker(t('训练时长'), t('分钟').trim(), minutes, setMinutes, 1, 180)}
@@ -70,17 +73,17 @@ function PowerForm({ machine, onClose, onStart, storageKey }: Props & { storageK
   </View>
 }
 
-const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#f8f8f8' },
+const stylesFor = themedStyles(palette => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.page },
   body: { padding: 16, gap: 14 },
-  card: { backgroundColor: 'white', borderRadius: 16, padding: 22, gap: 22 },
-  label: { fontSize: 16, fontWeight: '600', color: '#19191b' },
+  card: { backgroundColor: palette.card, borderRadius: 16, padding: 22, gap: 22 },
+  label: { fontSize: 16, fontWeight: '600', color: palette.text },
   row: { flexDirection: 'row', alignItems: 'center' },
-  adjust: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#f3f4f6', alignItems: 'center', justifyContent: 'center' },
-  sign: { fontSize: 26, color: '#28282c' },
-  value: { flex: 1, fontSize: 46, fontWeight: '700', color: '#141416', textAlign: 'center', fontVariant: ['tabular-nums'] },
-  unit: { fontSize: 16, fontWeight: '400', color: '#70737a' },
-  note: { textAlign: 'center', color: '#666970', fontSize: 14, lineHeight: 21 },
+  adjust: { width: 48, height: 48, borderRadius: 24, backgroundColor: palette.subtle, alignItems: 'center', justifyContent: 'center' },
+  sign: { fontSize: 26, color: palette.text },
+  value: { flex: 1, fontSize: 46, fontWeight: '700', color: palette.text, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  unit: { fontSize: 16, fontWeight: '400', color: palette.muted },
+  note: { textAlign: 'center', color: palette.muted, fontSize: 14, lineHeight: 21 },
   start: { marginTop: 20, backgroundColor: '#ff2635', borderRadius: 27, minHeight: 54, alignItems: 'center', justifyContent: 'center' },
   startText: { color: 'white', fontWeight: '600', fontSize: 17 },
-})
+}))
